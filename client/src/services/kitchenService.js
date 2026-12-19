@@ -1,0 +1,126 @@
+import { apiClient } from './apiClient.js';
+
+function formatClockTime(isoValue) {
+  if (!isoValue) return '';
+  try {
+    return new Date(isoValue)
+      .toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+      .toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+function formatElapsedLabel(isoValue) {
+  if (!isoValue) return '';
+  const ts = new Date(isoValue).getTime();
+  if (Number.isNaN(ts)) return '';
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
+  if (diffMin === 0) return 'Just now';
+  if (diffMin === 1) return '1 min ago';
+  return `${diffMin} min ago`;
+}
+
+export function normalizeKitchenOrder(order) {
+  if (!order) return null;
+  const isReady = order.status === 'ready';
+  const refTimestamp = isReady
+    ? order.readyAt || order.updatedAt || order.receivedAt || order.createdAt
+    : order.receivedAt || order.createdAt;
+
+  const clock = formatClockTime(refTimestamp);
+  const elapsed = formatElapsedLabel(refTimestamp);
+  const timeLabel = isReady
+    ? elapsed
+      ? `Ready · ${elapsed}`
+      : clock
+        ? `Ready at ${clock}`
+        : 'Ready'
+    : [clock, elapsed].filter(Boolean).join(' · ') || 'Active order';
+
+  return {
+    id: String(order.orderNumber),
+    orderNumber: String(order.orderNumber),
+    numericOrderNumber: order.orderNumber,
+    table: String(order.tableNumber || ''),
+    status: order.status,
+    timeLabel,
+    items: (order.items || []).map((item, idx) => ({
+      id: `${order.orderNumber}-${idx}`,
+      quantity: item.quantity,
+      name: item.name,
+      selectedAddOns: Array.isArray(item.selectedAddOns) ? item.selectedAddOns : [],
+      specialInstructions: item.specialInstructions || '',
+    })),
+    noteTag: order.noteTag || (order.noteText ? 'NOTE' : null),
+    noteText: order.noteText || order.customerNote || '',
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    receivedAt: order.receivedAt || order.createdAt || null,
+    acceptedAt: order.acceptedAt || null,
+    preparingAt: order.preparingAt || null,
+    readyAt: order.readyAt || null,
+    waiterNotifiedAt: order.waiterNotifiedAt || null,
+    waiterNotified: isReady || Boolean(order.waiterNotifiedAt),
+  };
+}
+
+function buildQuery(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([k, v]) => {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      sp.set(k, String(v).trim());
+    }
+  });
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export async function getKitchenOrders({ status, date, page, limit } = {}) {
+  const qs = buildQuery({ status, date, page, limit });
+  const res = await apiClient.get(`/kitchen/orders${qs}`);
+  return {
+    orders: (res?.data?.orders || []).map(normalizeKitchenOrder).filter(Boolean),
+    pagination: res?.data?.pagination || null,
+  };
+}
+
+export async function getKitchenOrderHistory({ status, date, page, limit } = {}) {
+  const qs = buildQuery({ status, date, page, limit });
+  const res = await apiClient.get(`/kitchen/orders/history${qs}`);
+  return {
+    orders: (res?.data?.orders || []).map(normalizeKitchenOrder).filter(Boolean),
+    pagination: res?.data?.pagination || null,
+  };
+}
+
+export async function getKitchenOrderDetails(orderNumber) {
+  const res = await apiClient.get(
+    `/kitchen/orders/${encodeURIComponent(String(orderNumber || '').trim())}`
+  );
+  return normalizeKitchenOrder(res?.data?.order);
+}
+
+export async function getKitchenStats() {
+  const res = await apiClient.get('/kitchen/stats');
+  return res?.data || {
+    newOrdersCount: 0,
+    acceptedOrdersCount: 0,
+    preparingOrdersCount: 0,
+    readyOrdersCount: 0,
+    totalActiveOrders: 0,
+    completedTodayCount: 0,
+  };
+}
+
+export async function updateKitchenOrderStatus(orderNumber, status) {
+  const res = await apiClient.patch(
+    `/kitchen/orders/${encodeURIComponent(String(orderNumber || '').trim())}/status`,
+    { status }
+  );
+  return {
+    order: normalizeKitchenOrder(res?.data?.order),
+    previousStatus: res?.data?.previousStatus || null,
+    newStatus: res?.data?.newStatus || status,
+  };
+}

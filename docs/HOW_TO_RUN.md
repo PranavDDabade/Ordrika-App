@@ -1,0 +1,187 @@
+# How to Run CafeFlow
+
+Complete setup, startup, testing, and troubleshooting guide for the **CafeFlow** full-stack application (`React + Vite` frontend and `Node.js + Express + MongoDB + Socket.IO` backend).
+
+---
+
+## 1. Prerequisites
+
+- **Node.js** (`v18+` recommended) and **npm**
+- **MongoDB** (MongoDB Atlas URI or local MongoDB instance)
+- **Razorpay Test Mode keys** (`rzp_test_*`) — optional; required only if testing online Razorpay checkout alongside Pay at Counter
+
+> **Windows PowerShell tip:** If `npm` script execution is blocked by PowerShell policy, replace `npm` with `npm.cmd` (for example, `npm.cmd run dev`).
+
+---
+
+## 2. Install Dependencies (One-Time)
+
+From the repository root (`cafeflow-customer-app`):
+
+```powershell
+# Frontend dependencies
+npm --prefix client install
+
+# Backend dependencies
+npm --prefix server install
+```
+
+---
+
+## 3. Environment Configuration
+
+### A. Normal Development Environment
+1. **Frontend** — Copy `client/.env.example` to `client/.env`:
+   ```env
+   VITE_API_BASE_URL=http://localhost:5000/api
+   VITE_SOCKET_URL=http://localhost:5000
+   ```
+2. **Backend** — Copy `server/.env.example` to `server/.env` and set your values:
+   - `PORT=5000`
+   - `NODE_ENV=development`
+   - `MONGODB_URI=` your development MongoDB connection string
+   - `CORS_ORIGIN=http://localhost:5173,http://localhost:5174`
+   - `JWT_SECRET=` (minimum 32 characters)
+   - `JWT_EXPIRES_IN=7d`
+   - `TOKEN_ENCRYPTION_KEY=` (exact 64-character hex string)
+   - `RAZORPAY_KEY_ID=` / `RAZORPAY_KEY_SECRET=` / `RAZORPAY_WEBHOOK_SECRET=` / `RAZORPAY_CURRENCY=INR`
+
+### B. Isolated E2E Test Environment (Optional / Recommended for E2E Tests)
+1. **Frontend** — Copy `client/.env.test.example` to `client/.env.test`:
+   ```env
+   VITE_API_BASE_URL=http://localhost:5050/api
+   VITE_SOCKET_URL=http://localhost:5050
+   VITE_TEST_PORT=5174
+   ```
+2. **Backend** — Copy `server/.env.test.example` to `server/.env.test` and set:
+   - `PORT=5050`
+   - `NODE_ENV=test`
+   - `MONGODB_URI=` pointing to a **separate** database name containing `test` (for example, `.../cafeflow_e2e_test`)
+   - `TEST_DB_NAME=cafeflow_e2e_test`
+   - `CORS_ORIGIN=http://localhost:5174,http://127.0.0.1:5174`
+   - Independent `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `E2E_FIXTURE_PASSWORD` (8+ chars)
+
+> Never commit `.env` or `.env.test` files to Git.
+
+---
+
+## 4. Running in Development Mode (Ports `5000` & `5173`)
+
+### Step 1 — Seed Demo Data (First Time Only)
+Creates the demo cafe (`Willow & Oak`), menu items, 18 tables, sample orders, subscription plans, and demo accounts:
+
+```powershell
+npm --prefix server run seed
+```
+
+### Step 2 — Start Backend & Frontend Together (One Command from Root)
+
+Run both the Backend (`http://localhost:5000`) and Frontend (`http://localhost:5173`) from the root folder:
+
+```powershell
+npm run dev
+```
+
+*(Or run them in 2 separate terminals with `npm --prefix server run dev` and `npm --prefix client run dev`.)*
+
+Verify backend health: open `http://localhost:5000/api/health` (should show `"dbState":"connected"`).
+
+---
+
+## 5. Running the Production Build Locally (`client/dist/`)
+
+1. Start the backend (if not already running):
+   ```powershell
+   npm --prefix server run start
+   ```
+2. Build the frontend bundle and preview it on port `5174` (allowed by default `CORS_ORIGIN`):
+   ```powershell
+   npm --prefix client run build
+   npm --prefix client run preview -- --port 5174
+   ```
+   Open `http://localhost:5174`. *(If port `5173` is free, you can also run `--port 5173`.)*
+
+---
+
+## 6. Running in Isolated E2E Test Mode (Ports `5050` & `5174`)
+
+1. Seed isolated E2E fixtures into `cafeflow_e2e_test`:
+   ```powershell
+   npm --prefix server run seed:e2e
+   ```
+2. **Terminal 1** — Start isolated test backend (`PORT=5050`):
+   ```powershell
+   npm --prefix server run start:test
+   ```
+3. **Terminal 2** — Start isolated test frontend (`PORT=5174`):
+   ```powershell
+   npm --prefix client run dev:test
+   ```
+4. Clean up strictly test-owned E2E records after testing:
+   ```powershell
+   npm --prefix server run cleanup:e2e
+   ```
+
+---
+
+## 7. Accessing Each Role in the Browser
+
+Because staff authentication tokens (`sessionStorage`) and customer QR sessions are stored per browser window, open **separate Incognito / InPrivate windows (or browser profiles)** for each role you want to test simultaneously.
+
+### Demo Mode Accounts (Port `5173` or Preview `5174` against Dev DB)
+Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
+
+| Role | Entry URL | Email |
+|---|---|---|
+| **Customer** (Table 03, Available) | `http://localhost:5173/customer/welcome?cafe=willow-and-oak&table=03&token=dev-qr-willow-and-oak-table-03` | *Guest QR access* |
+| **Customer** (Table 09, Available) | `http://localhost:5173/customer/welcome?cafe=willow-and-oak&table=09&token=dev-qr-willow-and-oak-table-09` | *Guest QR access* |
+| **Kitchen** (`/kitchen/dashboard`) | `http://localhost:5173/login` | `kitchen@willow-demo.local` |
+| **Waiter** (`/waiter/tables`) | `http://localhost:5173/login` | `waiter@willow-demo.local` |
+| **Cafe Owner** (`/admin/dashboard`) | `http://localhost:5173/login` | `owner@willow-demo.local` |
+| **Cafe Manager** (`/admin/dashboard`) | `http://localhost:5173/login` | `manager@willow-demo.local` |
+| **Platform Super Admin** (`/platform/overview`) | `http://localhost:5173/login` | `platform@cafeflow-demo.local` |
+
+*(For `npm run preview -- --port 5174`, replace `:5173` with `:5174`.)*
+
+### Isolated E2E Fixture Accounts (Port `5174` against Test Backend `5050`)
+Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
+
+- **Customer (Cedar Table 01)**: `http://localhost:5174/customer/welcome?cafe=e2e-cedar-roasters&table=01&token=e2e-qr-e2e-cedar-roasters-table-01`
+- **Customer (Cedar Table 02)**: `http://localhost:5174/customer/welcome?cafe=e2e-cedar-roasters&table=02&token=e2e-qr-e2e-cedar-roasters-table-02`
+- **Kitchen**: `kitchen@e2e-cedar.test.local`
+- **Waiter**: `waiter@e2e-cedar.test.local`
+- **Cafe Owner / Manager**: `owner@e2e-cedar.test.local` / `manager@e2e-cedar.test.local`
+- **Platform Super / Support Admin**: `e2e-superadmin@cafeflow-test.local` / `e2e-support@cafeflow-test.local`
+
+---
+
+## 8. Running Automated Tests
+
+### Phase 11.1 Foundation Guard & Config Tests (Non-Mutating)
+```powershell
+node --test tests/phase11-1-foundation.test.mjs
+```
+
+### Frontend Integration Regression Suites (Sequential)
+Run sequentially so shared test logins do not race on session tokens:
+```powershell
+node --test --test-concurrency=1 tests/phase10-1-auth.test.mjs tests/phase10-2-customer.test.mjs tests/phase10-3-kitchen-waiter.test.mjs tests/phase10-4-admin.test.mjs tests/phase10-5-platform.test.mjs
+```
+
+### Backend Unit & API Test Scripts
+```powershell
+npm --prefix server run test:auth
+npm --prefix server run test:public
+npm --prefix server run test:payment
+npm --prefix server run test:kitchen
+npm --prefix server run test:waiter
+npm --prefix server run test:admin
+npm --prefix server run test:platform
+npm --prefix server run test:socket
+```
+
+---
+
+## 9. Stopping the Servers
+
+Press `Ctrl + C` in each running backend and frontend terminal. The backend gracefully closes active Socket.IO, HTTP, and MongoDB connections.

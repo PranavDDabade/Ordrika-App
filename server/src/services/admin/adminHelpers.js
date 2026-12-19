@@ -1,0 +1,185 @@
+import mongoose from 'mongoose';
+import { SecurityEvent } from '../../models/SecurityEvent.js';
+import { getDayBoundsInTimezone } from '../../utils/timezone.js';
+
+export const ADMIN_ROLES = Object.freeze(['owner', 'manager']);
+export const ACTIVE_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready', 'served']);
+
+// Eligible revenue rule:
+// - Excludes cancelled & rejected orders
+// - Razorpay counts ONLY when paymentStatus === 'Paid' (pending/failed/authorized excluded)
+// - pay_at_counter counts when Paid or completed
+export const ELIGIBLE_REVENUE_FILTER = Object.freeze({
+  status: { $nin: ['cancelled', 'rejected'] },
+  $or: [
+    { paymentMethod: 'razorpay', paymentStatus: 'Paid' },
+    { paymentMethod: 'pay_at_counter', paymentStatus: 'Paid' },
+    { paymentMethod: 'pay_at_counter', status: 'completed' },
+  ],
+});
+
+export function createAdminError(message, statusCode) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+export function toObjectId(id, label = 'ID') {
+  const str = String(id || '').trim();
+  if (!mongoose.Types.ObjectId.isValid(str)) {
+    throw createAdminError(`Invalid ${label}.`, 400);
+  }
+  return new mongoose.Types.ObjectId(str);
+}
+
+export function parseOrderNumber(rawOrderNumber) {
+  const num = Number(String(rawOrderNumber || '').trim());
+  if (!Number.isInteger(num) || num < 1) {
+    throw createAdminError('Invalid order number.', 400);
+  }
+  return num;
+}
+
+export function parsePagination(query = {}, defaultLimit = 20, maxLimit = 100) {
+  const rawPage = query.page === undefined ? '1' : String(query.page).trim();
+  const rawLimit = query.limit === undefined ? String(defaultLimit) : String(query.limit).trim();
+  const page = Number(rawPage);
+  const limit = Number(rawLimit);
+
+  if (!Number.isInteger(page) || page < 1) {
+    throw createAdminError('Invalid page parameter. Must be an integer >= 1.', 400);
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > maxLimit) {
+    throw createAdminError(
+      `Invalid limit parameter. Must be an integer between 1 and ${maxLimit}.`,
+      400
+    );
+  }
+
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+export function parseDateRangeInTimezone(query = {}, timezone = 'UTC', defaultDays = 30, maxDays = 90) {
+  const { start: todayStart, end: todayEnd, timeZone } = getDayBoundsInTimezone(timezone);
+
+  const parseDateStr = (raw, label) => {
+    const str = String(raw || '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      throw createAdminError(`Invalid ${label} format. Expected YYYY-MM-DD.`, 400);
+    }
+    const probe = new Date(`${str}T12:00:00.000Z`);
+    if (Number.isNaN(probe.getTime()) || probe.toISOString().slice(0, 10) !== str) {
+      throw createAdminError(`Invalid calendar ${label}.`, 400);
+    }
+    return getDayBoundsInTimezone(timeZone, probe);
+  };
+
+  let rangeStart;
+  let rangeEnd;
+
+  if (query.startDate) {
+    rangeStart = parseDateStr(query.startDate, 'startDate').start;
+  } else {
+    const defaultStartRef = new Date(todayStart.getTime() - (defaultDays - 1) * 24 * 60 * 60 * 1000);
+    rangeStart = getDayBoundsInTimezone(timeZone, defaultStartRef).start;
+  }
+
+  if (query.endDate) {
+    rangeEnd = parseDateStr(query.endDate, 'endDate').end;
+  } else {
+    rangeEnd = todayEnd;
+  }
+
+  if (rangeStart.getTime() > rangeEnd.getTime()) {
+    throw createAdminError('startDate cannot be after endDate.', 400);
+  }
+
+  const diffDays = (rangeEnd.getTime() - rangeStart.getTime()) / (24 * 60 * 60 * 1000);
+  if (diffDays > maxDays) {
+    throw createAdminError(`Date range cannot exceed ${maxDays} days.`, 400);
+  }
+
+  return { timeZone, start: rangeStart, end: rangeEnd };
+}
+
+export function slugify(text) {
+  return String(text || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+export function formatAdminOrder(order) {
+  return {
+    id: order._id.toString(),
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    customerDetails: {
+      name: order.customerDetails?.name || 'Guest',
+    },
+    items: (order.items || []).map((item) => ({
+      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
+      name: item.nameSnapshot,
+      unitPricePaise: item.unitPricePaise,
+      quantity: item.quantity,
+      selectedAddOns: (item.selectedAddOns || []).map((a) => ({
+        id: a.id,
+        label: a.label,
+        pricePaise: a.pricePaise,
+      })),
+      specialInstructions: item.specialInstructions || '',
+      lineTotalPaise: item.lineTotalPaise,
+    })),
+    subtotalPaise: order.subtotalPaise,
+    taxPaise: order.taxPaise,
+    totalPaise: order.totalPaise,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    paidAt: order.paidAt || null,
+    status: order.status,
+    statusReason: order.statusReason || '',
+    noteTag: order.noteTag || null,
+    noteText: order.noteText || '',
+    timestampsByStatus: {
+      receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
+      acceptedAt: order.timestampsByStatus?.acceptedAt || null,
+      preparingAt: order.timestampsByStatus?.preparingAt || null,
+      readyAt: order.timestampsByStatus?.readyAt || null,
+      servedAt: order.timestampsByStatus?.servedAt || null,
+      completedAt: order.timestampsByStatus?.completedAt || null,
+      cancelledAt: order.timestampsByStatus?.cancelledAt || null,
+      rejectedAt: order.timestampsByStatus?.rejectedAt || null,
+    },
+    createdAt: order.createdAt,
+    updatedAt: order.updatedAt,
+  };
+}
+
+export async function recordAdminAudit({
+  cafeId,
+  workspaceName,
+  user,
+  action,
+  event,
+  orderId = null,
+  orderNumber = null,
+  tableNumber = '',
+  previousStatus = '',
+  newStatus = '',
+}) {
+  await SecurityEvent.create({
+    event,
+    action,
+    userId: user._id,
+    userName: user.name,
+    cafeId: new mongoose.Types.ObjectId(cafeId),
+    workspaceName: workspaceName || 'Cafe workspace',
+    orderId,
+    orderNumber,
+    tableNumber,
+    previousStatus,
+    newStatus,
+    occurredAt: new Date(),
+  });
+}

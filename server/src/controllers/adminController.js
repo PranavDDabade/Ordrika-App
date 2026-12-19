@@ -1,0 +1,283 @@
+import * as adminService from '../services/adminService.js';
+
+function asyncHandler(fn, statusCode = 200) {
+  return async (req, res, next) => {
+    try {
+      const data = await fn(req, res);
+      if (res.headersSent) return;
+      return res.status(statusCode).json({ ok: true, data });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+// Dashboard
+export const getDashboard = asyncHandler((req) =>
+  adminService.getAdminDashboard({ cafeId: req.cafeId })
+);
+
+// Orders
+export const getOrders = asyncHandler((req) =>
+  adminService.listAdminOrders({ cafeId: req.cafeId, query: req.query })
+);
+export const getOrderStats = asyncHandler((req) =>
+  adminService.getAdminOrderStats({ cafeId: req.cafeId })
+);
+export const getOrder = asyncHandler((req) =>
+  adminService.getAdminOrderDetails({
+    cafeId: req.cafeId,
+    orderNumber: req.params.orderNumber,
+  })
+);
+export const patchOrderStatus = asyncHandler((req) =>
+  adminService.updateAdminOrderStatus({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    orderNumber: req.params.orderNumber,
+    body: req.body,
+  })
+);
+
+// Menu
+export const getMenu = asyncHandler((req) =>
+  adminService.listAdminMenu({ cafeId: req.cafeId, query: req.query })
+);
+export const postMenu = asyncHandler(
+  (req) =>
+    adminService.createAdminMenuItem({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      user: req.user,
+      body: req.body,
+    }),
+  201
+);
+export const getMenuItem = asyncHandler((req) =>
+  adminService.getAdminMenuItem({ cafeId: req.cafeId, itemId: req.params.itemId })
+);
+export const patchMenuItem = asyncHandler((req) =>
+  adminService.updateAdminMenuItem({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    itemId: req.params.itemId,
+    body: req.body,
+  })
+);
+export const deleteMenuItem = asyncHandler((req) =>
+  adminService.deleteAdminMenuItem({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    itemId: req.params.itemId,
+  })
+);
+export const patchMenuAvailability = asyncHandler((req) =>
+  adminService.updateAdminMenuAvailability({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    itemId: req.params.itemId,
+    availability: req.body?.availability,
+  })
+);
+
+// Categories
+export const getCategories = asyncHandler((req) =>
+  adminService.listAdminCategories({ cafeId: req.cafeId })
+);
+export const postCategory = asyncHandler(
+  (req) =>
+    adminService.createAdminCategory({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      user: req.user,
+      body: req.body,
+    }),
+  201
+);
+export const patchCategory = asyncHandler((req) =>
+  adminService.updateAdminCategory({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    categoryId: req.params.categoryId,
+    body: req.body,
+  })
+);
+export const deleteCategory = asyncHandler((req) =>
+  adminService.deleteAdminCategory({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    categoryId: req.params.categoryId,
+  })
+);
+export const patchReorderCategories = asyncHandler((req) =>
+  adminService.reorderAdminCategories({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    body: req.body,
+  })
+);
+
+// Tables
+export const getTables = asyncHandler((req) =>
+  adminService.listAdminTables({ cafeId: req.cafeId, query: req.query })
+);
+export const postTable = asyncHandler(
+  (req) =>
+    adminService.createAdminTable({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      user: req.user,
+      body: req.body,
+    }),
+  201
+);
+export const getTable = asyncHandler((req) =>
+  adminService.getAdminTable({ cafeId: req.cafeId, tableId: req.params.tableId })
+);
+export const patchTable = asyncHandler((req) =>
+  adminService.updateAdminTable({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+    body: req.body,
+  })
+);
+export const deleteTable = asyncHandler((req) =>
+  adminService.deleteAdminTable({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+  })
+);
+export const patchTableAssignment = asyncHandler((req) =>
+  adminService.assignWaiterToTable({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+    waiterId: req.body?.waiterId ?? null,
+  })
+);
+
+// QR Codes
+export const getQrCodes = asyncHandler((req) =>
+  adminService.listAdminQrCodes({ cafeId: req.cafeId })
+);
+export const postRegenerateQrCode = asyncHandler((req) =>
+  adminService.regenerateTableQrCode({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+  })
+);
+export const postRevokeQrCode = asyncHandler((req) =>
+  adminService.revokeTableQrCode({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+  })
+);
+
+// Staff
+export const getStaff = asyncHandler((req) =>
+  adminService.listAdminStaff({ cafeId: req.cafeId })
+);
+export const postStaffInvitation = asyncHandler(
+  (req) =>
+    adminService.inviteCafeStaff({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      actor: req.user,
+      body: req.body,
+    }),
+  201
+);
+export const patchStaffMember = asyncHandler((req) =>
+  adminService.updateAdminStaffMember({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    actor: req.user,
+    userId: req.params.userId,
+    body: req.body,
+  })
+);
+export const patchStaffStatus = asyncHandler((req) =>
+  adminService.updateAdminStaffStatus({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    actor: req.user,
+    userId: req.params.userId,
+    status: req.body?.status,
+  })
+);
+
+// Reports
+export async function getReportsOverview(req, res, next) {
+  try {
+    const result = await adminService.getAdminReportsOverview({
+      cafeId: req.cafeId,
+      query: req.query,
+    });
+    if (req.query?.format === 'csv' && result.csv) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      return res.status(200).send(result.csv);
+    }
+    return res.status(200).json({ ok: true, data: result });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export const getRevenueReport = asyncHandler((req) =>
+  adminService.getAdminRevenueReport({ cafeId: req.cafeId, query: req.query })
+);
+export const getOrdersReport = asyncHandler((req) =>
+  adminService.getAdminOrdersReport({ cafeId: req.cafeId, query: req.query })
+);
+export const getPopularItemsReport = asyncHandler((req) =>
+  adminService.getAdminPopularItemsReport({ cafeId: req.cafeId, query: req.query })
+);
+
+// Settings
+export const getSettings = asyncHandler((req) =>
+  adminService.getAdminSettings({ cafeId: req.cafeId })
+);
+export const patchProfileSettings = asyncHandler((req) =>
+  adminService.updateAdminProfileSettings({
+    cafeId: req.cafeId,
+    user: req.user,
+    body: req.body,
+  })
+);
+export const patchBusinessHours = asyncHandler((req) =>
+  adminService.updateAdminBusinessHours({
+    cafeId: req.cafeId,
+    user: req.user,
+    body: req.body,
+  })
+);
+export const patchPreferences = asyncHandler((req) =>
+  adminService.updateAdminPreferences({
+    cafeId: req.cafeId,
+    user: req.user,
+    body: req.body,
+  })
+);
+export const patchTaxSettings = asyncHandler((req) =>
+  adminService.updateAdminTaxSettings({
+    cafeId: req.cafeId,
+    user: req.user,
+    body: req.body,
+  })
+);

@@ -1,0 +1,39 @@
+{
+  "name": "cafeflow-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CafeFlow Node.js + Express + MongoDB backend",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "dev": "nodemon src/server.js",
+    "start": "node src/server.js",
+    "start:test": "node src/testing/runTestServer.js",
+    "seed": "node src/seed/seedData.js",
+    "seed:e2e": "node src/testing/seedE2ECommand.js",
+    "cleanup:e2e": "node src/testing/cleanupE2ECommand.js",
+    "test:auth": "node tests/auth.test.js",
+    "test:public": "node tests/public.test.js",
+    "test:payment": "node tests/payment.test.js",
+    "test:kitchen": "node tests/kitchen.test.js",
+    "test:waiter": "node tests/waiter.test.js",
+    "test:admin": "node tests/admin.test.js",
+    "test:platform": "node tests/platform.test.js",
+    "test:socket": "node tests/socket.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^8.9.5",
+    "razorpay": "^2.9.8",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9",
+    "socket.io-client": "^4.8.4"
+  }
+}

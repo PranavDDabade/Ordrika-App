@@ -1,0 +1,54 @@
+export const PLATFORM_ADMIN_ROOM = 'platform:admin';
+export const PLATFORM_SUPPORT_ROOM = 'platform:support';
+
+export function getKitchenRoom(cafeId) {
+  return `cafe:${String(cafeId)}:kitchen`;
+}
+
+export function getWaiterRoom(cafeId) {
+  return `cafe:${String(cafeId)}:waiter`;
+}
+
+export function getAdminRoom(cafeId) {
+  return `cafe:${String(cafeId)}:admin`;
+}
+
+export function getCustomerMenuRoom(cafeId) {
+  return `cafe:${String(cafeId)}:menu`;
+}
+
+export function getOrderRoom(cafeId, orderNumber) {
+  return `order:${String(cafeId)}:${String(orderNumber)}`;
+}
+
+export function getTableRoom(cafeId, tableNumber) {
+  return `table:${String(cafeId)}:${String(tableNumber)}`;
+}
+
+/**
+ * Computes strictly server-authorized rooms for a verified staff/platform principal.
+ */
+export function getAuthorizedStaffRooms(principal) {
+  if (!principal || principal.kind !== 'staff') return [];
+
+  if (principal.role === 'super_admin') {
+    return [PLATFORM_ADMIN_ROOM];
+  }
+  if (principal.role === 'support_admin') {
+    return [PLATFORM_SUPPORT_ROOM];
+  }
+
+  if (!principal.cafeId) return [];
+
+  switch (principal.role) {
+    case 'kitchen':
+      return [getKitchenRoom(principal.cafeId)];
+    case 'waiter':
+      return [getWaiterRoom(principal.cafeId)];
+    case 'owner':
+    case 'manager':
+      return [getAdminRoom(principal.cafeId)];
+    default:
+      return [];
+  }
+}

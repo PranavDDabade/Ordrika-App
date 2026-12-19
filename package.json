@@ -1,0 +1,19 @@
+{
+  "name": "cafeflow",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CafeFlow monorepo: React + Vite client and Express + MongoDB + Socket.IO server",
+  "scripts": {
+    "install:all": "npm --prefix client install && npm --prefix server install",
+    "dev": "node scripts/run-all.mjs dev",
+    "start": "node scripts/run-all.mjs start",
+    "dev:client": "npm --prefix client run dev",
+    "dev:server": "npm --prefix server run dev",
+    "build": "npm --prefix client run build",
+    "build:client": "npm --prefix client run build",
+    "preview:client": "npm --prefix client run preview",
+    "start:server": "npm --prefix server start",
+    "seed": "npm --prefix server run seed",
+    "test:foundation": "node --test tests/phase11-1-foundation.test.mjs"
+  }
+}

@@ -1,0 +1,107 @@
+import dotenv from 'dotenv';
+
+dotenv.config();
+
+const VALID_ENVS = ['development', 'test', 'production'];
+
+export function validateEnv() {
+  const nodeEnv = process.env.NODE_ENV || 'development';
+  if (!VALID_ENVS.includes(nodeEnv)) {
+    throw new Error(
+      `Invalid NODE_ENV "${nodeEnv}". Expected one of: ${VALID_ENVS.join(', ')}`
+    );
+  }
+
+  const rawPort = process.env.PORT || '5000';
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Invalid PORT "${rawPort}". Must be an integer between 1 and 65535.`);
+  }
+
+  const mongodbUri = (process.env.MONGODB_URI || '').trim();
+  if (!mongodbUri) {
+    throw new Error(
+      'Missing required environment variable MONGODB_URI. Copy server/.env.example to server/.env and configure MONGODB_URI.'
+    );
+  }
+  if (!mongodbUri.startsWith('mongodb://') && !mongodbUri.startsWith('mongodb+srv://')) {
+    throw new Error(
+      'Invalid MONGODB_URI format. Expected a mongodb:// or mongodb+srv:// connection string.'
+    );
+  }
+
+  const rawCorsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174';
+  const corsOrigins = rawCorsOrigin
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
+  const jwtSecret = (process.env.JWT_SECRET || '').trim();
+  if (!jwtSecret) {
+    throw new Error(
+      'Missing required environment variable JWT_SECRET. Configure a strong JWT_SECRET in server/.env.'
+    );
+  }
+  if (jwtSecret.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters long.');
+  }
+
+  const jwtExpiresIn = (process.env.JWT_EXPIRES_IN || '7d').trim();
+  if (!/^\d+(ms|s|m|h|d|w|y)?$/i.test(jwtExpiresIn)) {
+    throw new Error(
+      `Invalid JWT_EXPIRES_IN "${jwtExpiresIn}". Expected e.g. "15m", "12h", "7d", or seconds.`
+    );
+  }
+
+  const tokenEncryptionKey = (process.env.TOKEN_ENCRYPTION_KEY || '').trim();
+  if (!tokenEncryptionKey) {
+    throw new Error(
+      'Missing required environment variable TOKEN_ENCRYPTION_KEY. Configure a 64-character hex key (32 bytes) in server/.env.'
+    );
+  }
+  if (!/^[0-9a-fA-F]{64}$/.test(tokenEncryptionKey)) {
+    throw new Error(
+      'Invalid TOKEN_ENCRYPTION_KEY format. Expected a 64-character hexadecimal string (32 bytes for AES-256-GCM).'
+    );
+  }
+
+  const razorpayKeyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+  const razorpayKeySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  const razorpayWebhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+  const razorpayCurrency = (process.env.RAZORPAY_CURRENCY || 'INR').trim().toUpperCase();
+
+  if (!/^[A-Z]{3}$/.test(razorpayCurrency)) {
+    throw new Error(
+      `Invalid RAZORPAY_CURRENCY "${razorpayCurrency}". Expected a 3-letter ISO currency code such as "INR".`
+    );
+  }
+
+  const isPlaceholder = (val) => !val || val.includes('replace_with_your');
+  const razorpayConfigured = !isPlaceholder(razorpayKeyId) && !isPlaceholder(razorpayKeySecret);
+  const razorpayWebhookConfigured = !isPlaceholder(razorpayWebhookSecret);
+
+  return {
+    nodeEnv,
+    port,
+    mongodbUri,
+    corsOrigins,
+    jwtSecret,
+    jwtExpiresIn,
+    tokenEncryptionKey,
+    razorpayKeyId: isPlaceholder(razorpayKeyId) ? '' : razorpayKeyId,
+    razorpayKeySecret: isPlaceholder(razorpayKeySecret) ? '' : razorpayKeySecret,
+    razorpayWebhookSecret: isPlaceholder(razorpayWebhookSecret) ? '' : razorpayWebhookSecret,
+    razorpayCurrency,
+    razorpayConfigured,
+    razorpayWebhookConfigured,
+  };
+}
+
+let cachedEnv = null;
+
+export function getEnv() {
+  if (!cachedEnv) {
+    cachedEnv = validateEnv();
+  }
+  return cachedEnv;
+}

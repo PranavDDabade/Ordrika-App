@@ -1,0 +1,326 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertCircle, X } from 'lucide-react';
+import KitchenHeader from '../components/KitchenHeader';
+import KitchenSubHeader from '../components/KitchenSubHeader';
+import OrderColumn from '../components/OrderColumn';
+import KitchenStatusBar from '../components/KitchenStatusBar';
+import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
+import * as kitchenService from '../../../services/kitchenService.js';
+import {
+  KITCHEN_COLUMNS,
+  ORDER_STATUSES,
+  playKitchenNotificationSound,
+} from '../data/kitchenOrdersData';
+
+const KITCHEN_SOCKET_EVENTS = [
+  'kitchen:order_created',
+  'kitchen:order_updated',
+  'order:status_updated',
+  'order:completed',
+  'order:cancelled',
+  'order:rejected',
+];
+
+function formatSyncLabel() {
+  return `All stations  /  Synced ${new Date().toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+  })}`;
+}
+
+export default function KitchenDashboardPage() {
+  const [orders, setOrders] = useState([]);
+  const [stats, setStats] = useState({
+    newOrdersCount: 0,
+    acceptedOrdersCount: 0,
+    preparingOrdersCount: 0,
+    readyOrdersCount: 0,
+    totalActiveOrders: 0,
+    completedTodayCount: 0,
+  });
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [transitioningOrderId, setTransitioningOrderId] = useState(null);
+  const [syncText, setSyncText] = useState('All stations  /  Loading…');
+
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [historyOrders, setHistoryOrders] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+
+  const prevNewIdsRef = useRef(new Set());
+  const hasLoadedInitialRef = useRef(false);
+
+  const loadKitchenBoard = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setIsRefreshing(true);
+    }
+
+    try {
+      const [ordersResult, statsResult] = await Promise.all([
+        kitchenService.getKitchenOrders({ limit: 100 }),
+        kitchenService.getKitchenStats(),
+      ]);
+
+      setOrders(ordersResult.orders);
+      setStats(statsResult);
+      setErrorMessage('');
+      setSyncText(formatSyncLabel());
+    } catch (err) {
+      setErrorMessage(err?.message || 'Unable to load kitchen orders. Please try again.');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadKitchenBoard({ silent: false });
+  }, [loadKitchenBoard]);
+
+  // Play chime only when genuinely new orders arrive after initial load
+  useEffect(() => {
+    if (isLoading) return;
+    const currentNewIds = orders
+      .filter((o) => o.status === ORDER_STATUSES.NEW)
+      .map((o) => o.id);
+
+    if (!hasLoadedInitialRef.current) {
+      prevNewIdsRef.current = new Set(currentNewIds);
+      hasLoadedInitialRef.current = true;
+      return;
+    }
+
+    const hasNewArrival = currentNewIds.some((id) => !prevNewIdsRef.current.has(id));
+    prevNewIdsRef.current = new Set(currentNewIds);
+
+    if (hasNewArrival && soundEnabled) {
+      playKitchenNotificationSound();
+    }
+  }, [orders, isLoading, soundEnabled]);
+
+  const { connectionState } = useStaffSocket({
+    events: KITCHEN_SOCKET_EVENTS,
+    onEvent: () => {
+      loadKitchenBoard({ silent: true });
+    },
+    onReconnect: () => {
+      loadKitchenBoard({ silent: true });
+    },
+  });
+
+  // Fallback polling only while Socket.IO is disconnected
+  useEffect(() => {
+    if (connectionState === 'connected') return undefined;
+    const timer = window.setInterval(() => {
+      loadKitchenBoard({ silent: true });
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [connectionState, loadKitchenBoard]);
+
+  const ordersByStatus = useMemo(() => {
+    const grouped = {
+      [ORDER_STATUSES.NEW]: [],
+      [ORDER_STATUSES.ACCEPTED]: [],
+      [ORDER_STATUSES.PREPARING]: [],
+      [ORDER_STATUSES.READY]: [],
+    };
+    for (const order of orders) {
+      if (grouped[order.status]) {
+        grouped[order.status].push(order);
+      }
+    }
+    return grouped;
+  }, [orders]);
+
+  const handleAdvanceOrder = useCallback(
+    async (orderId, targetStatus) => {
+      if (transitioningOrderId === orderId) return;
+      setTransitioningOrderId(orderId);
+      setErrorMessage('');
+
+      try {
+        await kitchenService.updateKitchenOrderStatus(orderId, targetStatus);
+        await loadKitchenBoard({ silent: true });
+      } catch (err) {
+        setErrorMessage(
+          err?.message || `Could not update order #${orderId} status. Refreshing board…`
+        );
+        if (err?.status === 409 || err?.status === 404) {
+          await loadKitchenBoard({ silent: true });
+        }
+      } finally {
+        setTransitioningOrderId((current) => (current === orderId ? null : current));
+      }
+    },
+    [transitioningOrderId, loadKitchenBoard]
+  );
+
+  const handleOpenHistory = async () => {
+    setIsHistoryOpen(true);
+    setHistoryLoading(true);
+    setHistoryError('');
+    try {
+      const res = await kitchenService.getKitchenOrderHistory({ limit: 30 });
+      setHistoryOrders(res.orders);
+    } catch (err) {
+      setHistoryError(err?.message || 'Unable to load order history.');
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen w-full bg-background flex flex-col overflow-x-hidden">
+      <KitchenHeader
+        soundEnabled={soundEnabled}
+        onToggleSound={() => setSoundEnabled((prev) => !prev)}
+        connectionState={connectionState}
+      />
+
+      <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 lg:py-6 flex flex-col gap-5">
+        <KitchenSubHeader
+          activeOrderCount={stats.totalActiveOrders ?? orders.length}
+          completedTodayCount={stats.completedTodayCount ?? 0}
+          isRefreshing={isRefreshing}
+          onRefresh={() => loadKitchenBoard({ silent: false })}
+          onOpenHistory={handleOpenHistory}
+        />
+
+        {errorMessage && (
+          <div
+            role="alert"
+            className="w-full rounded-md bg-warning border border-danger/25 px-4 py-3 flex items-center justify-between gap-3 text-danger"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <p className="font-sans text-[13px] leading-[19px] text-danger">{errorMessage}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadKitchenBoard({ silent: false })}
+              className="font-sans font-semibold text-[12px] text-primary underline shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {isLoading ? (
+          <div className="w-full flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+            {KITCHEN_COLUMNS.map((col) => (
+              <div
+                key={col.id}
+                className="rounded-lg bg-surface/60 p-4 flex flex-col gap-3 min-h-[260px]"
+              >
+                <div className="h-6 w-24 rounded-sm bg-border/80 animate-pulse" />
+                <div className="h-32 w-full rounded-lg bg-border/60 animate-pulse" />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="w-full flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
+            {KITCHEN_COLUMNS.map((column) => (
+              <OrderColumn
+                key={column.id}
+                column={column}
+                orders={ordersByStatus[column.id] || []}
+                transitioningOrderId={transitioningOrderId}
+                onAdvanceOrder={handleAdvanceOrder}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
+      <KitchenStatusBar connectionState={connectionState} syncText={syncText} />
+
+      <AnimatePresence>
+        {isHistoryOpen && (
+          <div
+            className="fixed inset-0 z-50 flex justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Kitchen order history"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setIsHistoryOpen(false)}
+              className="fixed inset-0 bg-text/40 backdrop-blur-[1px]"
+            />
+
+            <motion.aside
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ type: 'spring', damping: 28, stiffness: 320 }}
+              className="relative z-10 w-full max-w-[440px] h-full bg-background border-l border-border p-6 flex flex-col gap-4 overflow-y-auto"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-heading font-bold text-[20px] leading-[28px] text-text">
+                    Order history
+                  </h2>
+                  <p className="font-sans text-[12px] text-muted">
+                    Completed, cancelled, and rejected orders
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsHistoryOpen(false)}
+                  aria-label="Close history"
+                  className="p-2 rounded-md bg-surface text-text hover:bg-secondary/60"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {historyLoading ? (
+                <p className="font-sans text-[13px] text-muted">Loading order history…</p>
+              ) : historyError ? (
+                <p className="font-sans text-[13px] text-danger">{historyError}</p>
+              ) : historyOrders.length === 0 ? (
+                <div className="bg-surface rounded-lg p-5 font-sans text-[13px] text-muted">
+                  No completed or closed orders found yet.
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {historyOrders.map((hOrder) => (
+                    <div
+                      key={hOrder.id}
+                      className="bg-surface rounded-lg p-4 flex flex-col gap-1.5 border border-border"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-heading font-semibold text-[15px] text-primary">
+                          #{hOrder.orderNumber} · Table {hOrder.table}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-sm bg-secondary text-primary font-sans text-[11px] uppercase">
+                          {hOrder.status}
+                        </span>
+                      </div>
+                      <ul className="font-sans text-[13px] text-text">
+                        {hOrder.items.map((it) => (
+                          <li key={it.id}>
+                            {it.quantity} × {it.name}
+                          </li>
+                        ))}
+                      </ul>
+                      <p className="font-sans text-[11px] text-muted">{hOrder.timeLabel}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

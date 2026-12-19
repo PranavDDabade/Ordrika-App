@@ -1,0 +1,698 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { RefreshCw, Search, X } from 'lucide-react';
+import PageHeader from './PageHeader';
+import MetricCard from './MetricCard';
+import {
+  formatOrderStatusLabel,
+  getAdminOrderDetails,
+  getAdminOrders,
+  getAdminOrderStats,
+  updateAdminOrderStatus,
+} from '../../../services/adminService';
+import { formatPaise } from '../../../utils/currency';
+
+function padTwo(num) {
+  return String(num ?? 0).padStart(2, '0');
+}
+
+function formatShortTime(iso) {
+  if (!iso) return '—';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function formatPaymentMethodLabel(method) {
+  if (method === 'razorpay') return 'Razorpay';
+  if (method === 'pay_at_counter') return 'Pay at counter';
+  return method || '—';
+}
+
+const STATUS_TABS = [
+  { id: 'all', label: 'All orders' },
+  { id: 'new', label: 'New' },
+  { id: 'accepted', label: 'Accepted' },
+  { id: 'preparing', label: 'Preparing' },
+  { id: 'ready', label: 'Ready' },
+  { id: 'served', label: 'Served' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'cancelled', label: 'Cancelled' },
+  { id: 'rejected', label: 'Rejected' },
+];
+
+export default function LiveOrdersSection({ realtimeTick = 0 }) {
+  const [orders, setOrders] = useState([]);
+  const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
+  const [stats, setStats] = useState({ byStatus: {}, byPaymentStatus: {} });
+
+  const [activeStatus, setActiveStatus] = useState('all');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [page, setPage] = useState(1);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [updatingOrderNum, setUpdatingOrderNum] = useState(null);
+
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [isLoadingDetails, setIsLoadingDetails] = useState(false);
+
+  // Confirmation + required reason modal for cancel / reject / complete
+  const [confirmState, setConfirmState] = useState(null); // { orderNumber, nextStatus, reason }
+
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setIsLoading(true);
+    }
+    setError('');
+    try {
+      const cleanSearch = searchInput.trim().replace(/^#/, '');
+      const [ordersRes, statsRes] = await Promise.all([
+        getAdminOrders({
+          status: activeStatus === 'all' ? undefined : activeStatus,
+          paymentStatus: paymentStatusFilter || undefined,
+          paymentMethod: paymentMethodFilter || undefined,
+          search: cleanSearch || undefined,
+          page,
+          limit: 15,
+          sort: 'newest',
+        }),
+        getAdminOrderStats(),
+      ]);
+      setOrders(ordersRes.orders);
+      setPagination(ordersRes.pagination);
+      setStats(statsRes);
+    } catch (err) {
+      setError(err?.message || 'Unable to load orders.');
+    } finally {
+      setIsLoading(false);
+    }
+  }, [activeStatus, paymentMethodFilter, paymentStatusFilter, searchInput, page]);
+
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
+
+  useEffect(() => {
+    if (realtimeTick > 0) {
+      loadData({ silent: true });
+    }
+  }, [realtimeTick, loadData]);
+
+  const byStatus = stats.byStatus || {};
+  const activeCount =
+    (byStatus.new || 0) +
+    (byStatus.accepted || 0) +
+    (byStatus.preparing || 0) +
+    (byStatus.ready || 0) +
+    (byStatus.served || 0);
+  const totalOrdersAll = Object.values(byStatus).reduce((sum, n) => sum + Number(n || 0), 0);
+
+  const tabsWithCounts = useMemo(
+    () =>
+      STATUS_TABS.map((tab) => ({
+        ...tab,
+        count: tab.id === 'all' ? totalOrdersAll : byStatus[tab.id] || 0,
+      })),
+    [byStatus, totalOrdersAll]
+  );
+
+  const handleOpenDetails = async (orderNumber) => {
+    setIsLoadingDetails(true);
+    setActionError('');
+    try {
+      const fresh = await getAdminOrderDetails(orderNumber);
+      setSelectedOrder(fresh);
+    } catch (err) {
+      setActionError(err?.message || 'Unable to load order details.');
+    } finally {
+      setIsLoadingDetails(false);
+    }
+  };
+
+  const handleExecuteStatusTransition = async (event) => {
+    if (event) event.preventDefault();
+    if (!confirmState) return;
+    const { orderNumber, nextStatus, reason } = confirmState;
+
+    if ((nextStatus === 'cancelled' || nextStatus === 'rejected') && !String(reason || '').trim()) {
+      setActionError(`Please provide a reason to mark order #${orderNumber} as ${nextStatus}.`);
+      return;
+    }
+
+    setUpdatingOrderNum(orderNumber);
+    setActionError('');
+    try {
+      const res = await updateAdminOrderStatus(orderNumber, {
+        status: nextStatus,
+        reason,
+      });
+      setConfirmState(null);
+      if (selectedOrder && selectedOrder.orderNumber === orderNumber && res?.order) {
+        setSelectedOrder(res.order);
+      }
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(err?.message || 'Unable to update order status.');
+    } finally {
+      setUpdatingOrderNum(null);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Live orders"
+        subtitle="Manage every order, from first tap to final plate."
+        actionLabel="Refresh orders"
+        feedbackLabel="Updated"
+        onAction={() => loadData({ silent: false })}
+      />
+
+      <section
+        aria-label="Live order summary"
+        className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+      >
+        <MetricCard
+          label="Active orders"
+          value={padTwo(activeCount)}
+          trend={`${byStatus.served || 0} served awaiting completion`}
+          index={0}
+        />
+        <MetricCard
+          label="New"
+          value={padTwo(byStatus.new || 0)}
+          trend="Awaiting kitchen acceptance"
+          index={1}
+        />
+        <MetricCard
+          label="In kitchen"
+          value={padTwo((byStatus.accepted || 0) + (byStatus.preparing || 0))}
+          trend={`${byStatus.accepted || 0} accepted · ${byStatus.preparing || 0} preparing`}
+          index={2}
+        />
+        <MetricCard
+          label="Ready to serve"
+          value={padTwo(byStatus.ready || 0)}
+          trend="Waiter pickup queue"
+          index={3}
+        />
+      </section>
+
+      <div className="w-full flex flex-col gap-3">
+        <div
+          role="tablist"
+          aria-label="Filter orders by status"
+          className="w-full flex flex-wrap items-center gap-2"
+        >
+          {tabsWithCounts.map((filter) => {
+            const isActive = filter.id === activeStatus;
+            return (
+              <motion.button
+                key={filter.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setActiveStatus(filter.id);
+                  setPage(1);
+                }}
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.96 }}
+                transition={{ duration: 0.14 }}
+                className={`px-3 py-1 rounded-sm font-sans font-normal text-[12px] leading-[18px] whitespace-nowrap transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  isActive ? 'bg-secondary text-primary' : 'bg-warning text-text'
+                }`}
+              >
+                {filter.label} {filter.count}
+              </motion.button>
+            );
+          })}
+        </div>
+
+        <div className="w-full flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px] max-w-[280px]">
+            <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              inputMode="numeric"
+              value={searchInput}
+              onChange={(e) => {
+                setSearchInput(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search order # (e.g. 1046)"
+              aria-label="Search by order number"
+              className="w-full bg-surface border border-border rounded-md pl-8 pr-3 py-1.5 font-sans text-[13px] text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary"
+            />
+          </div>
+
+          <select
+            value={paymentStatusFilter}
+            onChange={(e) => {
+              setPaymentStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by payment status"
+            className="bg-surface border border-border rounded-md px-3 py-1.5 font-sans text-[13px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
+          >
+            <option value="">All payment statuses</option>
+            <option value="Paid">Paid</option>
+            <option value="Pending">Pending</option>
+            <option value="Failed">Failed</option>
+            <option value="Refunded">Refunded</option>
+            <option value="Partially refunded">Partially refunded</option>
+          </select>
+
+          <select
+            value={paymentMethodFilter}
+            onChange={(e) => {
+              setPaymentMethodFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label="Filter by payment method"
+            className="bg-surface border border-border rounded-md px-3 py-1.5 font-sans text-[13px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
+          >
+            <option value="">All payment methods</option>
+            <option value="pay_at_counter">Pay at counter</option>
+            <option value="razorpay">Razorpay</option>
+          </select>
+        </div>
+      </div>
+
+      {(error || actionError) && (
+        <div
+          role="alert"
+          className="w-full bg-danger/10 border border-danger/30 text-danger rounded-md px-4 py-3 flex items-center justify-between gap-3 font-sans text-[13px]"
+        >
+          <span>{error || actionError}</span>
+          {error && (
+            <button
+              type="button"
+              onClick={() => loadData({ silent: false })}
+              className="inline-flex items-center gap-1.5 font-semibold underline"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Retry
+            </button>
+          )}
+        </div>
+      )}
+
+      <motion.section
+        aria-label="Incoming and active orders"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24 }}
+        className="w-full bg-surface rounded-lg overflow-hidden"
+      >
+        <div className="w-full p-5 flex items-start justify-between gap-4">
+          <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
+            Incoming &amp; active orders
+          </h2>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveStatus('all');
+              setPaymentMethodFilter('');
+              setPaymentStatusFilter('');
+              setSearchInput('');
+              setPage(1);
+            }}
+            className="font-sans font-normal text-[12px] leading-[18px] text-primary hover:underline whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+          >
+            View all
+          </button>
+        </div>
+
+        <div className="w-full overflow-x-auto">
+          <div className="min-w-[780px]">
+            <div className="bg-background p-3 grid grid-cols-6 gap-4">
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Order / time
+              </span>
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Table
+              </span>
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Items
+              </span>
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Amount &amp; payment
+              </span>
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Status
+              </span>
+              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                Action
+              </span>
+            </div>
+
+            {isLoading ? (
+              <div className="p-8 text-center font-sans text-[14px] text-muted">
+                Loading orders...
+              </div>
+            ) : orders.length === 0 ? (
+              <div className="p-8 text-center font-sans text-[14px] text-muted">
+                No orders match the current filters.
+              </div>
+            ) : (
+              orders.map((order) => {
+                const itemCount = (order.items || []).reduce(
+                  (sum, it) => sum + Number(it.quantity || 0),
+                  0
+                );
+                const isBusy = updatingOrderNum === order.orderNumber;
+                return (
+                  <div
+                    key={order.id}
+                    className="p-4 grid grid-cols-6 gap-4 items-center border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors"
+                  >
+                    <span>
+                      #{order.orderNumber} · {formatShortTime(order.createdAt)}
+                    </span>
+                    <span>Table {order.tableNumber}</span>
+                    <span>
+                      {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                    </span>
+                    <div className="flex flex-col">
+                      <span>{formatPaise(order.totalPaise)}</span>
+                      <span className="text-[11px] leading-[16px] text-muted">
+                        {formatPaymentMethodLabel(order.paymentMethod)} · {order.paymentStatus}
+                      </span>
+                    </div>
+                    <span>{formatOrderStatusLabel(order.status)}</span>
+                    <div className="flex flex-wrap items-center gap-3">
+                      {order.status === 'served' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            setConfirmState({
+                              orderNumber: order.orderNumber,
+                              nextStatus: 'completed',
+                              reason: '',
+                            })
+                          }
+                          className="font-sans font-semibold text-[13px] text-primary hover:underline disabled:opacity-50"
+                        >
+                          {isBusy ? 'Saving...' : 'Complete'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isLoadingDetails}
+                        onClick={() => handleOpenDetails(order.orderNumber)}
+                        className="font-sans font-normal text-[14px] leading-[22px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                      >
+                        View order
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {pagination.totalPages > 1 && (
+          <div className="px-5 py-3 border-t border-border flex items-center justify-between font-sans text-[12px] text-muted">
+            <span>
+              Page {pagination.page} of {pagination.totalPages} · {pagination.total} total orders
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pagination.page <= 1 || isLoading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1 rounded-sm bg-background text-text disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={pagination.page >= pagination.totalPages || isLoading}
+                onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
+                className="px-3 py-1 rounded-sm bg-background text-text disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
+      </motion.section>
+
+      <AnimatePresence>
+        {selectedOrder && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center px-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Order ${selectedOrder.orderNumber} details`}
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSelectedOrder(null)}
+              className="fixed inset-0 bg-text/40 backdrop-blur-[1px]"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="relative z-10 w-full max-w-[460px] bg-surface rounded-lg p-6 flex flex-col gap-4 border border-border shadow-xl max-h-[90vh] overflow-y-auto"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="font-sans text-[12px] leading-[18px] text-primary">
+                    Table {selectedOrder.tableNumber} · {formatOrderStatusLabel(selectedOrder.status)} ·{' '}
+                    {selectedOrder.customerDetails?.name || 'Guest'}
+                  </p>
+                  <h3 className="font-heading font-bold text-[20px] leading-[28px] text-text">
+                    Order #{selectedOrder.orderNumber} · {formatShortTime(selectedOrder.createdAt)}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedOrder(null)}
+                  aria-label="Close order details"
+                  className="p-1.5 rounded-sm bg-background text-text"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <ul className="bg-background rounded-md p-4 flex flex-col gap-2 font-sans text-[14px] leading-[22px] text-text">
+                {(selectedOrder.items || []).map((item, idx) => (
+                  <li key={`${item.name}-${idx}`} className="flex flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span>
+                        {item.quantity} × {item.name}
+                      </span>
+                      <span className="text-muted">{formatPaise(item.lineTotalPaise)}</span>
+                    </div>
+                    {item.selectedAddOns?.length > 0 && (
+                      <span className="text-[12px] text-muted">
+                        + {item.selectedAddOns.map((a) => a.label).join(', ')}
+                      </span>
+                    )}
+                    {item.specialInstructions && (
+                      <span className="text-[12px] text-danger">
+                        Note: {item.specialInstructions}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+
+              {selectedOrder.noteText && (
+                <p className="font-sans text-[12px] leading-[18px] text-danger">
+                  {selectedOrder.noteTag ? `${selectedOrder.noteTag}: ` : ''}
+                  {selectedOrder.noteText}
+                </p>
+              )}
+
+              {selectedOrder.statusReason && (
+                <p className="font-sans text-[12px] leading-[18px] text-muted">
+                  Status reason: {selectedOrder.statusReason}
+                </p>
+              )}
+
+              <div className="flex flex-col gap-1 pt-2 border-t border-border font-sans text-[13px]">
+                <div className="flex items-center justify-between text-muted">
+                  <span>Subtotal</span>
+                  <span>{formatPaise(selectedOrder.subtotalPaise)}</span>
+                </div>
+                <div className="flex items-center justify-between text-muted">
+                  <span>Tax</span>
+                  <span>{formatPaise(selectedOrder.taxPaise)}</span>
+                </div>
+                <div className="flex items-center justify-between text-muted">
+                  <span>Payment</span>
+                  <span>
+                    {formatPaymentMethodLabel(selectedOrder.paymentMethod)} ·{' '}
+                    {selectedOrder.paymentStatus}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="font-sans text-[14px] font-semibold text-text">Total</span>
+                  <span className="font-heading font-bold text-[18px] text-text">
+                    {formatPaise(selectedOrder.totalPaise)}
+                  </span>
+                </div>
+              </div>
+
+              {(selectedOrder.status === 'served' ||
+                ['new', 'accepted', 'preparing'].includes(selectedOrder.status)) && (
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
+                  {['new', 'accepted'].includes(selectedOrder.status) && (
+                    <button
+                      type="button"
+                      disabled={updatingOrderNum === selectedOrder.orderNumber}
+                      onClick={() =>
+                        setConfirmState({
+                          orderNumber: selectedOrder.orderNumber,
+                          nextStatus: 'rejected',
+                          reason: '',
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-md bg-danger/10 text-danger font-sans font-semibold text-[13px] disabled:opacity-50"
+                    >
+                      Reject order
+                    </button>
+                  )}
+                  {['new', 'accepted', 'preparing'].includes(selectedOrder.status) && (
+                    <button
+                      type="button"
+                      disabled={updatingOrderNum === selectedOrder.orderNumber}
+                      onClick={() =>
+                        setConfirmState({
+                          orderNumber: selectedOrder.orderNumber,
+                          nextStatus: 'cancelled',
+                          reason: '',
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-md bg-warning text-text font-sans font-semibold text-[13px] disabled:opacity-50"
+                    >
+                      Cancel order
+                    </button>
+                  )}
+                  {selectedOrder.status === 'served' && (
+                    <button
+                      type="button"
+                      disabled={updatingOrderNum === selectedOrder.orderNumber}
+                      onClick={() =>
+                        setConfirmState({
+                          orderNumber: selectedOrder.orderNumber,
+                          nextStatus: 'completed',
+                          reason: '',
+                        })
+                      }
+                      className="px-4 py-2 rounded-md bg-primary text-surface font-sans font-semibold text-[13px] disabled:opacity-50"
+                    >
+                      Complete order &amp; release table
+                    </button>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {confirmState && (
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center px-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm order status change"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setConfirmState(null)}
+              className="fixed inset-0 bg-text/50 backdrop-blur-[1px]"
+            />
+            <motion.form
+              onSubmit={handleExecuteStatusTransition}
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              className="relative z-10 w-full max-w-[400px] bg-surface rounded-lg p-6 flex flex-col gap-4 border border-border shadow-xl"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-heading font-bold text-[18px] text-text">
+                  Mark order #{confirmState.orderNumber} as{' '}
+                  {formatOrderStatusLabel(confirmState.nextStatus)}?
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setConfirmState(null)}
+                  className="p-1.5 rounded-sm bg-background text-text"
+                  aria-label="Close confirmation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className="font-sans text-[13px] text-muted">
+                {confirmState.nextStatus === 'completed'
+                  ? 'This finalizes the served order and releases the table if no other active order occupies it.'
+                  : 'This action cannot be undone and releases the table if this order currently occupies it.'}
+              </p>
+
+              {(confirmState.nextStatus === 'cancelled' ||
+                confirmState.nextStatus === 'rejected') && (
+                <label className="flex flex-col gap-1">
+                  <span className="font-sans text-[12px] text-muted">
+                    Reason (required)
+                  </span>
+                  <input
+                    type="text"
+                    required
+                    maxLength={250}
+                    value={confirmState.reason}
+                    onChange={(e) =>
+                      setConfirmState((prev) =>
+                        prev ? { ...prev, reason: e.target.value } : null
+                      )
+                    }
+                    placeholder="e.g. Ingredient out of stock / Customer requested"
+                    className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
+                  />
+                </label>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmState(null)}
+                  className="px-4 py-2 rounded-md bg-background font-sans font-semibold text-[13px] text-text"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingOrderNum === confirmState.orderNumber}
+                  className={`px-4 py-2 rounded-md font-sans font-semibold text-[13px] text-surface disabled:opacity-50 ${
+                    confirmState.nextStatus === 'completed' ? 'bg-primary' : 'bg-danger'
+                  }`}
+                >
+                  {updatingOrderNum === confirmState.orderNumber
+                    ? 'Updating...'
+                    : `Confirm ${confirmState.nextStatus}`}
+                </button>
+              </div>
+            </motion.form>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
+  );
+}

@@ -1,0 +1,174 @@
+const DEFAULT_API_BASE_URL = 'http://localhost:5000/api';
+
+function normalizeBaseUrl(rawUrl) {
+  const value = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : DEFAULT_API_BASE_URL;
+  return value.replace(/\/+$/, '');
+}
+
+export const API_BASE_URL = normalizeBaseUrl(import.meta.env?.VITE_API_BASE_URL);
+
+export class ApiError extends Error {
+  constructor(message, { status = 0, data = null, isNetworkError = false } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.data = data;
+    this.isNetworkError = isNetworkError;
+  }
+}
+
+let tokenProvider = () => null;
+let unauthorizedHandler = null;
+let handlingUnauthorized = false;
+
+export function configureApiAuth({ getToken, onUnauthorized } = {}) {
+  if (typeof getToken === 'function') {
+    tokenProvider = getToken;
+  }
+  if (typeof onUnauthorized === 'function' || onUnauthorized === null) {
+    unauthorizedHandler = onUnauthorized;
+  }
+}
+
+function resolveUrl(path) {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE_URL}${normalizedPath}`;
+}
+
+async function parseResponseBody(response) {
+  const contentType = response.headers.get('content-type') || '';
+  const text = await response.text();
+  if (!text) {
+    return null;
+  }
+
+  if (contentType.includes('application/json')) {
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { message: text };
+    }
+  }
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { message: text };
+  }
+}
+
+function extractErrorMessage(data, status) {
+  if (data && typeof data === 'object') {
+    if (typeof data.message === 'string' && data.message.trim()) {
+      return data.message.trim();
+    }
+    if (typeof data.error?.message === 'string' && data.error.message.trim()) {
+      return data.error.message.trim();
+    }
+  }
+
+  if (status === 400) return 'Please check your input and try again.';
+  if (status === 401) return 'Your session is invalid or has expired.';
+  if (status === 403) return 'You do not have permission to perform this action.';
+  if (status === 409) return 'A conflict occurred with the current resource state.';
+  if (status === 429) return 'Too many requests. Please wait a moment and try again.';
+  if (status >= 500) return 'Server error occurred. Please try again shortly.';
+  return 'Request failed. Please try again.';
+}
+
+async function request(
+  method,
+  path,
+  {
+    body,
+    headers = {},
+    token,
+    auth = true,
+    signal,
+    skipUnauthorizedHandler = false,
+  } = {}
+) {
+  const requestHeaders = {
+    Accept: 'application/json',
+    ...headers,
+  };
+
+  if (body !== undefined && !(body instanceof FormData)) {
+    requestHeaders['Content-Type'] = 'application/json';
+  }
+
+  const activeToken = token !== undefined ? token : auth ? tokenProvider() : null;
+  if (auth && activeToken) {
+    requestHeaders.Authorization = `Bearer ${activeToken}`;
+  }
+
+  let response;
+  try {
+    response = await fetch(resolveUrl(path), {
+      method,
+      headers: requestHeaders,
+      body:
+        body === undefined
+          ? undefined
+          : body instanceof FormData
+            ? body
+            : JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError('Unable to reach the CafeFlow server. Check your connection and try again.', {
+      status: 0,
+      isNetworkError: true,
+    });
+  }
+
+  const data = await parseResponseBody(response);
+
+  if (!response.ok) {
+    const message = extractErrorMessage(data, response.status);
+
+    // Trigger session expiry handler only on 401 for authenticated routes (never on 403)
+    const isAuthPublicRoute =
+      path.startsWith('/auth/login') ||
+      path.startsWith('/auth/accept-invite') ||
+      path.startsWith('/public/');
+
+    if (
+      response.status === 401 &&
+      auth &&
+      !skipUnauthorizedHandler &&
+      !isAuthPublicRoute &&
+      typeof unauthorizedHandler === 'function' &&
+      !handlingUnauthorized
+    ) {
+      handlingUnauthorized = true;
+      try {
+        unauthorizedHandler(message);
+      } finally {
+        globalThis.setTimeout(() => {
+          handlingUnauthorized = false;
+        }, 0);
+      }
+    }
+
+    throw new ApiError(message, {
+      status: response.status,
+      data,
+    });
+  }
+
+  return data;
+}
+
+export const apiClient = {
+  get: (path, options) => request('GET', path, options),
+  post: (path, body, options) => request('POST', path, { ...options, body }),
+  patch: (path, body, options) => request('PATCH', path, { ...options, body }),
+  delete: (path, options) => request('DELETE', path, options),
+};

@@ -1,0 +1,97 @@
+import {
+  listWaiterTables,
+  listWaiterReadyOrders,
+  getWaiterOrderDetails,
+  serveWaiterOrder,
+  listWaiterAssistance,
+  acknowledgeWaiterAssistance,
+  getWaiterStats,
+} from '../services/waiterService.js';
+
+export async function getWaiterTables(req, res, next) {
+  try {
+    const data = await listWaiterTables({
+      cafeId: req.cafeId,
+      query: req.query,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getWaiterReadyOrders(req, res, next) {
+  try {
+    const data = await listWaiterReadyOrders({
+      cafeId: req.cafeId,
+      query: req.query,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getWaiterOrder(req, res, next) {
+  try {
+    const data = await getWaiterOrderDetails({
+      cafeId: req.cafeId,
+      orderNumber: req.params.orderNumber,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function patchServeWaiterOrder(req, res, next) {
+  try {
+    const data = await serveWaiterOrder({
+      cafeId: req.cafeId,
+      cafeName: req.cafe?.name,
+      user: req.user,
+      orderNumber: req.params.orderNumber,
+      body: req.body,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getWaiterAssistance(req, res, next) {
+  try {
+    const data = await listWaiterAssistance({
+      cafeId: req.cafeId,
+      query: req.query,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function patchAcknowledgeWaiterAssistance(req, res, next) {
+  try {
+    const data = await acknowledgeWaiterAssistance({
+      cafeId: req.cafeId,
+      cafeName: req.cafe?.name,
+      user: req.user,
+      requestId: req.params.requestId,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getWaiterDashboardStats(req, res, next) {
+  try {
+    const data = await getWaiterStats({
+      cafeId: req.cafeId,
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}

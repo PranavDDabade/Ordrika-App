@@ -1,0 +1,841 @@
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { test, before, after } from 'node:test';
+
+import { getEnv } from '../src/config/env.js';
+import { connectDB, disconnectDB } from '../src/config/db.js';
+import { createApp } from '../src/app.js';
+import { Cafe } from '../src/models/Cafe.js';
+import { Category } from '../src/models/Category.js';
+import { MenuItem } from '../src/models/MenuItem.js';
+import { Table } from '../src/models/Table.js';
+import { Order } from '../src/models/Order.js';
+import { AssistanceRequest } from '../src/models/AssistanceRequest.js';
+import { Counter } from '../src/models/Counter.js';
+import { resolveTableByQrToken } from '../src/services/qrService.js';
+import {
+  validateOrderTransition,
+  applyOrderStatusTransition,
+  releaseTableIfOrderClosed,
+} from '../src/services/orderService.js';
+
+let env;
+let server;
+let baseUrl;
+let rateLimitServer;
+let rateLimitBaseUrl;
+
+let willowCafe;
+let willowTable08InitialScans = 0;
+
+let testCafe;
+let otherCafe;
+let testCategory;
+let hiddenCategory;
+let testToastItem;
+let testLatteItem;
+let testSoldOutItem;
+let testHiddenItem;
+let otherCafeItem;
+let otherCafeTableQrToken;
+
+let validTable;
+let validTableQrToken;
+let secondTable;
+let secondTableQrToken;
+let thirdTable;
+let thirdTableQrToken;
+let revokedTable;
+let revokedTableQrToken;
+
+const createdCafeIds = [];
+
+async function apiRequest(urlBase, path, { method = 'GET', body, headers: extraHeaders = {} } = {}) {
+  const headers = { ...extraHeaders };
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const res = await fetch(`${urlBase}${path}`, {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+
+  const data = await res.json().catch(() => null);
+  return { status: res.status, headers: res.headers, data };
+}
+
+before(async () => {
+  env = getEnv();
+  await connectDB(env.mongodbUri);
+
+  willowCafe = await Cafe.findOne({ slug: 'willow-and-oak' });
+  assert.ok(willowCafe, 'Seeded Willow & Oak cafe must exist');
+
+  const willowT8 = await Table.findOne({ cafeId: willowCafe._id, number: '08' });
+  willowTable08InitialScans = willowT8?.qrConfig?.scansToday || 0;
+
+  const ts = Date.now();
+
+  testCafe = await Cafe.create({
+    name: 'Test Roast Cafe',
+    slug: `test-roast-${ts}`,
+    contactEmail: `hello-${ts}@testroast.local`,
+    location: 'Brooklyn, NY',
+    address: '100 Test St',
+    wifiName: 'TestRoastWiFi',
+    openUntilLabel: 'Open until 8 pm',
+    taxRateBps: 0, // Zero by default unless configured
+    seasonalPromo: {
+      title: 'Test Morning Deal',
+      subtitle: 'Latte + toast',
+    },
+  });
+  createdCafeIds.push(testCafe._id);
+
+  otherCafe = await Cafe.create({
+    name: 'Other Cafe',
+    slug: `other-cafe-${ts}`,
+    contactEmail: `hello-${ts}@othercafe.local`,
+  });
+  createdCafeIds.push(otherCafe._id);
+
+  testCategory = await Category.create({
+    cafeId: testCafe._id,
+    name: 'Breakfast',
+    slug: 'breakfast',
+    displayOrder: 1,
+    visibility: 'Published',
+  });
+
+  hiddenCategory = await Category.create({
+    cafeId: testCafe._id,
+    name: 'Secret Hidden',
+    slug: 'secret-hidden',
+    displayOrder: 2,
+    visibility: 'Hidden',
+  });
+
+  const otherCategory = await Category.create({
+    cafeId: otherCafe._id,
+    name: 'Other Menu',
+    slug: 'other-menu',
+    displayOrder: 1,
+    visibility: 'Published',
+  });
+
+  testToastItem = await MenuItem.create({
+    cafeId: testCafe._id,
+    categoryId: testCategory._id,
+    slug: 'avocado-toast',
+    name: 'Avocado toast',
+    description: 'Poached egg · sourdough',
+    pricePaise: 1250,
+    availability: 'Available',
+    isPopular: true,
+    badges: [{ label: 'Vegetarian', tone: 'secondary' }],
+    addOns: [{ id: 'extra-egg', label: 'Extra poached egg', pricePaise: 200 }],
+  });
+
+  testLatteItem = await MenuItem.create({
+    cafeId: testCafe._id,
+    categoryId: testCategory._id,
+    slug: 'iced-oat-latte',
+    name: 'Iced oat latte',
+    description: 'Double espresso · oat milk',
+    pricePaise: 550,
+    availability: 'Available',
+    isPopular: true,
+    addOns: [{ id: 'extra-shot', label: 'Extra shot', pricePaise: 150 }],
+  });
+
+  testSoldOutItem = await MenuItem.create({
+    cafeId: testCafe._id,
+    categoryId: testCategory._id,
+    slug: 'sold-out-croissant',
+    name: 'Almond croissant',
+    description: 'Flaky pastry',
+    pricePaise: 450,
+    availability: 'Sold out',
+  });
+
+  testHiddenItem = await MenuItem.create({
+    cafeId: testCafe._id,
+    categoryId: hiddenCategory._id,
+    slug: 'hidden-special',
+    name: 'Hidden Special',
+    pricePaise: 900,
+    availability: 'Available',
+  });
+
+  otherCafeItem = await MenuItem.create({
+    cafeId: otherCafe._id,
+    categoryId: otherCategory._id,
+    slug: 'other-espresso',
+    name: 'Other Espresso',
+    pricePaise: 400,
+    availability: 'Available',
+  });
+
+  otherCafeTableQrToken = crypto.randomBytes(24).toString('hex');
+  await Table.create({
+    cafeId: otherCafe._id,
+    number: '01',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(otherCafeTableQrToken),
+  });
+
+  validTableQrToken = crypto.randomBytes(24).toString('hex');
+  validTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '01',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(validTableQrToken),
+  });
+
+  secondTableQrToken = crypto.randomBytes(24).toString('hex');
+  secondTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '02',
+    seats: 4,
+    area: 'Patio',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(secondTableQrToken),
+  });
+
+  thirdTableQrToken = crypto.randomBytes(24).toString('hex');
+  thirdTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '03',
+    seats: 4,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(thirdTableQrToken),
+  });
+
+  revokedTableQrToken = crypto.randomBytes(24).toString('hex');
+  revokedTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '04',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(revokedTableQrToken),
+    qrConfig: {
+      revokedAt: new Date(),
+    },
+  });
+
+  const app = createApp({
+    corsOrigins: env.corsOrigins,
+    nodeEnv: 'test',
+  });
+  server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const tightApp = createApp({
+    corsOrigins: env.corsOrigins,
+    nodeEnv: 'test',
+    rateLimitOverrides: {
+      tracking: { windowMs: 60 * 1000, max: 3 },
+      orders: { windowMs: 60 * 1000, max: 2 },
+      assistance: { windowMs: 60 * 1000, max: 2 },
+    },
+  });
+  rateLimitServer = http.createServer(tightApp);
+  await new Promise((resolve) => rateLimitServer.listen(0, '127.0.0.1', resolve));
+  rateLimitBaseUrl = `http://127.0.0.1:${rateLimitServer.address().port}`;
+});
+
+after(async () => {
+  if (willowCafe) {
+    await Table.updateOne(
+      { cafeId: willowCafe._id, number: '08' },
+      { $set: { 'qrConfig.scansToday': willowTable08InitialScans } }
+    );
+  }
+
+  if (createdCafeIds.length > 0) {
+    await Promise.all([
+      AssistanceRequest.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      Order.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      Counter.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      Table.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      MenuItem.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      Category.deleteMany({ cafeId: { $in: createdCafeIds } }),
+      Cafe.deleteMany({ _id: { $in: createdCafeIds } }),
+    ]);
+  }
+
+  if (server) await new Promise((resolve) => server.close(resolve));
+  if (rateLimitServer) await new Promise((resolve) => rateLimitServer.close(resolve));
+  await disconnectDB();
+});
+
+test('1. Valid cafe welcome (Willow & Oak)', async () => {
+  const res = await apiRequest(
+    baseUrl,
+    '/api/public/willow-and-oak/welcome?token=dev-qr-willow-and-oak-table-08'
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.data.ok, true);
+  assert.equal(res.data.data.cafe.name, 'Willow & Oak');
+  assert.equal(res.data.data.cafe.wifi.networkName, 'WillowGuest');
+  assert.equal(res.data.data.table.number, '08');
+  assert.equal(res.data.data.table.qrTokenHash, undefined);
+});
+
+test('2. Invalid cafe slug returns 404', async () => {
+  const res = await apiRequest(
+    baseUrl,
+    `/api/public/nonexistent-cafe-xyz/welcome?token=${validTableQrToken}`
+  );
+  assert.equal(res.status, 404);
+});
+
+test('3. Valid QR token resolves table and rejects table-number spoofing', async () => {
+  const okRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${validTableQrToken}`
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.data.data.table.number, '01');
+
+  const spoofRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${validTableQrToken}&table=02`
+  );
+  assert.equal(spoofRes.status, 403);
+});
+
+test('4. Invalid, cross-cafe, and production dev-qr tokens rejected', async () => {
+  const badRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=invalid-qr-token-xyz`
+  );
+  assert.equal(badRes.status, 401);
+
+  const crossRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=dev-qr-willow-and-oak-table-08`
+  );
+  assert.equal(crossRes.status, 401);
+
+  // Production mode must reject predictable dev-qr tokens
+  await assert.rejects(
+    () =>
+      resolveTableByQrToken('willow-and-oak', 'dev-qr-willow-and-oak-table-08', {
+        nodeEnv: 'production',
+      }),
+    /Invalid or revoked table QR token/
+  );
+});
+
+test('5. Revoked QR token and regenerated QR token invalidate old credentials', async () => {
+  const revokedRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${revokedTableQrToken}`
+  );
+  assert.equal(revokedRes.status, 403);
+
+  // Create temp table, regenerate token, verify old token fails and new token works
+  const initialToken = crypto.randomBytes(24).toString('hex');
+  const tempTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '98',
+    seats: 2,
+    area: 'Patio',
+    qrTokenHash: Table.hashQrToken(initialToken),
+  });
+
+  const rotatedToken = tempTable.regenerateQrToken();
+  await tempTable.save();
+
+  const oldRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${initialToken}`
+  );
+  assert.equal(oldRes.status, 401);
+
+  const newRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${rotatedToken}`
+  );
+  assert.equal(newRes.status, 200);
+  assert.equal(newRes.data.data.table.number, '98');
+
+  // Revoke rotated token and verify it stops working immediately
+  tempTable.revokeQrToken();
+  await tempTable.save();
+  const afterRevoke = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/welcome?token=${rotatedToken}`
+  );
+  assert.equal(afterRevoke.status, 401);
+});
+
+test('6 & 7 & 8. Public menu and single menu item lookups', async () => {
+  const menuRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/menu`);
+  assert.equal(menuRes.status, 200);
+  assert.equal(menuRes.data.data.categories.length, 1);
+  const slugs = menuRes.data.data.items.map((i) => i.slug);
+  assert.ok(slugs.includes('avocado-toast'));
+  assert.ok(slugs.includes('sold-out-croissant'));
+  assert.equal(slugs.includes('hidden-special'), false);
+
+  const itemRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/menu/${testToastItem._id.toString()}`
+  );
+  assert.equal(itemRes.status, 200);
+  assert.equal(itemRes.data.data.item.pricePaise, 1250);
+
+  const hiddenRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/menu/${testHiddenItem._id.toString()}`
+  );
+  assert.equal(hiddenRes.status, 404);
+
+  const crossRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/menu/${otherCafeItem._id.toString()}`
+  );
+  assert.equal(crossRes.status, 404);
+
+  const invalidRes = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/menu/nonexistent-item-999`
+  );
+  assert.equal(invalidRes.status, 404);
+});
+
+test('9 & 10 & 11. Rejects sold-out items, cross-cafe items, and invalid add-ons', async () => {
+  const soldOut = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: validTableQrToken,
+      idempotencyKey: `soldout-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: testSoldOutItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(soldOut.status, 400);
+
+  const crossCafe = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: validTableQrToken,
+      idempotencyKey: `crosscafe-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: otherCafeItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(crossCafe.status, 400);
+
+  const badAddon = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: validTableQrToken,
+      idempotencyKey: `badaddon-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [
+        {
+          menuItemId: testToastItem._id.toString(),
+          quantity: 1,
+          selectedAddOns: ['invalid-addon'],
+        },
+      ],
+    },
+  });
+  assert.equal(badAddon.status, 400);
+});
+
+test('12. Payment method validation: rejects card/upi, keeps pay_at_counter and razorpay Pending', async () => {
+  for (const unsupported of ['card', 'upi', 'cash', 'counter']) {
+    const res = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: validTableQrToken,
+        idempotencyKey: `unsupported-${unsupported}-${Date.now()}`,
+        paymentMethod: unsupported,
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    });
+    assert.equal(res.status, 400, `Expected 400 for paymentMethod="${unsupported}"`);
+  }
+
+  // pay_at_counter stays Pending (and ignore client attempt to spoof paymentStatus: "Paid")
+  const counterRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: thirdTableQrToken,
+      idempotencyKey: `counter-pending-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      paymentStatus: 'Paid',
+      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(counterRes.status, 201);
+  assert.equal(counterRes.data.data.order.paymentMethod, 'pay_at_counter');
+  assert.equal(counterRes.data.data.order.paymentStatus, 'Pending');
+
+  // Close order and release thirdTable for razorpay Pending test
+  const counterOrder = await Order.findOne({
+    cafeId: testCafe._id,
+    orderNumber: counterRes.data.data.order.orderNumber,
+  });
+  applyOrderStatusTransition(counterOrder, 'cancelled', { reason: 'Test cleanup' });
+  await counterOrder.save();
+  await releaseTableIfOrderClosed(counterOrder);
+
+  const razorpayRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: thirdTableQrToken,
+      idempotencyKey: `razorpay-pending-${Date.now()}`,
+      paymentMethod: 'razorpay',
+      paymentStatus: 'Paid',
+      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(razorpayRes.status, 201);
+  assert.equal(razorpayRes.data.data.order.paymentMethod, 'razorpay');
+  assert.equal(razorpayRes.data.data.order.paymentStatus, 'Pending');
+
+  const rpOrder = await Order.findOne({
+    cafeId: testCafe._id,
+    orderNumber: razorpayRes.data.data.order.orderNumber,
+  });
+  applyOrderStatusTransition(rpOrder, 'cancelled', { reason: 'Test cleanup' });
+  await rpOrder.save();
+  await releaseTableIfOrderClosed(rpOrder);
+});
+
+let trackedOrderNumber;
+let trackedOrderToken;
+
+test('13 & 14. Server pricing (zero tax then 8% configured tax), sequential order numbers, encrypted tracking token, and table release', async () => {
+  const resZero = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: validTableQrToken,
+      idempotencyKey: `price-zero-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      pricePaise: 1,
+      totalPaise: 1,
+      items: [
+        {
+          menuItemId: testToastItem._id.toString(),
+          quantity: 2,
+          selectedAddOns: ['extra-egg'],
+        },
+        { menuItemId: testLatteItem._id.toString(), quantity: 1 },
+      ],
+    },
+  });
+
+  assert.equal(resZero.status, 201);
+  assert.equal(resZero.data.data.order.subtotalPaise, 3450);
+  assert.equal(resZero.data.data.order.taxPaise, 0);
+  assert.equal(resZero.data.data.order.totalPaise, 3450);
+  assert.equal(resZero.data.data.order.paymentStatus, 'Pending');
+  assert.ok(resZero.data.data.trackingToken);
+
+  trackedOrderNumber = resZero.data.data.order.orderNumber;
+  trackedOrderToken = resZero.data.data.trackingToken;
+
+  // Verify DB stores SHA-256 hash + encrypted ciphertext (never plaintext trackingToken)
+  const dbOrder = await Order.findOne({
+    cafeId: testCafe._id,
+    orderNumber: trackedOrderNumber,
+  }).select('+trackingTokenHash +trackingTokenEncrypted');
+  assert.equal(dbOrder.trackingTokenHash, Order.hashTrackingToken(trackedOrderToken));
+  assert.notEqual(dbOrder.trackingTokenEncrypted, trackedOrderToken);
+  assert.ok(dbOrder.trackingTokenEncrypted.startsWith('v1:'));
+
+  // Configure explicit 800 bps (8%) on testCafe
+  await Cafe.updateOne({ _id: testCafe._id }, { $set: { taxRateBps: 800 } });
+  const resTax = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: secondTableQrToken,
+      idempotencyKey: `price-tax-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: testToastItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(resTax.status, 201);
+  assert.equal(resTax.data.data.order.subtotalPaise, 1250);
+  assert.equal(resTax.data.data.order.taxPaise, 100);
+  assert.equal(resTax.data.data.order.totalPaise, 1350);
+  assert.equal(resTax.data.data.order.orderNumber, trackedOrderNumber + 1);
+
+  // Completing secondTable's order frees it for a new order
+  const order2 = await Order.findOne({
+    cafeId: testCafe._id,
+    orderNumber: resTax.data.data.order.orderNumber,
+  });
+  applyOrderStatusTransition(order2, 'accepted');
+  applyOrderStatusTransition(order2, 'preparing');
+  applyOrderStatusTransition(order2, 'ready');
+  applyOrderStatusTransition(order2, 'served');
+  applyOrderStatusTransition(order2, 'completed');
+  await order2.save();
+  await releaseTableIfOrderClosed(order2);
+
+  const resAfterClose = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: secondTableQrToken,
+      idempotencyKey: `after-close-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(resAfterClose.status, 201);
+  assert.equal(resAfterClose.data.data.order.orderNumber, trackedOrderNumber + 2);
+});
+
+test('15. Idempotent token recovery: normal retry, wrong table (409), cross-cafe isolation, and concurrent retries', async () => {
+  const sharedKey = `idem-recover-${Date.now()}`;
+  const payload = {
+    qrToken: thirdTableQrToken,
+    idempotencyKey: sharedKey,
+    paymentMethod: 'pay_at_counter',
+    items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+  };
+
+  // Sequential create + retry
+  const first = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: payload,
+  });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.idempotentReplay, false);
+  const originalToken = first.data.data.trackingToken;
+  assert.ok(originalToken);
+
+  const retry = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: payload,
+  });
+  assert.equal(retry.status, 200);
+  assert.equal(retry.data.idempotentReplay, true);
+  assert.equal(retry.data.data.order.orderNumber, first.data.data.order.orderNumber);
+  assert.equal(retry.data.data.trackingToken, originalToken);
+
+  // Wrong table with same idempotencyKey -> 409 Conflict, never leaks originalToken
+  const wrongTableRetry = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      ...payload,
+      qrToken: secondTableQrToken,
+    },
+  });
+  assert.equal(wrongTableRetry.status, 409);
+  assert.equal(wrongTableRetry.data?.data?.trackingToken, undefined);
+
+  // Same idempotencyKey on a DIFFERENT cafe must not touch testCafe's order or return its token
+  const otherCafeRes = await apiRequest(baseUrl, `/api/public/${otherCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: otherCafeTableQrToken,
+      idempotencyKey: sharedKey,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: otherCafeItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(otherCafeRes.status, 201);
+  assert.notEqual(otherCafeRes.data.data.trackingToken, originalToken);
+
+  // Concurrent retries on a fresh table with identical idempotencyKey
+  const freeTableToken = crypto.randomBytes(24).toString('hex');
+  await Table.create({
+    cafeId: testCafe._id,
+    number: '05',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(freeTableToken),
+  });
+
+  const concurrentKey = `concurrent-idem-${Date.now()}`;
+  const [c1, c2] = await Promise.all([
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: freeTableToken,
+        idempotencyKey: concurrentKey,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    }),
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: freeTableToken,
+        idempotencyKey: concurrentKey,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    }),
+  ]);
+
+  assert.ok([200, 201].includes(c1.status), `Unexpected c1 status ${c1.status}`);
+  assert.ok([200, 201].includes(c2.status), `Unexpected c2 status ${c2.status}`);
+  assert.equal(c1.data.data.order.orderNumber, c2.data.data.order.orderNumber);
+  assert.equal(c1.data.data.trackingToken, c2.data.data.trackingToken);
+  assert.ok(c1.data.data.trackingToken);
+});
+
+test('16. Concurrent active orders on one table: atomic lock returns 409 and rolls back Counter & Order', async () => {
+  const raceToken = crypto.randomBytes(24).toString('hex');
+  const raceTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '06',
+    seats: 4,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(raceToken),
+  });
+
+  const counterBefore = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
+  const orderCountBefore = await Order.countDocuments({ cafeId: testCafe._id });
+
+  const [r1, r2] = await Promise.all([
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: raceToken,
+        idempotencyKey: `race-a-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    }),
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: raceToken,
+        idempotencyKey: `race-b-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    }),
+  ]);
+
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [201, 409]);
+
+  // Verify transaction rollback: exactly 1 Order created and Counter incremented by only 1
+  const counterAfter = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
+  const orderCountAfter = await Order.countDocuments({ cafeId: testCafe._id });
+  assert.equal(orderCountAfter, orderCountBefore + 1);
+  assert.equal(counterAfter.seq, counterBefore.seq + 1);
+
+  const refreshedTable = await Table.findById(raceTable._id);
+  const winner = r1.status === 201 ? r1 : r2;
+  const winnerDb = await Order.findOne({
+    cafeId: testCafe._id,
+    orderNumber: winner.data.data.order.orderNumber,
+  });
+  assert.equal(refreshedTable.activeOrderId.toString(), winnerDb._id.toString());
+});
+
+test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {
+  const missing = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/orders/${trackedOrderNumber}`
+  );
+  assert.equal(missing.status, 401);
+
+  // Query parameter ?token= must NOT be accepted
+  const queryAttempt = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/orders/${trackedOrderNumber}?token=${trackedOrderToken}`
+  );
+  assert.equal(queryAttempt.status, 401);
+
+  const invalidBearer = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/orders/${trackedOrderNumber}`,
+    { headers: { Authorization: 'Bearer wrong-token-value' } }
+  );
+  assert.equal(invalidBearer.status, 401);
+
+  // Cross-cafe tracking with valid token must fail
+  const crossCafeTrack = await apiRequest(
+    baseUrl,
+    `/api/public/${otherCafe.slug}/orders/${trackedOrderNumber}`,
+    { headers: { Authorization: `Bearer ${trackedOrderToken}` } }
+  );
+  assert.equal(crossCafeTrack.status, 401);
+
+  // Valid Authorization: Bearer <trackingToken>
+  const validTrack = await apiRequest(
+    baseUrl,
+    `/api/public/${testCafe.slug}/orders/${trackedOrderNumber}`,
+    { headers: { Authorization: `Bearer ${trackedOrderToken}` } }
+  );
+  assert.equal(validTrack.status, 200);
+  const order = validTrack.data.data.order;
+  assert.equal(order.orderNumber, trackedOrderNumber);
+  assert.equal(order.tableNumber, '01');
+  assert.equal(order.status, 'new');
+  assert.equal(order.trackingTokenHash, undefined);
+  assert.equal(order.trackingTokenEncrypted, undefined);
+  assert.equal(order.idempotencyKey, undefined);
+  assert.equal(order.cafeId, undefined);
+  assert.equal(order.customerDetails, undefined);
+});
+
+test('18 & 19. Customer assistance creation + duplicate protection', async () => {
+  const first = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: validTableQrToken },
+  });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.data.request.status, 'pending');
+
+  const dup = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: validTableQrToken },
+  });
+  assert.equal(dup.status, 409);
+});
+
+test('20. Rate-limit returns 429 on tracking endpoint beyond configured max', async () => {
+  const path = `/api/public/${testCafe.slug}/orders/${trackedOrderNumber}`;
+  const authHeaders = { Authorization: `Bearer ${trackedOrderToken}` };
+
+  const r1 = await apiRequest(rateLimitBaseUrl, path, { headers: authHeaders });
+  const r2 = await apiRequest(rateLimitBaseUrl, path, { headers: authHeaders });
+  const r3 = await apiRequest(rateLimitBaseUrl, path, { headers: authHeaders });
+  const r4 = await apiRequest(rateLimitBaseUrl, path, { headers: authHeaders });
+
+  assert.equal(r1.status, 200);
+  assert.equal(r2.status, 200);
+  assert.equal(r3.status, 200);
+  assert.equal(r4.status, 429);
+  assert.ok(r4.headers.get('retry-after'));
+  assert.equal(r4.headers.get('x-ratelimit-limit'), '3');
+});
+
+test('21. Order lifecycle transition validation', () => {
+  assert.equal(validateOrderTransition('new', 'accepted'), true);
+  assert.equal(validateOrderTransition('accepted', 'preparing'), true);
+  assert.equal(validateOrderTransition('preparing', 'ready'), true);
+  assert.equal(validateOrderTransition('ready', 'served'), true);
+  assert.equal(validateOrderTransition('served', 'completed'), true);
+  assert.equal(validateOrderTransition('new', 'rejected'), true);
+  assert.equal(validateOrderTransition('preparing', 'cancelled'), true);
+
+  assert.throws(() => validateOrderTransition('new', 'ready'), /Invalid order status transition/);
+  assert.throws(() => validateOrderTransition('completed', 'cancelled'), /Invalid order status transition/);
+});

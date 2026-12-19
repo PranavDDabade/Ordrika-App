@@ -1,0 +1,98 @@
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import mongoose from 'mongoose';
+import authRoutes from './routes/authRoutes.js';
+import { createPublicRoutes } from './routes/publicRoutes.js';
+import { createRazorpayWebhookRoutes } from './routes/razorpayWebhookRoutes.js';
+import kitchenRoutes from './routes/kitchenRoutes.js';
+import waiterRoutes from './routes/waiterRoutes.js';
+import adminRoutes from './routes/adminRoutes.js';
+import platformRoutes from './routes/platformRoutes.js';
+
+export function createApp({
+  corsOrigins = [],
+  nodeEnv = 'development',
+  rateLimitOverrides = {},
+  razorpayGateway = null,
+  razorpayConfig = {},
+  configureRoutes,
+} = {}) {
+  const app = express();
+
+  app.use(helmet());
+  app.use(
+    cors({
+      origin(origin, callback) {
+        if (!origin || corsOrigins.length === 0 || corsOrigins.includes(origin)) {
+          return callback(null, true);
+        }
+        return callback(new Error('Origin not allowed by CORS'));
+      },
+      credentials: true,
+    })
+  );
+
+  // Mount raw-body webhook handler BEFORE express.json() so HMAC verifies unmodified request bytes
+  app.use('/api/webhooks/razorpay', createRazorpayWebhookRoutes({ razorpayConfig }));
+
+  app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    const readyStates = {
+      0: 'disconnected',
+      1: 'connected',
+      2: 'connecting',
+      3: 'disconnecting',
+    };
+    const dbState = readyStates[mongoose.connection.readyState] || 'unknown';
+    res.status(200).json({
+      ok: true,
+      service: 'cafeflow-server',
+      dbState,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.use('/api/auth', authRoutes);
+  app.use('/api/kitchen', kitchenRoutes);
+  app.use('/api/waiter', waiterRoutes);
+  app.use('/api/admin', adminRoutes);
+  app.use('/api/platform', platformRoutes);
+  app.use(
+    '/api/public/:cafeSlug',
+    createPublicRoutes(rateLimitOverrides, { razorpayGateway, razorpayConfig })
+  );
+
+  if (typeof configureRoutes === 'function') {
+    configureRoutes(app);
+  }
+
+  app.use((req, _res, next) => {
+    const error = new Error(`Route not found: ${req.method} ${req.originalUrl}`);
+    error.statusCode = 404;
+    next(error);
+  });
+
+  app.use((err, _req, res, _next) => {
+    const statusCode = err.statusCode || (err.name === 'ValidationError' ? 400 : 500);
+    const message =
+      statusCode === 500 && nodeEnv === 'production'
+        ? 'Internal server error'
+        : err.message || 'Unexpected error';
+    const payload = {
+      ok: false,
+      message,
+      error: {
+        message,
+        statusCode,
+      },
+    };
+    if (nodeEnv !== 'production' && err.stack) {
+      payload.error.stack = err.stack;
+    }
+    res.status(statusCode).json(payload);
+  });
+
+  return app;
+}

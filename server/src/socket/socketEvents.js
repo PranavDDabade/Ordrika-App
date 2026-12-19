@@ -1,0 +1,294 @@
+import {
+  PLATFORM_ADMIN_ROOM,
+  PLATFORM_SUPPORT_ROOM,
+  getAdminRoom,
+  getCustomerMenuRoom,
+  getKitchenRoom,
+  getOrderRoom,
+  getTableRoom,
+  getWaiterRoom,
+} from './socketRooms.js';
+
+let ioInstance = null;
+let customEmitterOverride = null;
+
+export function setSocketServer(io) {
+  ioInstance = io;
+}
+
+export function getSocketServer() {
+  return ioInstance;
+}
+
+export function setSocketEmitterOverride(fn) {
+  customEmitterOverride = typeof fn === 'function' ? fn : null;
+}
+
+function safeEmitToRoom(room, eventName, payload) {
+  try {
+    if (customEmitterOverride) {
+      customEmitterOverride(room, eventName, payload);
+      return;
+    }
+    if (!ioInstance) return;
+    ioInstance.to(room).emit(eventName, payload);
+  } catch (err) {
+    // Never fail a committed DB/REST operation due to socket delivery failure
+    console.error(`[socket] Delivery error for ${eventName} -> ${room}:`, err.message);
+  }
+}
+
+function isKitchenVisiblePayment(order) {
+  return (
+    order.paymentMethod === 'pay_at_counter' ||
+    (order.paymentMethod === 'razorpay' && order.paymentStatus === 'Paid')
+  );
+}
+
+function serializeOrderItems(items = []) {
+  return items.map((item) => ({
+    name: item.nameSnapshot || item.name || '',
+    quantity: item.quantity,
+    selectedAddOns: (item.selectedAddOns || []).map((a) => ({
+      id: a.id,
+      label: a.label,
+    })),
+    specialInstructions: item.specialInstructions || '',
+  }));
+}
+
+export function serializeOrderCreatedPayload(order) {
+  return {
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    createdAt: order.createdAt ? new Date(order.createdAt).toISOString() : new Date().toISOString(),
+    items: serializeOrderItems(order.items),
+  };
+}
+
+export function serializeOrderStatusPayload(order, previousStatus) {
+  return {
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    previousStatus,
+    status: order.status,
+    paymentMethod: order.paymentMethod,
+    paymentStatus: order.paymentStatus,
+    updatedAt: order.updatedAt ? new Date(order.updatedAt).toISOString() : new Date().toISOString(),
+  };
+}
+
+export function emitOrderCreated({ cafeId, order }) {
+  const payload = serializeOrderCreatedPayload(order);
+  safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:created', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'order:created', payload);
+
+  // Payment visibility: unpaid Razorpay orders MUST NOT appear in kitchen queue
+  if (isKitchenVisiblePayment(order)) {
+    safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', payload);
+  }
+}
+
+export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
+  const payload = serializeOrderStatusPayload(order, previousStatus);
+
+  safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:status_updated', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'order:status_updated', payload);
+
+  if (isKitchenVisiblePayment(order)) {
+    safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_updated', payload);
+    safeEmitToRoom(getKitchenRoom(cafeId), 'order:status_updated', payload);
+  }
+
+  if (order.status === 'ready' && isKitchenVisiblePayment(order)) {
+    const readyPayload = {
+      ...payload,
+      items: serializeOrderItems(order.items),
+    };
+    safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:ready_order_created', readyPayload);
+    safeEmitToRoom(getWaiterRoom(cafeId), 'order:waiter_notified', readyPayload);
+  }
+
+  if (order.status === 'served') {
+    safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:order_served', payload);
+  }
+
+  if (order.status === 'completed') {
+    safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:completed', payload);
+    safeEmitToRoom(getAdminRoom(cafeId), 'order:completed', payload);
+    safeEmitToRoom(getKitchenRoom(cafeId), 'order:completed', payload);
+    safeEmitToRoom(getWaiterRoom(cafeId), 'order:completed', payload);
+  }
+
+  if (order.status === 'cancelled') {
+    safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:cancelled', payload);
+    safeEmitToRoom(getAdminRoom(cafeId), 'order:cancelled', payload);
+    if (isKitchenVisiblePayment(order)) {
+      safeEmitToRoom(getKitchenRoom(cafeId), 'order:cancelled', payload);
+    }
+    safeEmitToRoom(getWaiterRoom(cafeId), 'order:cancelled', payload);
+  }
+
+  if (order.status === 'rejected') {
+    safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:rejected', payload);
+    safeEmitToRoom(getAdminRoom(cafeId), 'order:rejected', payload);
+    if (isKitchenVisiblePayment(order)) {
+      safeEmitToRoom(getKitchenRoom(cafeId), 'order:rejected', payload);
+    }
+  }
+}
+
+export function emitPaymentCaptured({ cafeId, order, payment, newlyPaid = false }) {
+  const payload = {
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    status: 'captured',
+    paymentStatus: order.paymentStatus,
+    amountPaise: payment.amountPaise,
+    currency: payment.currency,
+    capturedAt: payment.capturedAt
+      ? new Date(payment.capturedAt).toISOString()
+      : new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'payment:captured', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'payment:captured', payload);
+
+  // When a Razorpay order transitions to Paid, it becomes eligible for kitchen queue!
+  if (newlyPaid && order.paymentMethod === 'razorpay') {
+    const orderPayload = serializeOrderCreatedPayload(order);
+    if (['new', 'accepted', 'preparing', 'ready'].includes(order.status)) {
+      safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', orderPayload);
+    }
+    if (order.status === 'ready') {
+      safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:ready_order_created', orderPayload);
+    }
+  }
+}
+
+export function emitPaymentFailed({ cafeId, order, payment }) {
+  const payload = {
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    status: 'failed',
+    paymentStatus: order.paymentStatus,
+    failureCode: payment.failureCode || 'PAYMENT_FAILED',
+    failedAt: payment.failedAt ? new Date(payment.failedAt).toISOString() : new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'payment:failed', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'payment:failed', payload);
+}
+
+export function emitAssistanceCreated({ cafeId, request }) {
+  const payload = {
+    requestId: request._id.toString(),
+    tableNumber: request.tableNumber,
+    requestType: request.requestType || 'waiter_assistance',
+    message: request.message || '',
+    status: request.status,
+    createdAt: request.createdAt ? new Date(request.createdAt).toISOString() : new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_created', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_created', payload);
+}
+
+export function emitAssistanceAcknowledged({ cafeId, request }) {
+  const payload = {
+    requestId: request._id.toString(),
+    tableNumber: request.tableNumber,
+    requestType: request.requestType || 'waiter_assistance',
+    status: request.status,
+    acknowledgedAt: request.acknowledgedAt
+      ? new Date(request.acknowledgedAt).toISOString()
+      : new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_acknowledged', payload);
+  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_acknowledged', payload);
+  safeEmitToRoom(
+    getTableRoom(cafeId, request.tableNumber),
+    'waiter:assistance_acknowledged',
+    payload
+  );
+}
+
+export function emitTableStatusUpdated({ cafeId, table }) {
+  const payload = {
+    tableId: table._id.toString(),
+    tableNumber: table.number,
+    status: table.status,
+    area: table.area,
+    activeOrderId: table.activeOrderId ? table.activeOrderId.toString() : null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getAdminRoom(cafeId), 'table:status_updated', payload);
+  safeEmitToRoom(getWaiterRoom(cafeId), 'table:status_updated', payload);
+}
+
+export function emitMenuUpdated({ cafeId, action, item = null }) {
+  const payload = {
+    action,
+    itemId: item?._id?.toString() || item?.id || null,
+    availability: item?.availability || null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getAdminRoom(cafeId), 'menu:updated', payload);
+  safeEmitToRoom(getKitchenRoom(cafeId), 'menu:updated', payload);
+  safeEmitToRoom(getCustomerMenuRoom(cafeId), 'menu:updated', payload);
+}
+
+export function emitCategoriesUpdated({ cafeId, action }) {
+  const payload = {
+    action,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(getAdminRoom(cafeId), 'categories:updated', payload);
+  safeEmitToRoom(getCustomerMenuRoom(cafeId), 'categories:updated', payload);
+}
+
+export function emitPlatformCafeStatusUpdated({ cafe }) {
+  const payload = {
+    cafeId: cafe._id.toString(),
+    slug: cafe.slug,
+    name: cafe.name,
+    status: cafe.status,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(PLATFORM_ADMIN_ROOM, 'platform:cafe_status_updated', payload);
+  safeEmitToRoom(PLATFORM_SUPPORT_ROOM, 'platform:cafe_status_updated', payload);
+}
+
+export function emitPlatformSubscriptionUpdated({ subscription }) {
+  const payload = {
+    subscriptionId: subscription._id.toString(),
+    cafeId: subscription.cafeId?._id?.toString() || subscription.cafeId?.toString(),
+    status: subscription.status,
+    renewalDate: subscription.renewalDate ? new Date(subscription.renewalDate).toISOString() : null,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(PLATFORM_ADMIN_ROOM, 'platform:subscription_updated', payload);
+  safeEmitToRoom(PLATFORM_SUPPORT_ROOM, 'platform:subscription_updated', payload);
+}
+
+export function emitPlatformSubscriptionPlanUpdated({ plan }) {
+  const payload = {
+    planId: plan._id.toString(),
+    name: plan.name,
+    slug: plan.slug,
+    isActive: plan.isActive !== false,
+    updatedAt: new Date().toISOString(),
+  };
+
+  safeEmitToRoom(PLATFORM_ADMIN_ROOM, 'platform:subscription_plan_updated', payload);
+  safeEmitToRoom(PLATFORM_SUPPORT_ROOM, 'platform:subscription_plan_updated', payload);
+}

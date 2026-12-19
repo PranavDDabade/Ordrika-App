@@ -1,0 +1,23 @@
+import { Router } from 'express';
+import { protect } from '../middleware/auth.js';
+import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
+import {
+  getKitchenOrders,
+  getKitchenHistory,
+  getKitchenOrder,
+  patchKitchenOrderStatus,
+  getKitchenDashboardStats,
+} from '../controllers/kitchenController.js';
+
+const router = Router();
+
+// Strictly protect all Kitchen routes: authenticated + cafe tenant + kitchen role only
+router.use(protect, requireCafeAccess, requireRole('kitchen'));
+
+router.get('/stats', getKitchenDashboardStats);
+router.get('/orders/history', getKitchenHistory);
+router.get('/orders', getKitchenOrders);
+router.get('/orders/:orderNumber', getKitchenOrder);
+router.patch('/orders/:orderNumber/status', patchKitchenOrderStatus);
+
+export default router;

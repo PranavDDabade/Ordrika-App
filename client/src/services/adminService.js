@@ -1,0 +1,348 @@
+import { API_BASE_URL, ApiError, apiClient } from './apiClient.js';
+
+function buildQuery(params = {}) {
+  const sp = new URLSearchParams();
+  Object.entries(params).forEach(([key, val]) => {
+    if (val !== undefined && val !== null && String(val).trim() !== '') {
+      sp.set(key, String(val).trim());
+    }
+  });
+  const qs = sp.toString();
+  return qs ? `?${qs}` : '';
+}
+
+export function rupeesToPaise(rawRupees) {
+  const num = Number(rawRupees);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100);
+}
+
+export function paiseToRupeesInput(paise) {
+  const val = Number(paise);
+  if (!Number.isFinite(val)) return '0.00';
+  return (val / 100).toFixed(2);
+}
+
+export function formatOrderStatusLabel(status) {
+  const labels = {
+    new: 'New',
+    accepted: 'Accepted',
+    preparing: 'Preparing',
+    ready: 'Ready',
+    served: 'Served',
+    completed: 'Completed',
+    cancelled: 'Cancelled',
+    rejected: 'Rejected',
+  };
+  return labels[status] || status || 'Unknown';
+}
+
+// ─── DASHBOARD ────────────────────────────────────────────────────────────────
+
+export async function getAdminDashboard() {
+  const res = await apiClient.get('/admin/dashboard');
+  return res?.data || null;
+}
+
+// ─── ORDERS ───────────────────────────────────────────────────────────────────
+
+export async function getAdminOrders({
+  status,
+  paymentStatus,
+  paymentMethod,
+  tableNumber,
+  search,
+  startDate,
+  endDate,
+  sort,
+  page,
+  limit,
+} = {}) {
+  const qs = buildQuery({
+    status,
+    paymentStatus,
+    paymentMethod,
+    tableNumber,
+    search,
+    startDate,
+    endDate,
+    sort,
+    page,
+    limit,
+  });
+  const res = await apiClient.get(`/admin/orders${qs}`);
+  return {
+    orders: res?.data?.orders || [],
+    pagination: res?.data?.pagination || { page: 1, limit: 20, total: 0, totalPages: 1 },
+  };
+}
+
+export async function getAdminOrderStats() {
+  const res = await apiClient.get('/admin/orders/stats');
+  return res?.data || { byStatus: {}, byPaymentStatus: {} };
+}
+
+export async function getAdminOrderDetails(orderNumber) {
+  const res = await apiClient.get(
+    `/admin/orders/${encodeURIComponent(String(orderNumber || '').trim())}`
+  );
+  return res?.data?.order || null;
+}
+
+export async function updateAdminOrderStatus(orderNumber, { status, reason } = {}) {
+  const payload = { status };
+  if (typeof reason === 'string' && reason.trim()) {
+    payload.reason = reason.trim();
+  }
+  const res = await apiClient.patch(
+    `/admin/orders/${encodeURIComponent(String(orderNumber || '').trim())}/status`,
+    payload
+  );
+  return res?.data || null;
+}
+
+// ─── MENU ─────────────────────────────────────────────────────────────────────
+
+export async function getAdminMenu({ categoryId, availability, search, page, limit } = {}) {
+  const qs = buildQuery({ categoryId, availability, search, page, limit });
+  const res = await apiClient.get(`/admin/menu${qs}`);
+  return {
+    items: res?.data?.items || [],
+    pagination: res?.data?.pagination || { page: 1, limit: 50, total: 0, totalPages: 1 },
+  };
+}
+
+export async function createAdminMenuItem(payload) {
+  const res = await apiClient.post('/admin/menu', payload);
+  return res?.data?.item || null;
+}
+
+export async function updateAdminMenuItem(itemId, payload) {
+  const res = await apiClient.patch(
+    `/admin/menu/${encodeURIComponent(String(itemId || '').trim())}`,
+    payload
+  );
+  return res?.data?.item || null;
+}
+
+export async function deleteAdminMenuItem(itemId) {
+  const res = await apiClient.delete(
+    `/admin/menu/${encodeURIComponent(String(itemId || '').trim())}`
+  );
+  return res?.data?.deletedId || null;
+}
+
+export async function updateAdminMenuAvailability(itemId, availability) {
+  const res = await apiClient.patch(
+    `/admin/menu/${encodeURIComponent(String(itemId || '').trim())}/availability`,
+    { availability }
+  );
+  return res?.data?.item || null;
+}
+
+// ─── CATEGORIES ───────────────────────────────────────────────────────────────
+
+export async function getAdminCategories() {
+  const res = await apiClient.get('/admin/categories');
+  return res?.data?.categories || [];
+}
+
+export async function createAdminCategory(payload) {
+  const res = await apiClient.post('/admin/categories', payload);
+  return res?.data?.category || null;
+}
+
+export async function updateAdminCategory(categoryId, payload) {
+  const res = await apiClient.patch(
+    `/admin/categories/${encodeURIComponent(String(categoryId || '').trim())}`,
+    payload
+  );
+  return res?.data?.category || null;
+}
+
+export async function deleteAdminCategory(categoryId) {
+  const res = await apiClient.delete(
+    `/admin/categories/${encodeURIComponent(String(categoryId || '').trim())}`
+  );
+  return res?.data?.deletedId || null;
+}
+
+export async function reorderAdminCategories(categoryIds) {
+  const res = await apiClient.patch('/admin/categories/reorder', { categoryIds });
+  return res?.data?.categories || [];
+}
+
+// ─── TABLES & QR CODES ────────────────────────────────────────────────────────
+
+export async function getAdminTables({ area, status, page, limit } = {}) {
+  const qs = buildQuery({ area, status, page, limit });
+  const res = await apiClient.get(`/admin/tables${qs}`);
+  return {
+    tables: res?.data?.tables || [],
+    pagination: res?.data?.pagination || { page: 1, limit: 50, total: 0, totalPages: 1 },
+  };
+}
+
+export async function createAdminTable(payload) {
+  const res = await apiClient.post('/admin/tables', payload);
+  return res?.data?.table || null;
+}
+
+export async function updateAdminTable(tableId, payload) {
+  const res = await apiClient.patch(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}`,
+    payload
+  );
+  return res?.data?.table || null;
+}
+
+export async function deleteAdminTable(tableId) {
+  const res = await apiClient.delete(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}`
+  );
+  return res?.data?.deletedId || null;
+}
+
+export async function assignTableWaiter(tableId, waiterId) {
+  const res = await apiClient.patch(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}/assignment`,
+    { waiterId: waiterId || null }
+  );
+  return res?.data?.table || null;
+}
+
+export async function getAdminQrCodes() {
+  const res = await apiClient.get('/admin/qr-codes');
+  return res?.data?.qrCodes || [];
+}
+
+export async function regenerateTableQrCode(tableId) {
+  const res = await apiClient.post(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}/qr-code/regenerate`,
+    {}
+  );
+  return res?.data || null;
+}
+
+export async function revokeTableQrCode(tableId) {
+  const res = await apiClient.post(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}/qr-code/revoke`,
+    {}
+  );
+  return res?.data || null;
+}
+
+// ─── STAFF ────────────────────────────────────────────────────────────────────
+
+export async function getAdminStaff() {
+  const res = await apiClient.get('/admin/staff');
+  return {
+    staff: res?.data?.staff || [],
+    counts: res?.data?.counts || { managers: 0, kitchen: 0, waiters: 0 },
+  };
+}
+
+export async function inviteAdminStaff(payload) {
+  const res = await apiClient.post('/admin/staff/invitations', payload);
+  return res?.data || null;
+}
+
+export async function updateAdminStaffMember(userId, payload) {
+  const res = await apiClient.patch(
+    `/admin/staff/${encodeURIComponent(String(userId || '').trim())}`,
+    payload
+  );
+  return res?.data?.staff || null;
+}
+
+export async function updateAdminStaffStatus(userId, status) {
+  const res = await apiClient.patch(
+    `/admin/staff/${encodeURIComponent(String(userId || '').trim())}/status`,
+    { status }
+  );
+  return res?.data?.staff || null;
+}
+
+// ─── REPORTS ──────────────────────────────────────────────────────────────────
+
+export async function getAdminReportsOverview({ startDate, endDate } = {}) {
+  const qs = buildQuery({ startDate, endDate });
+  const res = await apiClient.get(`/admin/reports/overview${qs}`);
+  return res?.data || null;
+}
+
+export async function getAdminRevenueReport({ startDate, endDate, groupBy } = {}) {
+  const qs = buildQuery({ startDate, endDate, groupBy });
+  const res = await apiClient.get(`/admin/reports/revenue${qs}`);
+  return res?.data || null;
+}
+
+export async function getAdminOrdersReport({ startDate, endDate } = {}) {
+  const qs = buildQuery({ startDate, endDate });
+  const res = await apiClient.get(`/admin/reports/orders${qs}`);
+  return res?.data || null;
+}
+
+export async function getAdminPopularItemsReport({ startDate, endDate, limit } = {}) {
+  const qs = buildQuery({ startDate, endDate, limit });
+  const res = await apiClient.get(`/admin/reports/popular-items${qs}`);
+  return res?.data || null;
+}
+
+/**
+ * Downloads the authoritative CSV report from GET /api/admin/reports/overview?format=csv.
+ */
+export async function downloadAdminOverviewCsv({ token, startDate, endDate } = {}) {
+  const qs = buildQuery({ startDate, endDate, format: 'csv' });
+  const response = await fetch(`${API_BASE_URL}/admin/reports/overview${qs}`, {
+    method: 'GET',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  if (!response.ok) {
+    throw new ApiError('Unable to export CSV report.', { status: response.status });
+  }
+
+  const csvText = await response.text();
+  if (typeof document !== 'undefined') {
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `cafeflow-report-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+  return csvText;
+}
+
+// ─── SETTINGS ─────────────────────────────────────────────────────────────────
+
+export async function getAdminSettings() {
+  const res = await apiClient.get('/admin/settings');
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminProfileSettings(payload) {
+  const res = await apiClient.patch('/admin/settings/profile', payload);
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminBusinessHours(payload) {
+  const res = await apiClient.patch('/admin/settings/business-hours', payload);
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminPreferences(payload) {
+  const res = await apiClient.patch('/admin/settings/preferences', payload);
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminTaxSettings(taxRateBps) {
+  const res = await apiClient.patch('/admin/settings/tax', { taxRateBps });
+  return res?.data?.settings || null;
+}

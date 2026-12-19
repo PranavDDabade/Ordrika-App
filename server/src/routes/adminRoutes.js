@@ -1,0 +1,67 @@
+import { Router } from 'express';
+import { protect } from '../middleware/auth.js';
+import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
+import * as adminController from '../controllers/adminController.js';
+
+const router = Router();
+
+// Base protection: authenticated cafe owner or manager only
+router.use(protect, requireCafeAccess, requireRole('owner', 'manager'));
+
+// Dashboard
+router.get('/dashboard', adminController.getDashboard);
+
+// Orders (stats before :orderNumber!)
+router.get('/orders/stats', adminController.getOrderStats);
+router.get('/orders', adminController.getOrders);
+router.get('/orders/:orderNumber', adminController.getOrder);
+router.patch('/orders/:orderNumber/status', adminController.patchOrderStatus);
+
+// Menu
+router.get('/menu', adminController.getMenu);
+router.post('/menu', adminController.postMenu);
+router.get('/menu/:itemId', adminController.getMenuItem);
+router.patch('/menu/:itemId', adminController.patchMenuItem);
+router.delete('/menu/:itemId', adminController.deleteMenuItem);
+router.patch('/menu/:itemId/availability', adminController.patchMenuAvailability);
+
+// Categories (reorder before :categoryId!)
+router.patch('/categories/reorder', adminController.patchReorderCategories);
+router.get('/categories', adminController.getCategories);
+router.post('/categories', adminController.postCategory);
+router.patch('/categories/:categoryId', adminController.patchCategory);
+router.delete('/categories/:categoryId', adminController.deleteCategory);
+
+// Tables & Assignments
+router.get('/tables', adminController.getTables);
+router.post('/tables', adminController.postTable);
+router.get('/tables/:tableId', adminController.getTable);
+router.patch('/tables/:tableId', adminController.patchTable);
+router.delete('/tables/:tableId', adminController.deleteTable);
+router.patch('/tables/:tableId/assignment', adminController.patchTableAssignment);
+
+// QR Codes
+router.get('/qr-codes', adminController.getQrCodes);
+router.post('/tables/:tableId/qr-code/regenerate', adminController.postRegenerateQrCode);
+router.post('/tables/:tableId/qr-code/revoke', adminController.postRevokeQrCode);
+
+// Staff
+router.get('/staff', adminController.getStaff);
+router.post('/staff/invitations', adminController.postStaffInvitation);
+router.patch('/staff/:userId', adminController.patchStaffMember);
+router.patch('/staff/:userId/status', adminController.patchStaffStatus);
+
+// Reports
+router.get('/reports/overview', adminController.getReportsOverview);
+router.get('/reports/revenue', adminController.getRevenueReport);
+router.get('/reports/orders', adminController.getOrdersReport);
+router.get('/reports/popular-items', adminController.getPopularItemsReport);
+
+// Settings (profile & tax are strictly owner-only)
+router.get('/settings', adminController.getSettings);
+router.patch('/settings/profile', requireRole('owner'), adminController.patchProfileSettings);
+router.patch('/settings/business-hours', adminController.patchBusinessHours);
+router.patch('/settings/preferences', adminController.patchPreferences);
+router.patch('/settings/tax', requireRole('owner'), adminController.patchTaxSettings);
+
+export default router;

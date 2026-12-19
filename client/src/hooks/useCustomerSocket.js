@@ -1,0 +1,158 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  connectCustomerSocket,
+  disconnectCustomerSocket,
+} from '../services/socketClient.js';
+
+/**
+ * Manages the customer Socket.IO lifecycle (QR table + order tracking rooms),
+ * ensuring no duplicate sockets/listeners and automatic resync on reconnect.
+ */
+export function useCustomerSocket({
+  cafeSlug,
+  qrToken,
+  orderNumber,
+  trackingToken,
+  enabled = true,
+  onMenuUpdated,
+  onCategoriesUpdated,
+  onOrderEvent,
+  onPaymentEvent,
+  onAssistanceAcknowledged,
+  onReconnect,
+}) {
+  const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
+  const [socketError, setSocketError] = useState('');
+
+  const handlersRef = useRef({
+    onMenuUpdated,
+    onCategoriesUpdated,
+    onOrderEvent,
+    onPaymentEvent,
+    onAssistanceAcknowledged,
+    onReconnect,
+  });
+
+  handlersRef.current = {
+    onMenuUpdated,
+    onCategoriesUpdated,
+    onOrderEvent,
+    onPaymentEvent,
+    onAssistanceAcknowledged,
+    onReconnect,
+  };
+
+  useEffect(() => {
+    const hasCreds = Boolean(cafeSlug && (qrToken || (orderNumber && trackingToken)));
+    if (!enabled || !hasCreds) {
+      setConnectionState('disconnected');
+      return undefined;
+    }
+
+    const socket = connectCustomerSocket({
+      cafeSlug,
+      qrToken,
+      orderNumber,
+      trackingToken,
+    });
+
+    if (!socket) {
+      setConnectionState('disconnected');
+      return undefined;
+    }
+
+    setConnectionState(socket.connected ? 'connected' : 'connecting');
+    setSocketError('');
+    let hasConnectedOnce = socket.connected;
+
+    const ensureSubscribed = () => {
+      if (cafeSlug && orderNumber && trackingToken) {
+        socket.emit('customer:subscribe_order', {
+          cafeSlug,
+          orderNumber: Number(orderNumber),
+          trackingToken,
+        });
+      }
+      if (cafeSlug && qrToken) {
+        socket.emit('customer:subscribe_table', {
+          cafeSlug,
+          qrToken,
+        });
+      }
+    };
+
+    const handleConnect = () => {
+      setConnectionState('connected');
+      setSocketError('');
+      ensureSubscribed();
+      if (hasConnectedOnce) {
+        handlersRef.current.onReconnect?.();
+      }
+      hasConnectedOnce = true;
+    };
+
+    const handleDisconnect = () => {
+      setConnectionState('disconnected');
+    };
+
+    const handleConnectError = (err) => {
+      setConnectionState('error');
+      setSocketError(err?.message || 'Realtime connection unavailable');
+    };
+
+    const handleMenuUpdated = (payload) => handlersRef.current.onMenuUpdated?.(payload);
+    const handleCategoriesUpdated = (payload) => handlersRef.current.onCategoriesUpdated?.(payload);
+    const handleOrderEvent = (payload) => handlersRef.current.onOrderEvent?.(payload);
+    const handlePaymentEvent = (payload) => handlersRef.current.onPaymentEvent?.(payload);
+    const handleAssistanceAck = (payload) =>
+      handlersRef.current.onAssistanceAcknowledged?.(payload);
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('connect_error', handleConnectError);
+
+    socket.on('menu:updated', handleMenuUpdated);
+    socket.on('categories:updated', handleCategoriesUpdated);
+
+    socket.on('order:created', handleOrderEvent);
+    socket.on('order:status_updated', handleOrderEvent);
+    socket.on('order:completed', handleOrderEvent);
+    socket.on('order:cancelled', handleOrderEvent);
+    socket.on('order:rejected', handleOrderEvent);
+
+    socket.on('payment:captured', handlePaymentEvent);
+    socket.on('payment:failed', handlePaymentEvent);
+
+    socket.on('waiter:assistance_acknowledged', handleAssistanceAck);
+
+    if (socket.connected) {
+      ensureSubscribed();
+    }
+
+    return () => {
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('connect_error', handleConnectError);
+
+      socket.off('menu:updated', handleMenuUpdated);
+      socket.off('categories:updated', handleCategoriesUpdated);
+
+      socket.off('order:created', handleOrderEvent);
+      socket.off('order:status_updated', handleOrderEvent);
+      socket.off('order:completed', handleOrderEvent);
+      socket.off('order:cancelled', handleOrderEvent);
+      socket.off('order:rejected', handleOrderEvent);
+
+      socket.off('payment:captured', handlePaymentEvent);
+      socket.off('payment:failed', handlePaymentEvent);
+
+      socket.off('waiter:assistance_acknowledged', handleAssistanceAck);
+    };
+  }, [cafeSlug, qrToken, orderNumber, trackingToken, enabled]);
+
+  return {
+    connectionState,
+    socketError,
+    disconnect: disconnectCustomerSocket,
+  };
+}
