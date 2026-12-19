@@ -20,6 +20,9 @@ export function createApp({
 } = {}) {
   const app = express();
 
+  // Respect X-Forwarded-For behind Render / reverse proxies for accurate rate-limit IPs
+  app.set('trust proxy', 1);
+
   app.use(helmet());
   app.use(
     cors({

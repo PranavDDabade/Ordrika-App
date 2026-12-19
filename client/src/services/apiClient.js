@@ -1,11 +1,21 @@
 const DEFAULT_API_BASE_URL = 'http://localhost:5000/api';
 
-function normalizeBaseUrl(rawUrl) {
-  const value = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : DEFAULT_API_BASE_URL;
-  return value.replace(/\/+$/, '');
+function normalizeBaseUrl(rawUrl, fallbackHost) {
+  if (typeof rawUrl === 'string' && rawUrl.trim()) {
+    const trimmed = rawUrl.trim().replace(/\/+$/, '');
+    return /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  }
+  if (typeof fallbackHost === 'string' && fallbackHost.trim()) {
+    const host = fallbackHost.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+    return `https://${host}/api`;
+  }
+  return DEFAULT_API_BASE_URL;
 }
 
-export const API_BASE_URL = normalizeBaseUrl(import.meta.env?.VITE_API_BASE_URL);
+export const API_BASE_URL = normalizeBaseUrl(
+  import.meta.env?.VITE_API_BASE_URL,
+  import.meta.env?.VITE_API_HOST
+);
 
 export class ApiError extends Error {
   constructor(message, { status = 0, data = null, isNetworkError = false } = {}) {
