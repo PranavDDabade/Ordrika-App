@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { AlertCircle } from 'lucide-react';
 import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import * as customerService from '../../../services/customerService.js';
@@ -8,7 +9,7 @@ import { formatPaise } from '../../../utils/currency.js';
 
 export default function CustomerConfirmationPage() {
   const navigate = useNavigate();
-  const { activeOrderSession, updateActiveOrderSnapshot } = useCustomerSession();
+  const { activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
   const [refreshError, setRefreshError] = useState('');
 
   const order = activeOrderSession?.order || null;
@@ -71,6 +72,9 @@ export default function CustomerConfirmationPage() {
   const tableUpper = order.tableNumber ? `TABLE ${order.tableNumber}` : 'TABLE';
   const tableLabel = order.tableNumber ? `Table ${order.tableNumber}` : 'Table';
   const isPaid = order.paymentStatus === 'Paid';
+  const isRejected = order.status === 'rejected';
+  const isCancelled = order.status === 'cancelled';
+  const isDeclined = isRejected || isCancelled;
   const paymentMethodLabel =
     order.paymentMethod === 'pay_at_counter' ? 'Pay at counter' : 'Razorpay';
 
@@ -84,9 +88,13 @@ export default function CustomerConfirmationPage() {
             {`${cafeUpper}  /  ${tableUpper}`}
           </p>
           <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            {order.paymentMethod === 'razorpay' && !isPaid
-              ? 'Order saved!'
-              : 'You’re all set!'}
+            {isRejected
+              ? 'Order rejected'
+              : isCancelled
+                ? 'Order cancelled'
+                : order.paymentMethod === 'razorpay' && !isPaid
+                  ? 'Order saved!'
+                  : 'You’re all set!'}
           </h1>
         </header>
 
@@ -95,24 +103,56 @@ export default function CustomerConfirmationPage() {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.25 }}
-            aria-label="Order confirmation"
-            className="w-full bg-secondary rounded-lg p-5 flex flex-col items-start gap-2"
+            aria-label={isDeclined ? 'Order status alert' : 'Order confirmation'}
+            className={`w-full rounded-lg p-5 flex flex-col items-start gap-2 ${
+              isDeclined ? 'bg-warning border border-danger/25' : 'bg-secondary'
+            }`}
           >
-            <p className="font-sans font-normal text-[12px] leading-[18px] text-primary uppercase tracking-wide">
-              ORDER #{order.orderNumber} · {String(order.status || 'new').toUpperCase()}
-            </p>
-            <h2 className="font-heading font-bold text-[24px] leading-[30px] text-primary">
-              {order.cafeName || 'CafeFlow'}
+            <div className="flex items-center gap-2">
+              {isDeclined && <AlertCircle className="w-4 h-4 text-danger shrink-0" />}
+              <p
+                className={`font-sans font-normal text-[12px] leading-[18px] uppercase tracking-wide ${
+                  isDeclined ? 'text-danger font-semibold' : 'text-primary'
+                }`}
+              >
+                ORDER #{order.orderNumber} · {String(order.status || 'new').toUpperCase()}
+              </p>
+            </div>
+            <h2
+              className={`font-heading font-bold text-[24px] leading-[30px] ${
+                isDeclined ? 'text-text' : 'text-primary'
+              }`}
+            >
+              {isRejected
+                ? 'Unable to fulfill your order'
+                : isCancelled
+                  ? 'This order was cancelled'
+                  : order.cafeName || 'CafeFlow'}
             </h2>
-            <p className="font-sans font-normal text-[14px] leading-[22px] text-primary/90">
-              {order.paymentMethod === 'razorpay' && !isPaid
-                ? 'Complete your online payment so the kitchen can start preparing your order.'
-                : 'Your order is confirmed. Follow live updates as it moves from kitchen to table.'}
+            <p
+              className={`font-sans font-normal text-[14px] leading-[22px] ${
+                isDeclined ? 'text-text' : 'text-primary/90'
+              }`}
+            >
+              {isDeclined
+                ? order.statusReason ||
+                  'The cafe was unable to fulfill this order. Please speak with your waiter or place a new order.'
+                : order.paymentMethod === 'razorpay' && !isPaid
+                  ? 'Complete your online payment so the kitchen can start preparing your order.'
+                  : 'Your order is confirmed. Follow live updates as it moves from kitchen to table.'}
             </p>
-            <p className="font-heading font-bold text-[32px] leading-[40px] text-primary pt-1">
+            <p
+              className={`font-heading font-bold text-[32px] leading-[40px] pt-1 ${
+                isDeclined ? 'text-danger' : 'text-primary'
+              }`}
+            >
               #{order.orderNumber}
             </p>
-            <p className="font-sans font-semibold text-[12px] leading-[18px] text-primary">
+            <p
+              className={`font-sans font-semibold text-[12px] leading-[18px] ${
+                isDeclined ? 'text-muted' : 'text-primary'
+              }`}
+            >
               {tableLabel} · {paymentMethodLabel} · {order.paymentStatus} ·{' '}
               {formatPaise(order.totalPaise)}
             </p>
@@ -158,7 +198,7 @@ export default function CustomerConfirmationPage() {
             </div>
           </motion.section>
 
-          {order.paymentMethod === 'razorpay' && !isPaid && (
+          {order.paymentMethod === 'razorpay' && !isPaid && !isDeclined && (
             <button
               type="button"
               onClick={() => navigate('/customer/checkout?retryPayment=1')}
@@ -175,19 +215,37 @@ export default function CustomerConfirmationPage() {
 
         <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-            Need anything? Your waiter is a tap away.
+            {isDeclined
+              ? 'You can return to the menu to place a new order.'
+              : 'Need anything? Your waiter is a tap away.'}
           </p>
 
-          <motion.button
-            type="button"
-            onClick={() => navigate('/customer/order-tracking')}
-            whileHover={{ scale: 1.01 }}
-            whileTap={{ scale: 0.98 }}
-            transition={{ duration: 0.14 }}
-            className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            Track my order
-          </motion.button>
+          {isDeclined ? (
+            <motion.button
+              type="button"
+              onClick={() => {
+                clearOrderSession();
+                navigate('/customer/menu');
+              }}
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.14 }}
+              className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Back to menu · Order again
+            </motion.button>
+          ) : (
+            <motion.button
+              type="button"
+              onClick={() => navigate('/customer/order-tracking')}
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.14 }}
+              className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Track my order
+            </motion.button>
+          )}
         </footer>
       </div>
     </div>

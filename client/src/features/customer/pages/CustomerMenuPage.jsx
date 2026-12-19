@@ -25,6 +25,8 @@ function MenuContent() {
     menuLoading,
     menuError,
     refreshMenu,
+    activeOrderSession,
+    clearOrderSession,
   } = useCustomerSession();
 
   const {
@@ -93,6 +95,9 @@ function MenuContent() {
   }, [activeCategory, menuItems, searchQuery]);
 
   const isClosed = cafe?.openState && cafe.openState.isOpen === false;
+  const activeOrder = activeOrderSession?.order || null;
+  const isOrderDeclined =
+    activeOrder && (activeOrder.status === 'rejected' || activeOrder.status === 'cancelled');
 
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
@@ -101,6 +106,46 @@ function MenuContent() {
         <CafeHeader />
 
         <main className="flex-1 px-6 pb-4 flex flex-col items-start gap-2">
+          {activeOrder && (
+            <div
+              className={`w-full rounded-md p-3 flex items-start justify-between gap-3 font-sans text-[12px] leading-[18px] ${
+                isOrderDeclined
+                  ? 'bg-warning border border-danger/25 text-text'
+                  : 'bg-secondary text-primary'
+              }`}
+            >
+              <div className="min-w-0">
+                <p className={`font-semibold ${isOrderDeclined ? 'text-danger' : 'text-primary'}`}>
+                  {activeOrder.status === 'rejected'
+                    ? `Order #${activeOrder.orderNumber} was rejected`
+                    : activeOrder.status === 'cancelled'
+                      ? `Order #${activeOrder.orderNumber} was cancelled`
+                      : `Order #${activeOrder.orderNumber} · ${activeOrder.status}`}
+                </p>
+                {isOrderDeclined && activeOrder.statusReason && (
+                  <p className="text-muted mt-0.5">{activeOrder.statusReason}</p>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Link
+                  to="/customer/order-tracking"
+                  className="font-semibold text-primary underline"
+                >
+                  {isOrderDeclined ? 'Details' : 'Track'}
+                </Link>
+                {['completed', 'cancelled', 'rejected'].includes(activeOrder.status) && (
+                  <button
+                    type="button"
+                    onClick={clearOrderSession}
+                    className="font-semibold text-muted hover:text-text"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {isClosed && (
             <div className="w-full rounded-md bg-warning p-3 font-sans text-[12px] leading-[18px] text-text">
               {cafe.openState.acceptingOrders === false

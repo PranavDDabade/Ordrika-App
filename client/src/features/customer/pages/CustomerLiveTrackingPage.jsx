@@ -82,6 +82,7 @@ export default function CustomerLiveTrackingPage() {
     qrCredentials,
     activeOrderSession,
     updateActiveOrderSnapshot,
+    clearOrderSession,
   } = useCustomerSession();
 
   const cafeSlug = activeOrderSession?.cafeSlug || qrCredentials?.cafeSlug;
@@ -121,6 +122,12 @@ export default function CustomerLiveTrackingPage() {
     },
     [cafeSlug, orderNumber, trackingToken, updateActiveOrderSnapshot]
   );
+
+  useEffect(() => {
+    if (activeOrderSession?.order) {
+      setOrder(activeOrderSession.order);
+    }
+  }, [activeOrderSession?.order]);
 
   useEffect(() => {
     fetchLatestOrder({ silent: Boolean(order) });
@@ -265,7 +272,11 @@ export default function CustomerLiveTrackingPage() {
             </button>
           </div>
           <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            Made with care.
+            {order?.status === 'rejected'
+              ? 'Order rejected.'
+              : order?.status === 'cancelled'
+                ? 'Order cancelled.'
+                : 'Made with care.'}
           </h1>
           <div className="flex flex-wrap items-center gap-2">
             <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans font-normal text-[12px] leading-[18px]">
@@ -303,21 +314,30 @@ export default function CustomerLiveTrackingPage() {
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.24 }}
                 aria-label="Current order status"
-                className={`w-full rounded-lg p-5 flex flex-col gap-1 ${
+                className={`w-full rounded-lg p-5 flex flex-col gap-1.5 ${
                   order.status === 'cancelled' || order.status === 'rejected'
-                    ? 'bg-warning'
+                    ? 'bg-warning border border-danger/25'
                     : 'bg-primary'
                 }`}
               >
-                <p
-                  className={`font-sans font-normal text-[12px] leading-[18px] ${
-                    order.status === 'cancelled' || order.status === 'rejected'
-                      ? 'text-danger'
-                      : 'text-secondary'
-                  }`}
-                >
-                  Current status
-                </p>
+                <div className="flex items-center gap-2">
+                  {(order.status === 'cancelled' || order.status === 'rejected') && (
+                    <AlertCircle className="w-4 h-4 text-danger shrink-0" />
+                  )}
+                  <p
+                    className={`font-sans text-[12px] leading-[18px] ${
+                      order.status === 'cancelled' || order.status === 'rejected'
+                        ? 'text-danger font-semibold uppercase tracking-wide'
+                        : 'text-secondary font-normal'
+                    }`}
+                  >
+                    {order.status === 'rejected'
+                      ? `Order #${order.orderNumber} · Rejected`
+                      : order.status === 'cancelled'
+                        ? `Order #${order.orderNumber} · Cancelled`
+                        : 'Current status'}
+                  </p>
+                </div>
                 <p
                   className={`font-heading font-bold text-[24px] leading-[32px] ${
                     order.status === 'cancelled' || order.status === 'rejected'
@@ -328,17 +348,21 @@ export default function CustomerLiveTrackingPage() {
                   {statusHeadline}
                 </p>
                 <p
-                  className={`font-sans font-normal text-[12px] leading-[18px] ${
+                  className={`font-sans font-normal leading-[20px] ${
                     order.status === 'cancelled' || order.status === 'rejected'
-                      ? 'text-muted'
-                      : 'text-secondary'
+                      ? 'text-[14px] text-text'
+                      : 'text-[12px] text-secondary'
                   }`}
                 >
-                  {order.statusReason
+                  {order.status === 'cancelled' || order.status === 'rejected'
                     ? order.statusReason
-                    : order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid'
-                      ? 'Awaiting Razorpay payment confirmation before kitchen preparation.'
-                      : 'Real-time updates synced directly from the cafe.'}
+                      ? `Reason: ${order.statusReason}`
+                      : 'The cafe was unable to fulfill this order. Please speak with your waiter or place a new order.'
+                    : order.statusReason
+                      ? order.statusReason
+                      : order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid'
+                        ? 'Awaiting Razorpay payment confirmation before kitchen preparation.'
+                        : 'Real-time updates synced directly from the cafe.'}
                 </p>
               </motion.section>
 
@@ -401,6 +425,22 @@ export default function CustomerLiveTrackingPage() {
                 ? 'Live updates connected'
                 : 'Auto-syncing status · Tap Refresh anytime'}
           </p>
+
+          {isTerminal && (
+            <motion.button
+              type="button"
+              onClick={() => {
+                clearOrderSession();
+                navigate('/customer/menu');
+              }}
+              whileHover={{ scale: 1.01 }}
+              whileTap={{ scale: 0.98 }}
+              transition={{ duration: 0.14 }}
+              className="w-full bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              Back to menu · Order again
+            </motion.button>
+          )}
 
           <motion.button
             type="button"

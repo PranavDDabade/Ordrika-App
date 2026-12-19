@@ -293,6 +293,49 @@ export function CustomerSessionProvider({ children }) {
     setActiveOrderSessionState(null);
   }, []);
 
+  const refreshActiveOrder = useCallback(async () => {
+    const current = activeOrderSession;
+    if (!current?.cafeSlug || !current?.orderNumber || !current?.trackingToken) {
+      return null;
+    }
+    try {
+      const freshOrder = await customerService.trackPublicOrder({
+        cafeSlug: current.cafeSlug,
+        orderNumber: current.orderNumber,
+        trackingToken: current.trackingToken,
+      });
+      if (freshOrder) {
+        updateActiveOrderSnapshot(freshOrder);
+      }
+      return freshOrder;
+    } catch {
+      return null;
+    }
+  }, [activeOrderSession, updateActiveOrderSnapshot]);
+
+  const handleCustomerOrderSocketEvent = useCallback(
+    (payload) => {
+      if (payload && Number(payload.orderNumber) === Number(activeOrderSession?.orderNumber)) {
+        setActiveOrderSessionState((prev) => {
+          if (!prev?.order) return prev;
+          const patched = {
+            ...prev,
+            order: {
+              ...prev.order,
+              ...(payload.status ? { status: payload.status } : {}),
+              ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
+              ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
+            },
+          };
+          writeActiveOrderSession(patched);
+          return patched;
+        });
+      }
+      refreshActiveOrder();
+    },
+    [activeOrderSession?.orderNumber, refreshActiveOrder]
+  );
+
   const customerSocket = useCustomerSocket({
     cafeSlug: qrCredentials?.cafeSlug || activeOrderSession?.cafeSlug,
     qrToken: qrStatus === 'valid' ? qrCredentials?.qrToken : null,
@@ -310,12 +353,49 @@ export function CustomerSessionProvider({ children }) {
     onCategoriesUpdated: () => {
       refreshMenu();
     },
+    onOrderEvent: handleCustomerOrderSocketEvent,
+    onPaymentEvent: handleCustomerOrderSocketEvent,
     onReconnect: () => {
       if (qrStatus === 'valid' && qrCredentials?.cafeSlug) {
         refreshMenu(qrCredentials.cafeSlug);
       }
+      if (activeOrderSession?.orderNumber && activeOrderSession?.trackingToken) {
+        refreshActiveOrder();
+      }
     },
   });
+
+  const isActiveOrderTerminal = Boolean(
+    activeOrderSession?.order &&
+      ['completed', 'cancelled', 'rejected'].includes(activeOrderSession.order.status)
+  );
+
+  useEffect(() => {
+    if (
+      !isCustomerRoute ||
+      !activeOrderSession?.cafeSlug ||
+      !activeOrderSession?.orderNumber ||
+      !activeOrderSession?.trackingToken ||
+      isActiveOrderTerminal ||
+      customerSocket.connectionState === 'connected'
+    ) {
+      return undefined;
+    }
+
+    const timer = window.setInterval(() => {
+      refreshActiveOrder();
+    }, 10000);
+
+    return () => window.clearInterval(timer);
+  }, [
+    isCustomerRoute,
+    activeOrderSession?.cafeSlug,
+    activeOrderSession?.orderNumber,
+    activeOrderSession?.trackingToken,
+    isActiveOrderTerminal,
+    customerSocket.connectionState,
+    refreshActiveOrder,
+  ]);
 
   const taxRateBps = useMemo(() => {
     const raw = cafe?.orderingPreferences?.taxRateBps ?? cafe?.taxRateBps ?? 0;
@@ -343,6 +423,7 @@ export function CustomerSessionProvider({ children }) {
       setActiveOrderSession,
       updateActiveOrderSnapshot,
       clearOrderSession,
+      refreshActiveOrder,
     }),
     [
       qrCredentials,
@@ -364,6 +445,7 @@ export function CustomerSessionProvider({ children }) {
       setActiveOrderSession,
       updateActiveOrderSnapshot,
       clearOrderSession,
+      refreshActiveOrder,
     ]
   );
 
