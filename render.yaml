@@ -44,4 +44,4 @@ services:
         fromService:
           type: web
           name: cafeflow-server
-          property: host
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
