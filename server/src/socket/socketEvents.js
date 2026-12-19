@@ -75,6 +75,7 @@ export function serializeOrderStatusPayload(order, previousStatus) {
     tableNumber: order.tableNumber,
     previousStatus,
     status: order.status,
+    statusReason: order.statusReason || '',
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     updatedAt: order.updatedAt ? new Date(order.updatedAt).toISOString() : new Date().toISOString(),

@@ -33,7 +33,7 @@ export function validateEnv() {
   const rawCorsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174';
   const corsOrigins = rawCorsOrigin
     .split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
   const jwtSecret = (process.env.JWT_SECRET || '').trim();

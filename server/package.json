@@ -10,6 +10,7 @@
     "start": "node src/server.js",
     "start:test": "node src/testing/runTestServer.js",
     "seed": "node src/seed/seedData.js",
+    "create-super-admin": "node src/seed/createSuperAdmin.js",
     "seed:e2e": "node src/testing/seedE2ECommand.js",
     "cleanup:e2e": "node src/testing/cleanupE2ECommand.js",
     "test:auth": "node tests/auth.test.js",
