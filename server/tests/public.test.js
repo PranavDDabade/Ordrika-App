@@ -695,7 +695,7 @@ test('15. Idempotent token recovery: normal retry, wrong table (409), cross-cafe
   assert.ok(c1.data.data.trackingToken);
 });
 
-test('16. Concurrent active orders on one table: atomic lock returns 409 and rolls back Counter & Order', async () => {
+test('16. Concurrent rounds on one table: both orders succeed, table keeps oldest open order and re-points on close', async () => {
   const raceToken = crypto.randomBytes(24).toString('hex');
   const raceTable = await Table.create({
     cafeId: testCafe._id,
@@ -730,22 +730,172 @@ test('16. Concurrent active orders on one table: atomic lock returns 409 and rol
     }),
   ]);
 
-  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [201, 409]);
+  assert.deepEqual([r1.status, r2.status], [201, 201]);
+  assert.notEqual(r1.data.data.order.orderNumber, r2.data.data.order.orderNumber);
 
-  // Verify transaction rollback: exactly 1 Order created and Counter incremented by only 1
   const counterAfter = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
   const orderCountAfter = await Order.countDocuments({ cafeId: testCafe._id });
-  assert.equal(orderCountAfter, orderCountBefore + 1);
-  assert.equal(counterAfter.seq, counterBefore.seq + 1);
+  assert.equal(orderCountAfter, orderCountBefore + 2);
+  assert.equal(counterAfter.seq, counterBefore.seq + 2);
 
-  const refreshedTable = await Table.findById(raceTable._id);
-  const winner = r1.status === 201 ? r1 : r2;
-  const winnerDb = await Order.findOne({
-    cafeId: testCafe._id,
-    orderNumber: winner.data.data.order.orderNumber,
+  const roundOrders = await Order.find({ cafeId: testCafe._id, tableId: raceTable._id }).sort({
+    createdAt: 1,
+    orderNumber: 1,
   });
-  assert.equal(refreshedTable.activeOrderId.toString(), winnerDb._id.toString());
+  assert.equal(roundOrders.length, 2);
+
+  let refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Occupied');
+  assert.ok(
+    roundOrders.some((o) => o._id.toString() === refreshedTable.activeOrderId.toString()),
+    'table must reference one of its open orders'
+  );
+
+  // Closing the referenced order re-points the table to the remaining open order
+  const pointed = roundOrders.find((o) => o._id.toString() === refreshedTable.activeOrderId.toString());
+  const other = roundOrders.find((o) => o._id.toString() !== pointed._id.toString());
+  pointed.status = 'cancelled';
+  await pointed.save();
+  await releaseTableIfOrderClosed(pointed);
+
+  refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Occupied');
+  assert.equal(refreshedTable.activeOrderId.toString(), other._id.toString());
+
+  // Closing the last open order releases the table
+  other.status = 'cancelled';
+  await other.save();
+  await releaseTableIfOrderClosed(other);
+
+  refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Available');
+  assert.equal(refreshedTable.activeOrderId, null);
+});
+
+test('16b. Open orders per table are capped', async () => {
+  const capToken = crypto.randomBytes(24).toString('hex');
+  await Table.create({
+    cafeId: testCafe._id,
+    number: '16B',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(capToken),
+  });
+
+  const statuses = [];
+  for (let i = 0; i < 7; i += 1) {
+    const res = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: capToken,
+        idempotencyKey: `cap-${i}-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    });
+    statuses.push(res.status);
+  }
+
+  assert.deepEqual(statuses, [201, 201, 201, 201, 201, 201, 409]);
+});
+
+test('16c. Assistance request types and per-type pending guard', async () => {
+  const bill = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'bill' },
+  });
+  assert.equal(bill.status, 201);
+  assert.equal(bill.data.data.request.requestType, 'bill');
+
+  const water = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'water', message: '2 glasses please' },
+  });
+  assert.equal(water.status, 201);
+
+  const dupBill = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'bill' },
+  });
+  assert.equal(dupBill.status, 409);
+
+  const invalid = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'free_dessert' },
+  });
+  assert.equal(invalid.status, 400);
+
+  const storedWater = await AssistanceRequest.findOne({
+    cafeId: testCafe._id,
+    requestType: 'water',
+    status: 'pending',
+  });
+  assert.equal(storedWater.message, '2 glasses please');
+});
+
+test('16d. Guest feedback: only after serving, validated, once per order', async () => {
+  const feedbackToken = crypto.randomBytes(24).toString('hex');
+  await Table.create({
+    cafeId: testCafe._id,
+    number: '16D',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(feedbackToken),
+  });
+
+  const created = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: feedbackToken,
+      idempotencyKey: `feedback-${Date.now()}`,
+      paymentMethod: 'pay_at_counter',
+      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(created.status, 201);
+  const { orderNumber } = created.data.data.order;
+  const { trackingToken } = created.data.data;
+  assert.equal(created.data.data.order.canLeaveFeedback, false);
+  const path = `/api/public/${testCafe.slug}/orders/${orderNumber}/feedback`;
+  const auth = { Authorization: `Bearer ${trackingToken}` };
+
+  const tooEarly = await apiRequest(baseUrl, path, {
+    method: 'POST',
+    headers: auth,
+    body: { rating: 5 },
+  });
+  assert.equal(tooEarly.status, 409);
+
+  await Order.updateOne({ cafeId: testCafe._id, orderNumber }, { $set: { status: 'served' } });
+
+  const noAuth = await apiRequest(baseUrl, path, { method: 'POST', body: { rating: 5 } });
+  assert.equal(noAuth.status, 401);
+
+  const badRating = await apiRequest(baseUrl, path, {
+    method: 'POST',
+    headers: auth,
+    body: { rating: 9 },
+  });
+  assert.equal(badRating.status, 400);
+
+  const ok = await apiRequest(baseUrl, path, {
+    method: 'POST',
+    headers: auth,
+    body: { rating: 4, comment: '  Lovely latte  ' },
+  });
+  assert.equal(ok.status, 201);
+  assert.equal(ok.data.data.order.feedback.rating, 4);
+  assert.equal(ok.data.data.order.feedback.comment, 'Lovely latte');
+  assert.equal(ok.data.data.order.canLeaveFeedback, false);
+
+  const again = await apiRequest(baseUrl, path, {
+    method: 'POST',
+    headers: auth,
+    body: { rating: 1 },
+  });
+  assert.equal(again.status, 409);
 });
 
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {

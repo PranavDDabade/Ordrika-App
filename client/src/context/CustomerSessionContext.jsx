@@ -3,16 +3,28 @@ import { useLocation } from 'react-router-dom';
 import { ApiError } from '../services/apiClient.js';
 import * as customerService from '../services/customerService.js';
 import {
-  clearActiveOrderSession,
   clearCustomerSessionStorage,
-  readActiveOrderSession,
   readCustomerSession,
-  writeActiveOrderSession,
+  readOrderSessions,
   writeCustomerSession,
+  writeOrderSessions,
 } from '../utils/customerStorage.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
 
 const CustomerSessionContext = createContext(null);
+
+export const TERMINAL_ORDER_STATUSES = ['completed', 'cancelled', 'rejected'];
+
+export function isOrderTerminal(order) {
+  return Boolean(order && TERMINAL_ORDER_STATUSES.includes(order.status));
+}
+
+export const ASSISTANCE_OPTIONS = [
+  { type: 'waiter_assistance', label: 'Call a waiter', hint: 'Someone will come right over' },
+  { type: 'water', label: 'Water, please', hint: 'Still water for the table' },
+  { type: 'cutlery', label: 'Cutlery & napkins', hint: 'Extra spoons, forks or tissues' },
+  { type: 'bill', label: 'Bring the bill', hint: 'Settle up at your table' },
+];
 
 const CUSTOMER_ROUTE_PREFIXES = [
   '/',
@@ -98,9 +110,15 @@ export function CustomerSessionProvider({ children }) {
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState('');
 
-  const [activeOrderSession, setActiveOrderSessionState] = useState(() =>
-    readActiveOrderSession()
+  // All orders placed from this browser tab (multi-round dining), newest first
+  const [orderSessions, setOrderSessionsState] = useState(() => readOrderSessions());
+  const [focusedOrderNumber, setFocusedOrderNumber] = useState(
+    () => readOrderSessions()[0]?.orderNumber || null
   );
+
+  // Waiter assistance state keyed by request type: 'idle' | 'submitting' | 'pending' | 'acknowledged'
+  const [assistanceByType, setAssistanceByType] = useState({});
+  const [assistanceNotice, setAssistanceNotice] = useState('');
 
   const validatingRef = useRef(false);
 
@@ -268,79 +286,198 @@ export function CustomerSessionProvider({ children }) {
     return res;
   }, [qrCredentials, refreshMenu, validateAndStoreQr]);
 
-  const setActiveOrderSession = useCallback((nextSession) => {
-    if (!nextSession) {
-      clearActiveOrderSession();
-      setActiveOrderSessionState(null);
-      return;
-    }
-    writeActiveOrderSession(nextSession);
-    setActiveOrderSessionState(nextSession);
-  }, []);
-
-  const updateActiveOrderSnapshot = useCallback((orderDoc) => {
-    if (!orderDoc) return;
-    setActiveOrderSessionState((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, order: orderDoc };
-      writeActiveOrderSession(updated);
-      return updated;
+  const commitOrderSessions = useCallback((updater) => {
+    setOrderSessionsState((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      writeOrderSessions(next);
+      return next;
     });
   }, []);
 
-  const clearOrderSession = useCallback(() => {
-    clearActiveOrderSession();
-    setActiveOrderSessionState(null);
+  // Orders visible for the current cafe (or all, when no QR session is active)
+  const scopedOrderSessions = useMemo(() => {
+    const slug = qrCredentials?.cafeSlug;
+    return slug ? orderSessions.filter((s) => s.cafeSlug === slug) : orderSessions;
+  }, [orderSessions, qrCredentials?.cafeSlug]);
+
+  const activeOrderSession = useMemo(() => {
+    if (scopedOrderSessions.length === 0) return null;
+    return (
+      scopedOrderSessions.find((s) => Number(s.orderNumber) === Number(focusedOrderNumber)) ||
+      scopedOrderSessions[0]
+    );
+  }, [scopedOrderSessions, focusedOrderNumber]);
+
+  const openOrderSessions = useMemo(
+    () => scopedOrderSessions.filter((s) => !isOrderTerminal(s.order)),
+    [scopedOrderSessions]
+  );
+
+  /** Adds (or replaces) an order session and focuses it. Passing null dismisses the focused order. */
+  const setActiveOrderSession = useCallback(
+    (nextSession) => {
+      if (!nextSession) {
+        const target = focusedOrderNumber;
+        commitOrderSessions((prev) =>
+          prev.filter((s) => Number(s.orderNumber) !== Number(target))
+        );
+        setFocusedOrderNumber(null);
+        return;
+      }
+      commitOrderSessions((prev) => [
+        nextSession,
+        ...prev.filter(
+          (s) =>
+            !(
+              s.cafeSlug === nextSession.cafeSlug &&
+              Number(s.orderNumber) === Number(nextSession.orderNumber)
+            )
+        ),
+      ]);
+      setFocusedOrderNumber(nextSession.orderNumber);
+    },
+    [commitOrderSessions, focusedOrderNumber]
+  );
+
+  const focusOrder = useCallback((orderNumber) => {
+    setFocusedOrderNumber(orderNumber);
   }, []);
 
-  const refreshActiveOrder = useCallback(async () => {
-    const current = activeOrderSession;
-    if (!current?.cafeSlug || !current?.orderNumber || !current?.trackingToken) {
-      return null;
-    }
-    try {
-      const freshOrder = await customerService.trackPublicOrder({
-        cafeSlug: current.cafeSlug,
-        orderNumber: current.orderNumber,
-        trackingToken: current.trackingToken,
-      });
-      if (freshOrder) {
-        updateActiveOrderSnapshot(freshOrder);
+  /** Replaces the stored snapshot for whichever session matches orderDoc.orderNumber. */
+  const updateActiveOrderSnapshot = useCallback(
+    (orderDoc) => {
+      if (!orderDoc?.orderNumber) return;
+      commitOrderSessions((prev) =>
+        prev.map((s) =>
+          Number(s.orderNumber) === Number(orderDoc.orderNumber) &&
+          (!orderDoc.cafeSlug || orderDoc.cafeSlug === s.cafeSlug)
+            ? { ...s, order: orderDoc }
+            : s
+        )
+      );
+    },
+    [commitOrderSessions]
+  );
+
+  /** Removes the focused order from this device (e.g. "Dismiss" on a finished order). */
+  const clearOrderSession = useCallback(
+    (orderNumber) => {
+      const target =
+        typeof orderNumber === 'number' || typeof orderNumber === 'string'
+          ? orderNumber
+          : activeOrderSession?.orderNumber;
+      commitOrderSessions((prev) =>
+        prev.filter((s) => Number(s.orderNumber) !== Number(target))
+      );
+      setFocusedOrderNumber(null);
+    },
+    [activeOrderSession?.orderNumber, commitOrderSessions]
+  );
+
+  const refreshOrder = useCallback(
+    async (session) => {
+      if (!session?.cafeSlug || !session?.orderNumber || !session?.trackingToken) return null;
+      try {
+        const fresh = await customerService.trackPublicOrder({
+          cafeSlug: session.cafeSlug,
+          orderNumber: session.orderNumber,
+          trackingToken: session.trackingToken,
+        });
+        if (fresh) updateActiveOrderSnapshot(fresh);
+        return fresh;
+      } catch {
+        return null;
       }
-      return freshOrder;
-    } catch {
-      return null;
-    }
-  }, [activeOrderSession, updateActiveOrderSnapshot]);
+    },
+    [updateActiveOrderSnapshot]
+  );
+
+  const refreshActiveOrder = useCallback(
+    () => refreshOrder(activeOrderSession),
+    [activeOrderSession, refreshOrder]
+  );
+
+  const refreshOpenOrders = useCallback(
+    () => Promise.all(openOrderSessions.map((s) => refreshOrder(s))),
+    [openOrderSessions, refreshOrder]
+  );
 
   const handleCustomerOrderSocketEvent = useCallback(
     (payload) => {
-      if (payload && Number(payload.orderNumber) === Number(activeOrderSession?.orderNumber)) {
-        setActiveOrderSessionState((prev) => {
-          if (!prev?.order) return prev;
-          const patched = {
-            ...prev,
-            order: {
-              ...prev.order,
-              ...(payload.status ? { status: payload.status } : {}),
-              ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
-              ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
-            },
-          };
-          writeActiveOrderSession(patched);
-          return patched;
+      const target = orderSessions.find(
+        (s) => payload && Number(s.orderNumber) === Number(payload.orderNumber)
+      );
+      if (!target) return;
+      // Optimistic patch from the socket payload, then fetch the authoritative snapshot
+      if (target.order) {
+        updateActiveOrderSnapshot({
+          ...target.order,
+          ...(payload.status ? { status: payload.status } : {}),
+          ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
+          ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
         });
       }
-      refreshActiveOrder();
+      refreshOrder(target);
     },
-    [activeOrderSession?.orderNumber, refreshActiveOrder]
+    [orderSessions, refreshOrder, updateActiveOrderSnapshot]
   );
+
+  const requestAssistance = useCallback(
+    async (requestType = 'waiter_assistance', message = '') => {
+      const current = assistanceByType[requestType];
+      if (current === 'submitting' || current === 'pending') {
+        return { ok: false, reason: 'pending' };
+      }
+      if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) {
+        setAssistanceNotice('Scan your table QR code to reach a waiter.');
+        return { ok: false, reason: 'missing_qr' };
+      }
+
+      setAssistanceByType((prev) => ({ ...prev, [requestType]: 'submitting' }));
+      setAssistanceNotice('');
+      try {
+        const result = await customerService.requestWaiterAssistance({
+          cafeSlug: qrCredentials.cafeSlug,
+          qrToken: qrCredentials.qrToken,
+          tableNumber: table?.number || qrCredentials.tableNumber,
+          requestType,
+          message,
+        });
+        setAssistanceByType((prev) => ({ ...prev, [requestType]: 'pending' }));
+        setAssistanceNotice(result.message || 'A waiter has been notified.');
+        return { ok: true };
+      } catch (err) {
+        if (err?.status === 409) {
+          setAssistanceByType((prev) => ({ ...prev, [requestType]: 'pending' }));
+          setAssistanceNotice('Already requested — a waiter will be with you shortly.');
+          return { ok: true, reason: 'already_pending' };
+        }
+        setAssistanceByType((prev) => ({ ...prev, [requestType]: 'idle' }));
+        setAssistanceNotice(err?.message || 'Unable to reach a waiter right now.');
+        return { ok: false, reason: 'error' };
+      }
+    },
+    [assistanceByType, qrCredentials, table?.number]
+  );
+
+  const handleAssistanceAcknowledged = useCallback((payload) => {
+    const type = payload?.requestType || 'waiter_assistance';
+    setAssistanceByType((prev) => ({ ...prev, [type]: 'acknowledged' }));
+    setAssistanceNotice('A waiter is on the way to your table.');
+    // Allow a fresh request of the same type after a short while
+    window.setTimeout(() => {
+      setAssistanceByType((prev) =>
+        prev[type] === 'acknowledged' ? { ...prev, [type]: 'idle' } : prev
+      );
+    }, 60000);
+  }, []);
 
   const customerSocket = useCustomerSocket({
     cafeSlug: qrCredentials?.cafeSlug || activeOrderSession?.cafeSlug,
     qrToken: qrStatus === 'valid' ? qrCredentials?.qrToken : null,
     orderNumber: activeOrderSession?.orderNumber,
     trackingToken: activeOrderSession?.trackingToken,
+    extraOrders: openOrderSessions,
     enabled:
       isCustomerRoute &&
       Boolean(
@@ -355,47 +492,39 @@ export function CustomerSessionProvider({ children }) {
     },
     onOrderEvent: handleCustomerOrderSocketEvent,
     onPaymentEvent: handleCustomerOrderSocketEvent,
+    onAssistanceAcknowledged: handleAssistanceAcknowledged,
     onReconnect: () => {
       if (qrStatus === 'valid' && qrCredentials?.cafeSlug) {
         refreshMenu(qrCredentials.cafeSlug);
       }
-      if (activeOrderSession?.orderNumber && activeOrderSession?.trackingToken) {
-        refreshActiveOrder();
-      }
+      refreshOpenOrders();
     },
   });
 
-  const isActiveOrderTerminal = Boolean(
-    activeOrderSession?.order &&
-      ['completed', 'cancelled', 'rejected'].includes(activeOrderSession.order.status)
-  );
-
+  // Phones suspend background tabs: resync open orders when the guest comes back
   useEffect(() => {
-    if (
-      !isCustomerRoute ||
-      !activeOrderSession?.cafeSlug ||
-      !activeOrderSession?.orderNumber ||
-      !activeOrderSession?.trackingToken ||
-      isActiveOrderTerminal ||
-      customerSocket.connectionState === 'connected'
-    ) {
+    if (!isCustomerRoute) return undefined;
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshOpenOrders();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisible);
+    return () => document.removeEventListener('visibilitychange', handleVisible);
+  }, [isCustomerRoute, refreshOpenOrders]);
+
+  const hasOpenOrders = openOrderSessions.length > 0;
+
+  // Fallback polling only while the realtime socket is unavailable
+  useEffect(() => {
+    if (!isCustomerRoute || !hasOpenOrders || customerSocket.connectionState === 'connected') {
       return undefined;
     }
-
     const timer = window.setInterval(() => {
-      refreshActiveOrder();
+      refreshOpenOrders();
     }, 10000);
-
     return () => window.clearInterval(timer);
-  }, [
-    isCustomerRoute,
-    activeOrderSession?.cafeSlug,
-    activeOrderSession?.orderNumber,
-    activeOrderSession?.trackingToken,
-    isActiveOrderTerminal,
-    customerSocket.connectionState,
-    refreshActiveOrder,
-  ]);
+  }, [isCustomerRoute, hasOpenOrders, customerSocket.connectionState, refreshOpenOrders]);
 
   const taxRateBps = useMemo(() => {
     const raw = cafe?.orderingPreferences?.taxRateBps ?? cafe?.taxRateBps ?? 0;
@@ -416,14 +545,21 @@ export function CustomerSessionProvider({ children }) {
       menuLoading,
       menuError,
       activeOrderSession,
+      orderSessions: scopedOrderSessions,
+      openOrderSessions,
       socketConnectionState: customerSocket.connectionState,
       socketError: customerSocket.socketError,
+      assistanceByType,
+      assistanceNotice,
       refreshMenu,
       revalidateQrSession,
       setActiveOrderSession,
       updateActiveOrderSnapshot,
       clearOrderSession,
       refreshActiveOrder,
+      refreshOrder,
+      focusOrder,
+      requestAssistance,
     }),
     [
       qrCredentials,
@@ -438,14 +574,21 @@ export function CustomerSessionProvider({ children }) {
       menuLoading,
       menuError,
       activeOrderSession,
+      scopedOrderSessions,
+      openOrderSessions,
       customerSocket.connectionState,
       customerSocket.socketError,
+      assistanceByType,
+      assistanceNotice,
       refreshMenu,
       revalidateQrSession,
       setActiveOrderSession,
       updateActiveOrderSnapshot,
       clearOrderSession,
       refreshActiveOrder,
+      refreshOrder,
+      focusOrder,
+      requestAssistance,
     ]
   );
 

@@ -1,44 +1,60 @@
-import { motion, AnimatePresence } from 'framer-motion';
-import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import { AnimatePresence, motion } from 'framer-motion';
+import { ChevronRight, ShoppingBag } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
+import { springSoft } from './motion.js';
 
+/**
+ * Floating cart pill. Slides in with the first item and the badge pops on every change.
+ */
 export default function BottomCartBar({ totalItems, totalPaise, onOpenCart }) {
-  const { table } = useCustomerSession();
   const itemWord = totalItems === 1 ? 'item' : 'items';
-  const tableText = table?.label || (table?.number ? `Table ${table.number}` : 'Your table');
 
   return (
-    <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col items-start gap-2 shrink-0">
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.p
-          key={totalItems}
-          initial={{ opacity: 0.6, y: 2 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18 }}
-          className="font-sans font-normal text-[12px] leading-[18px] text-muted"
-        >
-          {totalItems} {itemWord} added · {tableText}
-        </motion.p>
+    <div className="sticky bottom-0 z-30 w-full px-5 pb-safe pt-3 pointer-events-none">
+      <AnimatePresence>
+        {totalItems > 0 && (
+          <motion.button
+            type="button"
+            onClick={onOpenCart}
+            initial={{ y: 90, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 90, opacity: 0 }}
+            transition={springSoft}
+            whileTap={{ scale: 0.98 }}
+            className="pointer-events-auto w-full h-14 rounded-full bg-primary text-surface shadow-lift pl-2 pr-5 flex items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+          >
+            <span className="relative w-10 h-10 rounded-full bg-surface/10 flex items-center justify-center">
+              <ShoppingBag className="w-5 h-5" />
+              <motion.span
+                key={totalItems}
+                initial={{ scale: 1.8 }}
+                animate={{ scale: 1 }}
+                transition={{ type: 'spring', stiffness: 520, damping: 14 }}
+                className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-secondary text-primary font-sans font-bold text-[10px] leading-[18px] text-center"
+              >
+                {totalItems}
+              </motion.span>
+            </span>
+            <span className="flex flex-col items-start leading-tight">
+              <span className="font-sans font-semibold text-[14px]">View cart</span>
+              <span className="font-sans text-[11px] text-surface/70">
+                {totalItems} {itemWord}
+              </span>
+            </span>
+            <span className="ml-auto inline-flex items-center gap-1 font-sans font-semibold text-[15px] tabular">
+              <motion.span
+                key={totalPaise}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22 }}
+              >
+                {formatPaise(totalPaise)}
+              </motion.span>
+              <ChevronRight className="w-4 h-4" />
+            </span>
+          </motion.button>
+        )}
       </AnimatePresence>
-
-      <motion.button
-        type="button"
-        onClick={onOpenCart}
-        whileHover={{ scale: 1.01 }}
-        whileTap={{ scale: 0.98 }}
-        transition={{ duration: 0.14 }}
-        className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] flex items-center justify-center gap-12 min-[375px]:gap-[88px]"
-      >
-        <span>View cart</span>
-        <motion.span
-          key={totalPaise}
-          initial={{ opacity: 0.7, scale: 0.96 }}
-          animate={{ opacity: 1, scale: 1 }}
-          transition={{ duration: 0.16 }}
-        >
-          {formatPaise(totalPaise)}
-        </motion.span>
-      </motion.button>
-    </footer>
+    </div>
   );
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import WaiterBottomNav from '../components/WaiterBottomNav';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as waiterService from '../../../services/waiterService.js';
@@ -133,7 +132,6 @@ export default function WaiterLayout() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
 
         {errorMessage && (
           <div

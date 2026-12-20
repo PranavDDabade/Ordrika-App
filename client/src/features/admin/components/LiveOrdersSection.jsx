@@ -522,6 +522,23 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 </p>
               )}
 
+              {selectedOrder.feedback && (
+                <div className="rounded-md bg-secondary/60 px-3 py-2 font-sans text-[12px] leading-[18px] text-text">
+                  <p className="font-semibold text-primary">
+                    Guest rating:{' '}
+                    <span aria-label={`${selectedOrder.feedback.rating} out of 5`}>
+                      {'★'.repeat(selectedOrder.feedback.rating)}
+                      <span className="text-muted">
+                        {'★'.repeat(5 - selectedOrder.feedback.rating)}
+                      </span>
+                    </span>
+                  </p>
+                  {selectedOrder.feedback.comment && (
+                    <p className="text-muted mt-0.5">“{selectedOrder.feedback.comment}”</p>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-col gap-1 pt-2 border-t border-border font-sans text-[13px]">
                 <div className="flex items-center justify-between text-muted">
                   <span>Subtotal</span>

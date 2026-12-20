@@ -192,6 +192,20 @@ const orderSchema = new Schema(
       required: [true, 'idempotencyKey is required'],
       trim: true,
     },
+    feedback: {
+      rating: {
+        type: Number,
+        min: 1,
+        max: 5,
+        default: null,
+        validate: {
+          validator: (v) => v === null || Number.isInteger(v),
+          message: 'feedback rating must be an integer',
+        },
+      },
+      comment: { type: String, trim: true, maxlength: 500, default: '' },
+      submittedAt: { type: Date, default: null },
+    },
   },
   {
     timestamps: true,

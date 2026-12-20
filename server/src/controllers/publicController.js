@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { Category } from '../models/Category.js';
 import { MenuItem } from '../models/MenuItem.js';
 import { Order } from '../models/Order.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
+import { AssistanceRequest, ASSISTANCE_REQUEST_TYPES } from '../models/AssistanceRequest.js';
 import { Table } from '../models/Table.js';
 import {
   extractQrToken,
@@ -13,6 +13,7 @@ import {
 import {
   createPublicOrder,
   formatPublicOrderSummary,
+  submitCustomerOrderFeedback,
   verifyCustomerOrderTracking,
 } from '../services/orderService.js';
 import {
@@ -42,6 +43,7 @@ function formatPublicMenuItem(item, categoryMap) {
     imageUrl: item.imageUrl || '',
     availability: item.availability,
     isPopular: Boolean(item.isPopular),
+    dietType: item.dietType || '',
     badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
     addOns: (item.addOns || []).map((a) => ({
       id: a.id,
@@ -272,9 +274,28 @@ export async function requestAssistance(req, res, next) {
       return next(createHttpError('Table service assistance is currently disabled.', 403));
     }
 
+    const requestType =
+      req.body?.requestType === undefined || req.body?.requestType === null
+        ? 'waiter_assistance'
+        : String(req.body.requestType).trim();
+
+    if (!ASSISTANCE_REQUEST_TYPES.includes(requestType)) {
+      return next(
+        createHttpError(
+          `Invalid requestType. Allowed values: ${ASSISTANCE_REQUEST_TYPES.join(', ')}.`,
+          400
+        )
+      );
+    }
+
+    const message =
+      typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 120) : '';
+
+    // One pending request per table *per type* (e.g. "water" and "bill" can coexist)
     const existingPending = await AssistanceRequest.findOne({
       cafeId: cafe._id,
       tableId: table._id,
+      requestType,
       status: 'pending',
     });
 
@@ -288,6 +309,8 @@ export async function requestAssistance(req, res, next) {
       cafeId: cafe._id,
       tableId: table._id,
       tableNumber: table.number,
+      requestType,
+      message,
       status: 'pending',
     });
 
@@ -300,9 +323,36 @@ export async function requestAssistance(req, res, next) {
         request: {
           id: created._id.toString(),
           tableNumber: created.tableNumber,
+          requestType: created.requestType,
           status: created.status,
           createdAt: created.createdAt,
         },
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/public/:cafeSlug/orders/:orderNumber/feedback
+ * Body: { rating: 1-5, comment?: string }. Authorized by Authorization: Bearer <trackingToken>.
+ */
+export async function submitOrderFeedback(req, res, next) {
+  try {
+    const rawTrackingToken = extractBearerToken(req.headers?.authorization);
+    const { cafe, order } = await submitCustomerOrderFeedback({
+      cafeSlug: req.params.cafeSlug,
+      orderNumber: req.params.orderNumber,
+      rawTrackingToken,
+      payload: req.body || {},
+    });
+
+    return res.status(201).json({
+      ok: true,
+      message: 'Thanks for your feedback!',
+      data: {
+        order: formatPublicOrderSummary(order, cafe),
       },
     });
   } catch (err) {

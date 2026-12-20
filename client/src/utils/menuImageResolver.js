@@ -1,6 +1,6 @@
-import avocadoToastImg from '../assets/images/dishes/avocado-toast.png';
-import icedOatLatteImg from '../assets/images/dishes/iced-oat-latte.png';
-import harvestBowlImg from '../assets/images/dishes/harvest-bowl.png';
+import avocadoToastImg from '../assets/images/dishes/avocado-toast.webp';
+import icedOatLatteImg from '../assets/images/dishes/iced-oat-latte.webp';
+import harvestBowlImg from '../assets/images/dishes/harvest-bowl.webp';
 
 const SEEDED_DISH_IMAGE_MAP = Object.freeze({
   '/assets/images/dishes/avocado-toast.png': avocadoToastImg,

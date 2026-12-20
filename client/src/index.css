@@ -5,10 +5,61 @@
 @layer base {
   html,
   body {
-    background-color: #F8F5EF;
-    color: #242A27;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: theme('colors.background');
+    color: theme('colors.text');
+    font-family: theme('fontFamily.sans');
     margin: 0;
     padding: 0;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background-color: theme('colors.secondary');
+    color: theme('colors.primary');
+  }
+}
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  .pb-safe {
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .skeleton {
+    background-image: linear-gradient(
+      90deg,
+      theme('colors.border') 0%,
+      theme('colors.background') 50%,
+      theme('colors.border') 100%
+    );
+    background-size: 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
   }
 }

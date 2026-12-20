@@ -4,7 +4,11 @@ import { Order } from '../../models/Order.js';
 import { Payment } from '../../models/Payment.js';
 import { Table } from '../../models/Table.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
-import { ORDER_STATUSES, validateOrderTransition } from '../orderService.js';
+import {
+  ORDER_STATUSES,
+  reassignTableAfterOrderClosed,
+  validateOrderTransition,
+} from '../orderService.js';
 import { emitOrderStatusUpdated, emitTableStatusUpdated } from '../../socket/socketEvents.js';
 import {
   ACTIVE_ORDER_STATUSES,
@@ -374,20 +378,10 @@ export async function updateAdminOrderStatus({
       }
 
       if (['completed', 'cancelled', 'rejected'].includes(nextStatus)) {
-        // Release table ONLY if it still references this exact order
-        releasedTableDoc = await Table.findOneAndUpdate(
-          {
-            _id: updated.tableId,
-            cafeId: cafeObjectId,
-            activeOrderId: updated._id,
-          },
-          {
-            $set: {
-              activeOrderId: null,
-              status: 'Available',
-            },
-          },
-          { new: true, session }
+        // Re-point the table to its next open order (guests may order in rounds) or release it
+        releasedTableDoc = await reassignTableAfterOrderClosed(
+          { cafeId: cafeObjectId, tableId: updated.tableId, closedOrderId: updated._id },
+          session
         );
       }
 
