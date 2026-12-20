@@ -471,9 +471,12 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   assert.equal(winner.data.data.order.paymentStatus, 'Pending'); // Payment unchanged!
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
-  const releasedT1 = await Table.findById(tableA1._id);
-  assert.equal(releasedT1.status, 'Available');
-  assert.equal(releasedT1.activeOrderId, null);
+  // Table A1 still has open paid order #6002 (an earlier round), so it is re-pointed rather than
+  // released. Unpaid/failed Razorpay orders (#6003, #6004) never hold a table.
+  const repointedT1 = await Table.findById(tableA1._id);
+  assert.equal(repointedT1.status, 'Occupied');
+  const ord6002Doc = await Order.findOne({ cafeId: cafeA._id, orderNumber: 6002 });
+  assert.equal(repointedT1.activeOrderId.toString(), ord6002Doc._id.toString());
 
   // Rejecting #6002 (preparing -> cancelled requires reason, never auto-refunds Razorpay)
   const missingReason = await apiRequest('/api/admin/orders/6002/status', {

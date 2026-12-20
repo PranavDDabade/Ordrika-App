@@ -55,6 +55,15 @@ const assistanceRequestSchema = new Schema(
 );
 
 assistanceRequestSchema.index({ cafeId: 1, status: 1 });
+assistanceRequestSchema.index({ cafeId: 1, tableId: 1, requestType: 1, status: 1 });
+
+export const ASSISTANCE_REQUEST_TYPES = Object.freeze([
+  'waiter_assistance',
+  'bill',
+  'water',
+  'cutlery',
+  'other',
+]);
 
 export const AssistanceRequest = mongoose.model(
   'AssistanceRequest',

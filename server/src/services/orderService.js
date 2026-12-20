@@ -30,6 +30,7 @@ export const ORDER_STATUSES = Object.freeze([
 ]);
 
 export const TERMINAL_ORDER_STATUSES = Object.freeze(['completed', 'cancelled', 'rejected']);
+export const FEEDBACK_ELIGIBLE_STATUSES = Object.freeze(['served', 'completed']);
 
 export const ALLOWED_ORDER_TRANSITIONS = Object.freeze({
   new: ['accepted', 'rejected', 'cancelled'],
@@ -104,16 +105,59 @@ export function applyOrderStatusTransition(order, nextStatus, { reason = '', wai
 }
 
 /**
- * Releases a table lock when its active order transitions to a terminal status.
+ * Maximum number of simultaneously open (non-terminal) orders a single table may hold.
+ * Guests can order in rounds (e.g. mains, then dessert) without waiting for staff to close
+ * the previous order, while abandoned/spam orders are still bounded.
+ */
+export const MAX_OPEN_ORDERS_PER_TABLE = 6;
+
+/**
+ * Re-points or releases a table after `closedOrderId` reaches a terminal status.
+ * If another open, staff-visible order remains on the table (counter orders, or paid Razorpay
+ * orders), the table stays Occupied and its activeOrderId moves to the oldest such order;
+ * otherwise it becomes Available. Abandoned unpaid Razorpay orders never hold a table.
+ * Only touches the table when it still references the closed order (or no order).
+ */
+export async function reassignTableAfterOrderClosed(
+  { cafeId, tableId, closedOrderId },
+  session = null
+) {
+  const opts = session ? { session } : {};
+  const nextOpen = await Order.findOne(
+    {
+      cafeId,
+      tableId,
+      _id: { $ne: closedOrderId },
+      status: { $nin: TERMINAL_ORDER_STATUSES },
+      ...STAFF_VISIBLE_PAYMENT_FILTER,
+    },
+    { _id: 1 },
+    opts
+  ).sort({ createdAt: 1, orderNumber: 1 });
+
+  const filter = {
+    _id: tableId,
+    cafeId,
+    activeOrderId: { $in: [closedOrderId, null] },
+  };
+
+  const update = nextOpen
+    ? { $set: { activeOrderId: nextOpen._id, status: 'Occupied' } }
+    : { $set: { activeOrderId: null, status: 'Available' } };
+
+  return Table.findOneAndUpdate(filter, update, { new: true, ...opts });
+}
+
+/**
+ * Releases (or re-points) a table lock when an order transitions to a terminal status.
  */
 export async function releaseTableIfOrderClosed(order, session = null) {
   if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
-    return;
+    return null;
   }
-  await Table.updateOne(
-    { _id: order.tableId, cafeId: order.cafeId, activeOrderId: order._id },
-    { $set: { activeOrderId: null, status: 'Available' } },
-    session ? { session } : {}
+  return reassignTableAfterOrderClosed(
+    { cafeId: order.cafeId, tableId: order.tableId, closedOrderId: order._id },
+    session
   );
 }
 
@@ -152,6 +196,15 @@ export function formatPublicOrderSummary(order, cafe) {
       cancelledAt: order.timestampsByStatus?.cancelledAt || null,
       rejectedAt: order.timestampsByStatus?.rejectedAt || null,
     },
+    feedback: order.feedback?.submittedAt
+      ? {
+          rating: order.feedback.rating,
+          comment: order.feedback.comment || '',
+          submittedAt: order.feedback.submittedAt,
+        }
+      : null,
+    canLeaveFeedback:
+      FEEDBACK_ELIGIBLE_STATUSES.includes(order.status) && !order.feedback?.submittedAt,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
@@ -437,20 +490,39 @@ export async function createPublicOrder({ cafe, table, payload }) {
         { session }
       );
 
-      // Atomic conditional table update inside transaction prevents concurrent active orders on one table
-      const claimedTable = await Table.findOneAndUpdate(
-        { _id: table._id, cafeId: cafe._id, activeOrderId: null },
+      // Bound the number of open orders per table (rounds are allowed, spam is not)
+      const openOrderCount = await Order.countDocuments(
         {
-          $set: {
-            status: 'Occupied',
-            activeOrderId: inserted._id,
-          },
+          cafeId: cafe._id,
+          tableId: table._id,
+          status: { $nin: TERMINAL_ORDER_STATUSES },
         },
+        { session }
+      );
+
+      if (openOrderCount > MAX_OPEN_ORDERS_PER_TABLE) {
+        throw createOrderError(
+          `This table already has ${MAX_OPEN_ORDERS_PER_TABLE} open orders. Please ask a waiter for help.`,
+          409
+        );
+      }
+
+      // Mark the table Occupied; keep the existing activeOrderId (oldest open order) if present
+      const claimedTable = await Table.findOneAndUpdate(
+        { _id: table._id, cafeId: cafe._id },
+        [
+          {
+            $set: {
+              status: 'Occupied',
+              activeOrderId: { $ifNull: ['$activeOrderId', inserted._id] },
+            },
+          },
+        ],
         { new: true, session }
       );
 
       if (!claimedTable) {
-        throw createOrderError('This table already has an active order.', 409);
+        throw createOrderError('Table not found for this cafe.', 404);
       }
 
       createdOrder = inserted;
@@ -527,4 +599,51 @@ export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTr
   }
 
   return { cafe, order };
+}
+
+/**
+ * Stores one-time guest feedback (1–5 rating + optional comment) for a served/completed order.
+ * Authorization is the order's tracking token, same as public tracking.
+ */
+export async function submitCustomerOrderFeedback({
+  cafeSlug,
+  orderNumber,
+  rawTrackingToken,
+  payload = {},
+}) {
+  const { cafe, order } = await verifyCustomerOrderTracking({
+    cafeSlug,
+    orderNumber,
+    rawTrackingToken,
+  });
+
+  const rating = Number(payload.rating);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw createOrderError('Rating must be a whole number between 1 and 5.', 400);
+  }
+
+  const comment =
+    typeof payload.comment === 'string' ? payload.comment.trim().slice(0, 500) : '';
+
+  if (!FEEDBACK_ELIGIBLE_STATUSES.includes(order.status)) {
+    throw createOrderError('Feedback can be shared once your order has been served.', 409);
+  }
+
+  const updated = await Order.findOneAndUpdate(
+    { _id: order._id, cafeId: cafe._id, 'feedback.submittedAt': null },
+    {
+      $set: {
+        'feedback.rating': rating,
+        'feedback.comment': comment,
+        'feedback.submittedAt': new Date(),
+      },
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw createOrderError('Feedback has already been submitted for this order.', 409);
+  }
+
+  return { cafe, order: updated };
 }

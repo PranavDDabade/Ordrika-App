@@ -6,6 +6,7 @@ import {
   placePublicOrder,
   trackPublicOrder,
   requestAssistance,
+  submitOrderFeedback,
   createRazorpayOrderHandler,
   verifyRazorpayPaymentHandler,
 } from '../controllers/publicController.js';
@@ -51,6 +52,7 @@ export function createPublicRoutes(
   router.post('/orders', orderLimiter, placePublicOrder);
   router.get('/orders/:orderNumber', trackingLimiter, trackPublicOrder);
   router.post('/assistance', assistanceLimiter, requestAssistance);
+  router.post('/orders/:orderNumber/feedback', trackingLimiter, submitOrderFeedback);
 
   router.post(
     '/orders/:orderNumber/payment/razorpay',

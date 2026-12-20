@@ -1,118 +1,135 @@
-import { useState } from 'react';
+import { forwardRef } from 'react';
 import { Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Check } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Plus } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
+import DietMark from './DietMark.jsx';
+import QuantityStepper from './QuantityStepper.jsx';
+import { listItem, springSnappy } from './motion.js';
 
-export default function FoodRowCard({ item, index, quantityInCart = 0, onAdd }) {
-  const [justAdded, setJustAdded] = useState(false);
+/**
+ * Menu row: photo, diet mark, name, description and price. The Add button morphs into a
+ * quantity stepper once the plain (no add-on) version of the dish is in the cart.
+ */
+const FoodRowCard = forwardRef(function FoodRowCard(
+  { item, baseQuantity = 0, totalInCart = 0, onAdd, onDecrement },
+  ref
+) {
   const isSoldOut = item.availability !== 'Available';
-
-  const handleAdd = () => {
-    if (isSoldOut) return;
-    const added = onAdd(item);
-    if (added !== false) {
-      setJustAdded(true);
-      window.setTimeout(() => {
-        setJustAdded(false);
-      }, 800);
-    }
-  };
+  const detailsHref = `/customer/menu/${item.id}`;
+  const customizedOnly = totalInCart > baseQuantity;
 
   return (
     <motion.article
+      ref={ref}
       layout
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.22, delay: index * 0.04, ease: 'easeOut' }}
-      className={`w-full bg-surface rounded-lg p-3 flex items-start gap-3 min-h-[116px] shrink-0 ${
-        isSoldOut ? 'opacity-75' : ''
-      }`}
+      variants={listItem}
+      initial="initial"
+      animate="animate"
+      exit="exit"
+      className={`w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card ${isSoldOut ? 'opacity-80' : ''}`}
     >
       <Link
-        to={`/customer/menu/${item.id}`}
+        to={detailsHref}
         aria-label={`View details for ${item.name}`}
-        className="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        className="relative shrink-0 w-[96px] h-[96px] rounded-md overflow-hidden bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
-        <img
+        <motion.img
           src={item.image}
-          alt={item.name}
-          className="w-[88px] h-[88px] rounded-md object-cover block"
+          alt=""
+          loading="lazy"
+          whileHover={{ scale: 1.06 }}
+          transition={{ duration: 0.4 }}
+          className={`w-full h-full object-cover ${isSoldOut ? 'grayscale' : ''}`}
         />
+        {item.isPopular && !isSoldOut && (
+          <span className="absolute left-1.5 top-1.5 px-1.5 py-0.5 rounded-full bg-surface/95 font-sans font-semibold text-[10px] leading-[14px] text-mocha-deep">
+            Popular
+          </span>
+        )}
+        {isSoldOut && (
+          <span className="absolute inset-x-0 bottom-0 py-1 bg-text/70 text-center font-sans font-semibold text-[11px] text-surface">
+            Sold out
+          </span>
+        )}
       </Link>
 
-      <div className="flex-1 min-w-0 flex flex-col items-start gap-1">
+      <div className="flex-1 min-w-0 flex flex-col">
         <Link
-          to={`/customer/menu/${item.id}`}
-          className="w-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+          to={detailsHref}
+          className="min-w-0 flex flex-col gap-1 rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          <div className="w-full flex items-center justify-between gap-2">
-            <h3 className="font-heading font-semibold text-[16px] leading-[24px] text-text hover:text-primary transition-colors truncate">
+          <div className="flex items-start gap-1.5">
+            <DietMark type={item.dietType} className="mt-[4px]" />
+            <h3 className="font-sans font-semibold text-[15px] leading-[21px] text-text line-clamp-2">
               {item.name}
             </h3>
-            {isSoldOut ? (
-              <span className="px-2 py-0.5 rounded-sm bg-warning font-sans font-normal text-[11px] leading-[16px] text-danger whitespace-nowrap shrink-0">
-                Sold out
-              </span>
-            ) : quantityInCart > 0 ? (
-              <span className="px-2 py-0.5 rounded-sm bg-secondary font-sans font-semibold text-[11px] leading-[16px] text-primary whitespace-nowrap shrink-0">
-                {quantityInCart} in cart
-              </span>
-            ) : null}
           </div>
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-muted w-full">
-            {item.description}
-          </p>
+          {item.description && (
+            <p className="font-sans text-[12.5px] leading-[18px] text-muted line-clamp-2">
+              {item.description}
+            </p>
+          )}
         </Link>
 
-        <div className="w-full flex items-start justify-between gap-2">
-          <span className="font-sans font-semibold text-[14px] leading-[20px] text-text whitespace-nowrap">
-            {formatPaise(item.pricePaise)}
-          </span>
+        <div className="mt-auto pt-2 flex items-end justify-between gap-2">
+          <div className="flex flex-col">
+            <span className="font-sans font-semibold text-[15px] leading-[20px] text-text tabular">
+              {formatPaise(item.pricePaise)}
+            </span>
+            {customizedOnly && (
+              <span className="font-sans text-[11px] leading-[15px] text-mocha-deep">
+                {totalInCart} in cart
+              </span>
+            )}
+          </div>
 
-          <motion.button
-            type="button"
-            onClick={handleAdd}
-            disabled={isSoldOut}
-            whileHover={isSoldOut ? undefined : { scale: 1.03 }}
-            whileTap={isSoldOut ? undefined : { scale: 0.94 }}
-            transition={{ duration: 0.14 }}
-            aria-label={isSoldOut ? `${item.name} is sold out` : `Add ${item.name} to cart`}
-            className={`bg-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] whitespace-nowrap shrink-0 flex items-center justify-center ${
-              isSoldOut ? 'text-muted cursor-not-allowed' : 'text-primary'
-            }`}
-          >
-            <AnimatePresence mode="wait" initial={false}>
-              {isSoldOut ? (
-                <span key="sold-out">Unavailable</span>
-              ) : justAdded ? (
-                <motion.span
-                  key="added"
-                  initial={{ opacity: 0, scale: 0.85 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.85 }}
-                  transition={{ duration: 0.14 }}
-                  className="inline-flex items-center gap-1"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  Added
-                </motion.span>
-              ) : (
-                <motion.span
-                  key="add"
-                  initial={{ opacity: 0, scale: 0.85 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.85 }}
-                  transition={{ duration: 0.14 }}
-                >
-                  Add
-                </motion.span>
-              )}
-            </AnimatePresence>
-          </motion.button>
+          <AnimatePresence mode="popLayout" initial={false}>
+            {isSoldOut ? (
+              <motion.span
+                key="soldout"
+                className="px-3 py-2 rounded-full bg-background font-sans text-[12px] font-medium text-muted"
+              >
+                Unavailable
+              </motion.span>
+            ) : baseQuantity > 0 ? (
+              <motion.div
+                key="stepper"
+                initial={{ scale: 0.7, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.7, opacity: 0 }}
+                transition={springSnappy}
+              >
+                <QuantityStepper
+                  size="sm"
+                  value={baseQuantity}
+                  label={item.name}
+                  onIncrement={() => onAdd(item)}
+                  onDecrement={() => onDecrement(item.id)}
+                />
+              </motion.div>
+            ) : (
+              <motion.button
+                key="add"
+                type="button"
+                initial={{ scale: 0.7, opacity: 0 }}
+                animate={{ scale: 1, opacity: 1 }}
+                exit={{ scale: 0.7, opacity: 0 }}
+                transition={springSnappy}
+                whileTap={{ scale: 0.9 }}
+                onClick={() => onAdd(item)}
+                aria-label={`Add ${item.name} to cart`}
+                className="h-8 pl-2.5 pr-3.5 rounded-full bg-secondary text-primary font-sans font-semibold text-[13px] inline-flex items-center gap-1 hover:bg-primary hover:text-surface transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2.5} />
+                Add
+              </motion.button>
+            )}
+          </AnimatePresence>
         </div>
       </div>
     </motion.article>
   );
-}
+});
+
+export default FoodRowCard;

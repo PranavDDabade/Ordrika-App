@@ -99,7 +99,9 @@ export function normalizeAssistanceRequest(reqDoc) {
     createdAt: reqDoc.createdAt || null,
     title: acknowledged
       ? `Table ${reqDoc.tableNumber} acknowledged`
-      : `Table ${reqDoc.tableNumber} needs a hand`,
+      : `Table ${reqDoc.tableNumber} ${
+          ASSISTANCE_TITLES[reqDoc.requestType] || ASSISTANCE_TITLES.waiter_assistance
+        }`,
     subtitle: acknowledged
       ? `Acknowledged${reqDoc.acknowledgedBy?.name ? ` by ${reqDoc.acknowledgedBy.name}` : ''}`
       : reqDoc.message
@@ -107,6 +109,14 @@ export function normalizeAssistanceRequest(reqDoc) {
         : `Guest requested assistance · ${timeDetail}`,
   };
 }
+
+const ASSISTANCE_TITLES = {
+  waiter_assistance: 'needs a hand',
+  bill: 'asked for the bill',
+  water: 'asked for water',
+  cutlery: 'needs cutlery',
+  other: 'needs a hand',
+};
 
 function buildQuery(params = {}) {
   const sp = new URLSearchParams();

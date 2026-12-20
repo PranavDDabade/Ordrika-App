@@ -1,6 +1,8 @@
 const CUSTOMER_SESSION_KEY = 'cafeflow_customer_qr_session';
 const CUSTOMER_CART_KEY = 'cafeflow_customer_cart';
 const CUSTOMER_ORDER_KEY = 'cafeflow_customer_active_order';
+const CUSTOMER_ORDERS_KEY = 'cafeflow_customer_orders';
+const MAX_STORED_ORDERS = 12;
 
 function safeGet(key) {
   try {
@@ -62,4 +64,30 @@ export function writeActiveOrderSession(orderSession) {
 
 export function clearActiveOrderSession() {
   safeSet(CUSTOMER_ORDER_KEY, null);
+}
+
+/**
+ * Multi-round order sessions for this browser tab (newest first). Each entry is
+ * { cafeSlug, orderNumber, trackingToken, order }. Migrates the legacy single-order key.
+ */
+export function readOrderSessions() {
+  const list = safeGet(CUSTOMER_ORDERS_KEY);
+  if (Array.isArray(list)) {
+    return list.filter((s) => s && s.cafeSlug && s.orderNumber && s.trackingToken);
+  }
+  const legacy = safeGet(CUSTOMER_ORDER_KEY);
+  if (legacy?.cafeSlug && legacy?.orderNumber && legacy?.trackingToken) {
+    safeSet(CUSTOMER_ORDERS_KEY, [legacy]);
+    safeSet(CUSTOMER_ORDER_KEY, null);
+    return [legacy];
+  }
+  return [];
+}
+
+export function writeOrderSessions(list) {
+  if (!Array.isArray(list) || list.length === 0) {
+    safeSet(CUSTOMER_ORDERS_KEY, null);
+    return;
+  }
+  safeSet(CUSTOMER_ORDERS_KEY, list.slice(0, MAX_STORED_ORDERS));
 }

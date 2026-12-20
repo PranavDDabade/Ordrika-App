@@ -1,0 +1,143 @@
+import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Check, Star } from 'lucide-react';
+import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import { submitOrderFeedback } from '../../../services/customerService.js';
+
+const RATING_WORDS = ['', 'Not great', 'Could be better', 'Good', 'Really good', 'Loved it!'];
+
+/**
+ * Post-meal rating (1–5 stars + optional note). Shown once an order is served.
+ */
+export default function FeedbackCard({ session }) {
+  const { updateActiveOrderSnapshot } = useCustomerSession();
+  const order = session?.order;
+  const [rating, setRating] = useState(0);
+  const [hover, setHover] = useState(0);
+  const [comment, setComment] = useState('');
+  const [status, setStatus] = useState('idle');
+  const [error, setError] = useState('');
+
+  if (!order) return null;
+
+  const existing = order.feedback;
+  const shown = hover || rating;
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!rating || status === 'submitting') return;
+    setStatus('submitting');
+    setError('');
+    try {
+      const updated = await submitOrderFeedback({
+        cafeSlug: session.cafeSlug,
+        orderNumber: session.orderNumber,
+        trackingToken: session.trackingToken,
+        rating,
+        comment,
+      });
+      if (updated) updateActiveOrderSnapshot(updated);
+      setStatus('done');
+    } catch (err) {
+      setStatus('idle');
+      setError(err?.message || 'Could not send feedback right now.');
+    }
+  };
+
+  return (
+    <motion.section
+      layout
+      initial={{ opacity: 0, y: 12 }}
+      animate={{ opacity: 1, y: 0 }}
+      aria-label="Rate your order"
+      className="w-full bg-surface rounded-lg p-5 shadow-card"
+    >
+      <AnimatePresence mode="wait" initial={false}>
+        {existing || status === 'done' ? (
+          <motion.div
+            key="thanks"
+            initial={{ opacity: 0, scale: 0.96 }}
+            animate={{ opacity: 1, scale: 1 }}
+            className="flex items-center gap-3"
+          >
+            <span className="w-10 h-10 rounded-full bg-secondary text-primary flex items-center justify-center">
+              <Check className="w-5 h-5" />
+            </span>
+            <div className="flex flex-col">
+              <p className="font-sans font-semibold text-[14px] text-text">Thanks for the feedback!</p>
+              <p className="font-sans text-[12px] text-muted">
+                You rated this order {existing?.rating || rating} out of 5.
+              </p>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.form key="form" onSubmit={handleSubmit} className="flex flex-col gap-3" exit={{ opacity: 0 }}>
+            <div className="flex flex-col gap-0.5">
+              <h3 className="font-display font-semibold text-[18px] leading-[24px] text-text">
+                How was everything?
+              </h3>
+              <p className="font-sans text-[12px] leading-[18px] text-muted">
+                Your rating goes straight to the cafe team.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1" role="radiogroup" aria-label="Rating">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <motion.button
+                    key={n}
+                    type="button"
+                    role="radio"
+                    aria-checked={rating === n}
+                    aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                    whileTap={{ scale: 0.8 }}
+                    animate={{ scale: shown >= n ? 1.08 : 1 }}
+                    transition={{ type: 'spring', stiffness: 500, damping: 15 }}
+                    onMouseEnter={() => setHover(n)}
+                    onMouseLeave={() => setHover(0)}
+                    onClick={() => setRating(n)}
+                    className="p-1 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <Star
+                      className={`w-7 h-7 transition-colors ${
+                        shown >= n ? 'fill-mocha text-mocha' : 'text-border'
+                      }`}
+                    />
+                  </motion.button>
+                ))}
+              </div>
+              <span className="font-sans text-[13px] font-medium text-mocha-deep">{RATING_WORDS[shown]}</span>
+            </div>
+            <AnimatePresence>
+              {rating > 0 && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  className="overflow-hidden flex flex-col gap-3"
+                >
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder="Anything we should know? (optional)"
+                    className="w-full bg-background rounded-md p-3 font-sans text-[14px] leading-[20px] text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary resize-none"
+                  />
+                  <motion.button
+                    type="submit"
+                    whileTap={{ scale: 0.98 }}
+                    disabled={status === 'submitting'}
+                    className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] disabled:opacity-60"
+                  >
+                    {status === 'submitting' ? 'Sending…' : 'Send feedback'}
+                  </motion.button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+            {error && <p className="font-sans text-[12px] text-danger" role="alert">{error}</p>}
+          </motion.form>
+        )}
+      </AnimatePresence>
+    </motion.section>
+  );
+}

@@ -15,7 +15,7 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { useCustomerSession } from '../../../context/CustomerSessionContext';
 import { formatRoleLabel, getDefaultRouteForRole } from '../../../utils/roleRouting';
-import welcomeCafeImg from '../../../assets/images/welcome-cafe.jpg';
+import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 
 const WORKFLOW_STEPS = [
   {
@@ -390,7 +390,7 @@ export default function HomePage() {
           <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
             <div className="flex items-start gap-4 max-w-2xl">
               <div className="w-11 h-11 rounded-md bg-surface/15 flex items-center justify-center shrink-0 mt-0.5">
-                <QrCode className="w-5 h-5 text-accent" aria-hidden="true" />
+                <QrCode className="w-5 h-5 text-secondary" aria-hidden="true" />
               </div>
               <div className="flex flex-col gap-1.5">
                 <h2 className="font-heading font-bold text-[22px] leading-[28px]">
@@ -408,7 +408,7 @@ export default function HomePage() {
               {hasActiveCustomerTable ? (
                 <Link
                   to="/customer/menu"
-                  className="inline-flex items-center gap-2 bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] hover:opacity-95 transition-opacity"
+                  className="inline-flex items-center gap-2 bg-secondary text-primary rounded-md px-5 py-3 font-sans font-semibold text-[14px] hover:opacity-95 transition-opacity"
                 >
                   <span>Open Table {table.number} Menu</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -416,7 +416,7 @@ export default function HomePage() {
               ) : (
                 <Link
                   to="/signup"
-                  className="inline-flex items-center gap-2 bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] hover:opacity-95 transition-opacity"
+                  className="inline-flex items-center gap-2 bg-secondary text-primary rounded-md px-5 py-3 font-sans font-semibold text-[14px] hover:opacity-95 transition-opacity"
                 >
                   <span>Get started for your cafe</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />

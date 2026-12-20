@@ -1,11 +1,9 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { MotionConfig } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
 import { CustomerSessionProvider } from './context/CustomerSessionContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
-import HomePage from './features/home/pages/HomePage';
-import LoginPage from './features/auth/pages/LoginPage';
-import SignupPage from './features/auth/pages/SignupPage';
-import AcceptInvitePage from './features/auth/pages/AcceptInvitePage';
 import { CustomerCartProvider } from './features/customer/data/CustomerCartContext';
 import CustomerMenuPage from './features/customer/pages/CustomerMenuPage';
 import CustomerWelcomePage from './features/customer/pages/CustomerWelcomePage';
@@ -14,14 +12,28 @@ import CustomerCartPage from './features/customer/pages/CustomerCartPage';
 import CustomerCheckoutPage from './features/customer/pages/CustomerCheckoutPage';
 import CustomerConfirmationPage from './features/customer/pages/CustomerConfirmationPage';
 import CustomerLiveTrackingPage from './features/customer/pages/CustomerLiveTrackingPage';
-import CustomerEmptyAndLoadingPage from './features/customer/pages/CustomerEmptyAndLoadingPage';
-import WaiterLayout from './features/waiter/pages/WaiterLayout';
-import WaiterTablesPage from './features/waiter/pages/WaiterTablesPage';
-import WaiterReadyOrdersPage from './features/waiter/pages/WaiterReadyOrdersPage';
-import WaiterProfilePage from './features/waiter/pages/WaiterProfilePage';
-import KitchenDashboardPage from './features/kitchen/pages/KitchenDashboardPage';
-import AdminDashboardPage from './features/admin/pages/AdminDashboardPage';
-import PlatformOverviewPage from './features/platform/pages/PlatformOverviewPage';
+
+// Staff, owner and platform areas load on demand so guests scanning a table QR
+// only download the customer ordering experience.
+const HomePage = lazy(() => import('./features/home/pages/HomePage'));
+const LoginPage = lazy(() => import('./features/auth/pages/LoginPage'));
+const SignupPage = lazy(() => import('./features/auth/pages/SignupPage'));
+const AcceptInvitePage = lazy(() => import('./features/auth/pages/AcceptInvitePage'));
+const WaiterLayout = lazy(() => import('./features/waiter/pages/WaiterLayout'));
+const WaiterTablesPage = lazy(() => import('./features/waiter/pages/WaiterTablesPage'));
+const WaiterReadyOrdersPage = lazy(() => import('./features/waiter/pages/WaiterReadyOrdersPage'));
+const WaiterProfilePage = lazy(() => import('./features/waiter/pages/WaiterProfilePage'));
+const KitchenDashboardPage = lazy(() => import('./features/kitchen/pages/KitchenDashboardPage'));
+const AdminDashboardPage = lazy(() => import('./features/admin/pages/AdminDashboardPage'));
+const PlatformOverviewPage = lazy(() => import('./features/platform/pages/PlatformOverviewPage'));
+
+function RouteFallback() {
+  return (
+    <div className="min-h-dvh w-full bg-background flex items-center justify-center" role="status" aria-label="Loading">
+      <span className="w-9 h-9 rounded-full border-[3px] border-secondary border-t-primary animate-spin" />
+    </div>
+  );
+}
 
 function LegacyMenuItemRedirect() {
   const { itemId } = useParams();
@@ -40,10 +52,12 @@ function RootRoute() {
 
 export default function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <BrowserRouter>
       <AuthProvider>
         <CustomerSessionProvider>
           <CustomerCartProvider>
+            <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<RootRoute />} />
 
@@ -62,7 +76,6 @@ export default function App() {
               <Route path="/customer/checkout" element={<CustomerCheckoutPage />} />
               <Route path="/customer/order-confirmation" element={<CustomerConfirmationPage />} />
               <Route path="/customer/order-tracking" element={<CustomerLiveTrackingPage />} />
-              <Route path="/customer/states" element={<CustomerEmptyAndLoadingPage />} />
 
               {/* Legacy short customer redirects */}
               <Route path="/welcome" element={<Navigate to="/customer/welcome" replace />} />
@@ -72,8 +85,9 @@ export default function App() {
               <Route path="/checkout" element={<Navigate to="/customer/checkout" replace />} />
               <Route path="/order-confirmation" element={<Navigate to="/customer/order-confirmation" replace />} />
               <Route path="/order-tracking" element={<Navigate to="/customer/order-tracking" replace />} />
-              <Route path="/states" element={<Navigate to="/customer/states" replace />} />
-              <Route path="/empty" element={<Navigate to="/customer/states" replace />} />
+              <Route path="/customer/states" element={<Navigate to="/customer/menu" replace />} />
+              <Route path="/states" element={<Navigate to="/customer/menu" replace />} />
+              <Route path="/empty" element={<Navigate to="/customer/menu" replace />} />
 
               {/* Waiter routes */}
               <Route
@@ -221,9 +235,11 @@ export default function App() {
 
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
+            </Suspense>
           </CustomerCartProvider>
         </CustomerSessionProvider>
       </AuthProvider>
     </BrowserRouter>
+    </MotionConfig>
   );
 }

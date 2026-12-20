@@ -88,6 +88,12 @@ const menuItemSchema = new Schema(
       type: Boolean,
       default: false,
     },
+    // FSSAI-style dietary mark shown on the customer menu ('' = not specified)
+    dietType: {
+      type: String,
+      enum: ['', 'veg', 'egg', 'non_veg'],
+      default: '',
+    },
     badges: {
       type: [badgeSchema],
       default: [],
@@ -104,5 +110,7 @@ const menuItemSchema = new Schema(
 
 menuItemSchema.index({ cafeId: 1, categoryId: 1 });
 menuItemSchema.index({ cafeId: 1, slug: 1 }, { unique: true });
+
+export const MENU_DIET_TYPES = Object.freeze(['', 'veg', 'egg', 'non_veg']);
 
 export const MenuItem = mongoose.model('MenuItem', menuItemSchema);
