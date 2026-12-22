@@ -1,256 +1,234 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, ArrowRight, Download, Plus } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
-import OrderActions from '../components/OrderActions.jsx';
-import { downloadReceipt } from '../../../utils/receipt.js';
-import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
+import * as customerService from '../../../services/customerService.js';
 import { formatPaise } from '../../../utils/currency.js';
+import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
+import { downloadReceipt } from '../../../utils/receipt.js';
+import CustomerShell from '../components/CustomerShell.jsx';
+import OrderActions from '../components/OrderActions.jsx';
+import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+
+function SuccessMark({ declined }) {
+  return (
+    <motion.div
+      initial={{ scale: 0.4, opacity: 0 }}
+      animate={{ scale: 1, opacity: 1 }}
+      transition={{ type: 'spring', stiffness: 240, damping: 14 }}
+      className={`relative w-24 h-24 rounded-full flex items-center justify-center ${
+        declined ? 'bg-warning text-danger' : 'bg-primary text-surface'
+      }`}
+    >
+      {!declined && (
+        <motion.span
+          aria-hidden="true"
+          className="absolute inset-0 rounded-full border-2 border-primary"
+          initial={{ scale: 1, opacity: 0.6 }}
+          animate={{ scale: 1.6, opacity: 0 }}
+          transition={{ duration: 1.2, delay: 0.5, ease: 'easeOut' }}
+        />
+      )}
+      {declined ? (
+        <AlertCircle className="w-11 h-11" strokeWidth={1.8} />
+      ) : (
+        <svg viewBox="0 0 48 48" width="46" height="46" aria-hidden="true">
+          <motion.path
+            d="M13 25.5 21 33l14-17"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="4.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            initial={{ pathLength: 0 }}
+            animate={{ pathLength: 1 }}
+            transition={{ duration: 0.5, delay: 0.25, ease: EASE_OUT }}
+          />
+        </svg>
+      )}
+    </motion.div>
+  );
+}
 
 export default function CustomerConfirmationPage() {
   const navigate = useNavigate();
-  const { activeOrderSession, refreshActiveOrder, clearOrderSession } = useCustomerSession();
+  const { activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
   const [refreshError, setRefreshError] = useState('');
 
   const order = activeOrderSession?.order || null;
   const cafeSlug = activeOrderSession?.cafeSlug;
-  const refundText = describeRefund(order);
-  const waitText = order ? describeWait(order) : '';
   const orderNumber = activeOrderSession?.orderNumber;
   const trackingToken = activeOrderSession?.trackingToken;
 
   useEffect(() => {
+    if (!cafeSlug || !orderNumber || !trackingToken) return undefined;
     let active = true;
-    refreshActiveOrder().catch((err) => {
-      if (active) setRefreshError(err?.message || '');
-    });
+    customerService
+      .trackPublicOrder({ cafeSlug, orderNumber, trackingToken })
+      .then((fresh) => {
+        if (active && fresh) updateActiveOrderSnapshot(fresh);
+      })
+      .catch((err) => {
+        if (active) setRefreshError(err?.message || '');
+      });
     return () => {
       active = false;
     };
-  }, [refreshActiveOrder]);
+  }, [cafeSlug, orderNumber, trackingToken, updateActiveOrderSnapshot]);
 
   if (!orderNumber || !trackingToken || !order) {
     return (
-      <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-            <p className="font-sans text-[12px] leading-[18px] text-primary">CAFEFLOW</p>
-            <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-              No active order
-            </h1>
-          </header>
-          <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
-            <div className="w-full bg-surface rounded-lg p-6 flex flex-col items-start gap-3">
-              <p className="font-sans text-[14px] leading-[22px] text-muted">
-                We couldn&apos;t find a recent order on this phone.
-              </p>
-              <Link
-                to="/customer/menu"
-                className="bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px]"
-              >
-                Browse the menu
-              </Link>
-            </div>
-          </main>
+      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" showActions={false} />}>
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-16">
+          <h1 className="font-display font-semibold text-[26px] text-text">No recent order</h1>
+          <p className="font-sans text-[14px] text-muted">We couldn’t find an order from this device.</p>
+          <Link to="/customer/menu" className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]">
+            Browse the menu
+          </Link>
         </div>
-      </div>
+      </CustomerShell>
     );
   }
 
-  const cafeUpper = (order.cafeName || cafeSlug || 'CafeFlow').toUpperCase();
-  const tableUpper = order.tableNumber ? `TABLE ${order.tableNumber}` : 'TABLE';
-  const tableLabel = order.tableNumber ? `Table ${order.tableNumber}` : 'Table';
   const isPaid = order.paymentStatus === 'Paid';
   const isRejected = order.status === 'rejected';
   const isCancelled = order.status === 'cancelled';
   const isDeclined = isRejected || isCancelled;
-  const paymentMethodLabel =
-    order.paymentMethod === 'pay_at_counter' ? 'Pay at counter' : 'Razorpay';
+  const awaitingPayment = order.paymentMethod === 'razorpay' && !isPaid && !isDeclined;
+  const tableLabel = order.tableNumber ? `Table ${order.tableNumber}` : 'your table';
+
+  const headline = isRejected
+    ? 'Order rejected'
+    : isCancelled
+      ? 'Order cancelled'
+      : awaitingPayment
+        ? 'Almost there!'
+        : 'Order placed!';
+
+  const subline = isDeclined
+    ? order.statusReason || 'The cafe couldn’t fulfil this order. Please speak with your waiter or order again.'
+    : awaitingPayment
+      ? 'Complete your payment and the kitchen will start right away.'
+      : `We’ve sent it to the kitchen. We’ll bring it to ${tableLabel}.`;
+
+  const extraLine = describeRefund(order) || describeWait(order);
+
+  const footer = (
+    <div className="flex flex-col gap-2">
+      {isDeclined ? (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.98 }}
+          onClick={() => {
+            clearOrderSession(orderNumber);
+            navigate('/customer/menu');
+          }}
+          className="w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px]"
+        >
+          Back to menu
+        </motion.button>
+      ) : awaitingPayment ? (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.98 }}
+          onClick={() => navigate('/customer/checkout?retryPayment=1')}
+          className="w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px]"
+        >
+          Complete payment · {formatPaise(order.totalPaise)}
+        </motion.button>
+      ) : (
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.98 }}
+          onClick={() => navigate('/customer/order-tracking')}
+          className="group w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px] inline-flex items-center justify-center gap-2"
+        >
+          Track my order
+          <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
+        </motion.button>
+      )}
+      {!isDeclined && (
+        <Link
+          to="/customer/menu"
+          className="w-full h-11 rounded-full inline-flex items-center justify-center gap-1.5 font-sans font-semibold text-[14px] text-primary hover:bg-secondary transition-colors"
+        >
+          <Plus className="w-4 h-4" />
+          Order something else
+        </Link>
+      )}
+    </div>
+  );
 
   return (
-    <div className="min-h-dvh w-full bg-background flex justify-center">
-      <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
-            {`${cafeUpper}  /  ${tableUpper}`}
-          </p>
-          <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            {isRejected
-              ? 'Order rejected'
-              : isCancelled
-                ? 'Order cancelled'
-                : order.paymentMethod === 'razorpay' && !isPaid
-                  ? 'Order saved!'
-                  : 'You’re all set!'}
-          </h1>
-        </header>
-
-        <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
-          <motion.section
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25 }}
-            aria-label={isDeclined ? 'Order status alert' : 'Order confirmation'}
-            className={`w-full rounded-lg p-5 flex flex-col items-start gap-2 ${
-              isDeclined ? 'bg-warning border border-danger/25' : 'bg-secondary'
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              {isDeclined && <AlertCircle className="w-4 h-4 text-danger shrink-0" />}
-              <p
-                className={`font-sans font-normal text-[12px] leading-[18px] uppercase tracking-wide ${
-                  isDeclined ? 'text-danger font-semibold' : 'text-primary'
-                }`}
-              >
-                ORDER #{order.orderNumber} · {String(order.status || 'new').toUpperCase()}
-              </p>
-            </div>
-            <h2
-              className={`font-heading font-bold text-[24px] leading-[30px] ${
-                isDeclined ? 'text-text' : 'text-primary'
-              }`}
-            >
-              {isRejected
-                ? 'Unable to fulfill your order'
-                : isCancelled
-                  ? 'This order was cancelled'
-                  : order.cafeName || 'CafeFlow'}
-            </h2>
-            <p
-              className={`font-sans font-normal text-[14px] leading-[22px] ${
-                isDeclined ? 'text-text' : 'text-primary/90'
-              }`}
-            >
-              {isDeclined
-                ? order.statusReason ||
-                  'The cafe was unable to fulfill this order. Please speak with your waiter or place a new order.'
-                : order.paymentMethod === 'razorpay' && !isPaid
-                  ? 'Complete your online payment so the kitchen can start preparing your order.'
-                  : 'Your order is confirmed. Follow live updates as it moves from kitchen to table.'}
+    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />} footer={footer}>
+      <motion.div variants={listContainer} initial="initial" animate="animate" className="flex flex-col items-center text-center gap-4 pt-6">
+        <SuccessMark declined={isDeclined} />
+        <motion.div variants={listItem} className="flex flex-col gap-1.5">
+          <h1 className="font-display font-semibold text-[32px] leading-[38px] text-text">{headline}</h1>
+          <p className="font-sans text-[14px] leading-[22px] text-muted max-w-[320px]">{subline}</p>
+          {extraLine && (
+            <p className="font-sans font-semibold text-[14px] leading-[20px] text-text max-w-[320px]">
+              {extraLine}
             </p>
-            {(refundText || waitText) && (
-              <p className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-                {refundText || waitText}
-              </p>
-            )}
-            <p
-              className={`font-heading font-bold text-[32px] leading-[40px] pt-1 ${
-                isDeclined ? 'text-danger' : 'text-primary'
-              }`}
-            >
-              #{order.orderNumber}
-            </p>
-            <p
-              className={`font-sans font-semibold text-[12px] leading-[18px] ${
-                isDeclined ? 'text-muted' : 'text-primary'
-              }`}
-            >
-              {tableLabel} · {paymentMethodLabel} · {order.paymentStatus} ·{' '}
-              {formatPaise(order.totalPaise)}
-            </p>
-          </motion.section>
-
-          <motion.section
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25, delay: 0.06 }}
-            aria-label="Order items"
-            className="w-full bg-surface rounded-lg p-5 flex flex-col gap-2.5"
-          >
-            <h3 className="font-heading font-semibold text-[15px] leading-[22px] text-text">
-              Order summary
-            </h3>
-
-            <div className="flex flex-col gap-2">
-              {(order.items || []).map((item, idx) => (
-                <div
-                  key={`${item.name}-${idx}`}
-                  className="flex items-start justify-between gap-3 font-sans text-[13px] leading-[19px]"
-                >
-                  <div className="min-w-0">
-                    <p className="text-text font-semibold">
-                      {item.quantity} × {item.name}
-                    </p>
-                    {item.selectedAddOns?.length > 0 && (
-                      <p className="text-muted text-[12px]">
-                        + {item.selectedAddOns.map((a) => a.label).join(', ')}
-                      </p>
-                    )}
-                  </div>
-                  <span className="text-text whitespace-nowrap">
-                    {formatPaise(item.lineTotalPaise)}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-2 border-t border-border flex items-center justify-between font-sans font-semibold text-[14px] text-text">
-              <span>Total</span>
-              <span>{formatPaise(order.totalPaise)}</span>
-            </div>
-          </motion.section>
-
-          {order.paymentMethod === 'razorpay' && !isPaid && !isDeclined && (
-            <button
-              type="button"
-              onClick={() => navigate('/customer/checkout?retryPayment=1')}
-              className="w-full bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center"
-            >
-              Complete Razorpay payment
-            </button>
           )}
+        </motion.div>
+        <motion.div
+          variants={listItem}
+          className={`px-5 py-2 rounded-full font-sans font-semibold text-[14px] tabular ${
+            isDeclined ? 'bg-warning text-danger' : 'bg-secondary text-primary'
+          }`}
+        >
+          Order #{order.orderNumber}
+        </motion.div>
+      </motion.div>
 
-          <OrderActions orderSession={activeOrderSession} />
+      <motion.section
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.35, ease: EASE_OUT }}
+        aria-label="Order summary"
+        className="relative w-full bg-surface rounded-lg p-5 flex flex-col gap-3 shadow-card mt-2"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="font-display font-semibold text-[17px] text-text">Summary</h2>
+          <span className="font-sans text-[12px] text-muted">
+            {order.paymentMethod === 'pay_at_counter' ? 'Pay at counter' : 'Online'} · {order.paymentStatus}
+          </span>
+        </div>
+        <ul className="flex flex-col gap-2.5">
+          {(order.items || []).map((item, idx) => (
+            <li key={`${item.name}-${idx}`} className="flex items-start justify-between gap-3 font-sans text-[13px] leading-[19px]">
+              <div className="min-w-0">
+                <p className="text-text">
+                  <span className="font-semibold tabular">{item.quantity}×</span> {item.name}
+                </p>
+                {item.selectedAddOns?.length > 0 && (
+                  <p className="text-muted text-[12px]">+ {item.selectedAddOns.map((a) => a.label).join(', ')}</p>
+                )}
+              </div>
+              <span className="text-text whitespace-nowrap tabular">{formatPaise(item.lineTotalPaise)}</span>
+            </li>
+          ))}
+        </ul>
+        <div className="pt-3 border-t border-dashed border-border flex items-center justify-between font-sans font-semibold text-[15px] text-text">
+          <span>Total</span>
+          <span className="tabular">{formatPaise(order.totalPaise)}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => downloadReceipt(order)}
+          className="self-start inline-flex items-center gap-1.5 font-sans font-semibold text-[13px] text-primary underline underline-offset-2"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Download order summary
+        </button>
+      </motion.section>
 
-          <button
-            type="button"
-            onClick={() => downloadReceipt(order)}
-            className="font-sans font-semibold text-[13px] leading-[18px] text-primary underline w-fit"
-          >
-            Download order summary
-          </button>
+      <OrderActions orderSession={activeOrderSession} />
 
-          {refreshError && (
-            <p className="font-sans text-[12px] text-muted">{refreshError}</p>
-          )}
-        </main>
-
-        <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-            {isDeclined
-              ? 'You can return to the menu to place a new order.'
-              : 'Need anything? Your waiter is a tap away.'}
-          </p>
-
-          {isDeclined ? (
-            <motion.button
-              type="button"
-              onClick={() => {
-                clearOrderSession();
-                navigate('/customer/menu');
-              }}
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.14 }}
-              className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              Back to menu · Order again
-            </motion.button>
-          ) : (
-            <motion.button
-              type="button"
-              onClick={() => navigate('/customer/order-tracking')}
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.14 }}
-              className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              Track my order
-            </motion.button>
-          )}
-        </footer>
-      </div>
-    </div>
+      {refreshError && <p className="font-sans text-[12px] text-muted text-center">{refreshError}</p>}
+    </CustomerShell>
   );
 }

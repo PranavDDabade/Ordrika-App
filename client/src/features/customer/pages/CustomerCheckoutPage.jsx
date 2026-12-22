@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, CreditCard, RefreshCw } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { AlertCircle, CheckCircle2, CreditCard, Lock, RefreshCw, Store } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import * as customerService from '../../../services/customerService.js';
 import * as paymentService from '../../../services/paymentService.js';
@@ -9,8 +9,10 @@ import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
 import { readCheckoutDraft, writeCheckoutDraft } from '../../../utils/customerStorage.js';
 import { isAwaitingOnlinePayment } from '../../../utils/orderDisplay.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
-import OrderActions from '../components/OrderActions.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
+import CustomerShell from '../components/CustomerShell.jsx';
+import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import OrderActions from '../components/OrderActions.jsx';
 
 function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -308,316 +310,321 @@ function CheckoutContent() {
 
   if (!pendingOrder && cartItems.length === 0) {
     return (
-      <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-            <p className="font-sans text-[12px] leading-[18px] text-primary">
-              {(cafe?.name || 'CafeFlow').toUpperCase()} / {tableUpper}
-            </p>
-            <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-              Checkout
-            </h1>
-          </header>
-          <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
-            <div className="w-full bg-surface rounded-lg p-6 flex flex-col items-start gap-3">
-              <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-                Your cart is empty
-              </h2>
-              <p className="font-sans text-[13px] leading-[20px] text-muted">
-                Add items from the menu before checking out.
-              </p>
-              <Link
-                to="/customer/menu"
-                className="bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px]"
-              >
-                Browse the menu
-              </Link>
-            </div>
-          </main>
+      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />}>
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-16">
+          <h1 className="font-display font-semibold text-[26px] text-text">Nothing to check out</h1>
+          <p className="font-sans text-[14px] text-muted">Add a few items from the menu first.</p>
+          <Link
+            to="/customer/menu"
+            className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]"
+          >
+            Browse the menu
+          </Link>
         </div>
-      </div>
+      </CustomerShell>
     );
   }
 
   const displayedTotalPaise = pendingOrder ? pendingOrder.order?.totalPaise || 0 : totalPaise;
-  const displayedSubtotalPaise = pendingOrder
-    ? pendingOrder.order?.subtotalPaise || 0
-    : subtotalPaise;
+  const displayedSubtotalPaise = pendingOrder ? pendingOrder.order?.subtotalPaise || 0 : subtotalPaise;
   const displayedTaxPaise = pendingOrder ? pendingOrder.order?.taxPaise || 0 : taxPaise;
 
-  return (
-    <div className="min-h-dvh w-full bg-background flex justify-center">
-      <form
-        onSubmit={handleSubmit}
-        noValidate
-        className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col"
+  const inputClass =
+    'w-full bg-transparent font-sans text-[15px] leading-[22px] text-text placeholder:text-muted/70 focus:outline-none';
+  const fieldClass =
+    'w-full bg-surface rounded-lg px-4 py-3 flex flex-col gap-0.5 cursor-text shadow-card focus-within:ring-2 focus-within:ring-primary transition-shadow';
+
+  const paymentOptions = [
+    {
+      id: 'razorpay',
+      Icon: CreditCard,
+      title: 'Pay online',
+      hint: 'UPI, cards, netbanking & wallets via Razorpay',
+    },
+    {
+      id: 'pay_at_counter',
+      Icon: Store,
+      title: 'Pay at counter',
+      hint: 'Settle up when you’re done',
+    },
+  ];
+
+  const footer = (
+    <div className="flex flex-col gap-2">
+      <motion.button
+        type="submit"
+        form="checkout-form"
+        disabled={isSubmitting || (!pendingOrder && (hasUnavailableItems || isOrderingClosed))}
+        whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
+        className="w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-center gap-2 font-sans font-semibold text-[15px] disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
       >
-        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-          <div className="flex items-center gap-2 font-sans font-normal text-[12px] leading-[18px] text-text whitespace-pre">
-            <Link
-              to={pendingOrder ? '/customer/order-tracking' : '/customer/cart'}
-              className="hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-            >
-              {pendingOrder ? 'Back to tracking' : 'Back to cart'}
-            </Link>
-            <span className="text-muted">/</span>
-            <span className="text-primary">{tableUpper}</span>
-          </div>
+        {isSubmitting ? (
+          <>
+            <RefreshCw className="w-4 h-4 animate-spin" />
+            Processing…
+          </>
+        ) : pendingOrder ? (
+          `Pay now · ${formatPaise(displayedTotalPaise)}`
+        ) : paymentMethod === 'pay_at_counter' ? (
+          `Place order · ${formatPaise(displayedTotalPaise)}`
+        ) : (
+          <>
+            <Lock className="w-4 h-4" />
+            {`Pay ${formatPaise(displayedTotalPaise)}`}
+          </>
+        )}
+      </motion.button>
+      <p className="text-center font-sans text-[11px] text-muted">
+        Final totals are confirmed by the cafe. By ordering you agree to the cafe’s terms.
+      </p>
+    </div>
+  );
 
-          <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            {pendingOrder ? `Pay for Order #${pendingOrder.orderNumber}` : 'Checkout'}
+  return (
+    <CustomerShell
+      header={
+        <CustomerTopBar
+          backTo={pendingOrder ? '/customer/order-tracking' : '/customer/cart'}
+          backLabel={pendingOrder ? 'Tracking' : 'Cart'}
+        />
+      }
+      footer={footer}
+    >
+      <form id="checkout-form" onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+        <div className="flex flex-col gap-0.5">
+          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">
+            {pendingOrder ? `Pay for #${pendingOrder.orderNumber}` : 'Checkout'}
           </h1>
-
-          <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans font-normal text-[12px] leading-[18px]">
+          <p className="font-sans text-[13px] text-muted">
             {pendingOrder
               ? `${tableLabel} · Order #${pendingOrder.orderNumber}`
               : `${tableLabel} · ${totalItems} ${totalItems === 1 ? 'item' : 'items'}`}
-          </span>
-        </header>
+          </p>
+        </div>
 
-        <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
-          {cartReviewNotice && !pendingOrder && (
-            <div className="w-full rounded-md bg-warning p-3 font-sans text-[12px] leading-[18px] text-text">
-              {cartReviewNotice}
-            </div>
-          )}
-
-          {errorMessage && (
-            <div
-              role="alert"
-              className="w-full rounded-md bg-warning border border-danger/25 p-3.5 flex items-start gap-2.5 text-danger"
+        <AnimatePresence>
+          {isOrderingClosed && !pendingOrder && (
+            <motion.p
+              key="closed"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
             >
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              The cafe is not taking orders right now. Your cart is saved.
+            </motion.p>
+          )}
+          {cartReviewNotice && !pendingOrder && (
+            <motion.p
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
+            >
+              {cartReviewNotice}
+            </motion.p>
+          )}
+          {errorMessage && (
+            <motion.div
+              key="error"
+              role="alert"
+              initial={{ opacity: 0, x: -6 }}
+              animate={{ opacity: 1, x: [0, -6, 6, -3, 0] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.4 }}
+              className="rounded-lg bg-warning ring-1 ring-danger/25 px-4 py-3 flex items-start gap-2.5"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-danger" aria-hidden="true" />
               <div className="flex flex-col gap-1">
-                <p className="font-sans text-[13px] leading-[19px] text-danger">
-                  {errorMessage}
-                </p>
+                <p className="font-sans text-[13px] leading-[19px] text-danger">{errorMessage}</p>
                 {pendingOrder && (
-                  <Link
-                    to="/customer/order-tracking"
-                    className="font-sans font-semibold text-[12px] text-primary underline w-fit"
-                  >
+                  <Link to="/customer/order-tracking" className="font-sans font-semibold text-[12px] text-primary underline w-fit">
                     Go to live order tracking
                   </Link>
                 )}
               </div>
-            </div>
+            </motion.div>
           )}
-
           {paymentNotice && (
-            <div className="w-full rounded-md bg-secondary p-3.5 flex items-center gap-2.5 text-primary">
+            <motion.div
+              key="notice"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="rounded-lg bg-secondary px-4 py-3 flex items-center gap-2.5 text-primary"
+            >
               <RefreshCw className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
-              <p className="font-sans text-[13px] leading-[19px] text-primary">
-                {paymentNotice}
-              </p>
-            </div>
+              <p className="font-sans text-[13px] leading-[19px]">{paymentNotice}</p>
+            </motion.div>
           )}
+        </AnimatePresence>
 
-          {isOrderingClosed && !pendingOrder && (
-            <p className="w-full rounded-md bg-warning p-3 font-sans text-[13px] leading-[19px] text-text">
-              The cafe is not taking orders right now. Your cart is saved.
-            </p>
-          )}
-
-          {pendingOrder ? (
-            <section className="w-full bg-secondary rounded-lg p-4 flex flex-col gap-1.5">
-              <div className="flex items-center gap-2 text-primary font-heading font-semibold text-[15px]">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>Order #{pendingOrder.orderNumber} saved</span>
-              </div>
-              <p className="font-sans text-[13px] leading-[19px] text-primary/90">
-                Complete your Razorpay payment below to send this order to the kitchen.
-              </p>
-            </section>
-          ) : (
-            <>
-              <section className="flex flex-col gap-2" aria-label="Your details">
-                <div className="flex items-baseline justify-between">
-                  <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-                    Your details
-                  </h2>
-                  {!requireCustomerDetails && (
-                    <span className="font-sans text-[12px] text-muted">Optional</span>
-                  )}
-                </div>
-
-                <label className="w-full bg-surface rounded-md p-4 flex flex-col gap-0.5 cursor-text focus-within:ring-2 focus-within:ring-primary">
-                  <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                    Name{requireCustomerDetails ? ' *' : ''}
-                  </span>
-                  <input
-                    type="text"
-                    required={requireCustomerDetails}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Guest"
-                    disabled={isSubmitting}
-                    className="w-full bg-transparent font-sans font-normal text-[14px] leading-[22px] text-text placeholder:text-muted/60 focus:outline-none"
-                  />
-                </label>
-
-                <label className="w-full bg-surface rounded-md p-4 flex flex-col gap-0.5 cursor-text focus-within:ring-2 focus-within:ring-primary">
-                  <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                    Email{requireCustomerDetails ? ' *' : ''}
-                  </span>
-                  <input
-                    type="email"
-                    required={requireCustomerDetails}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Optional"
-                    disabled={isSubmitting}
-                    className="w-full bg-transparent font-sans font-normal text-[14px] leading-[22px] text-text placeholder:text-muted/60 focus:outline-none"
-                  />
-                </label>
-
-                <label className="w-full bg-surface rounded-md p-4 flex flex-col gap-0.5 cursor-text focus-within:ring-2 focus-within:ring-primary">
-                  <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                    {hasAllergy ? 'Allergy details' : 'Order note (optional)'}
-                  </span>
-                  <input
-                    type="text"
-                    maxLength={250}
-                    value={noteText}
-                    onChange={(e) => setNoteText(e.target.value)}
-                    placeholder={hasAllergy ? 'What are you allergic to?' : 'Anything the kitchen should know'}
-                    disabled={isSubmitting}
-                    className="w-full bg-transparent font-sans font-normal text-[14px] leading-[22px] text-text placeholder:text-muted/60 focus:outline-none"
-                  />
-                </label>
-
-                <label
-                  className={`w-full rounded-md p-4 flex items-start gap-3 cursor-pointer ${
-                    hasAllergy ? 'bg-warning' : 'bg-surface'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={hasAllergy}
-                    onChange={(e) => setHasAllergy(e.target.checked)}
-                    disabled={isSubmitting}
-                    className="w-5 h-5 mt-0.5 accent-primary shrink-0"
-                  />
-                  <span className="flex flex-col gap-0.5">
-                    <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-                      Someone has a food allergy
-                    </span>
-                    <span className="font-sans text-[12px] leading-[18px] text-muted">
-                      We will highlight it for the kitchen. For a severe allergy, please also tell a
-                      staff member.
-                    </span>
-                  </span>
-                </label>
-              </section>
-
-              <section className="flex flex-col gap-2" aria-label="Payment method">
-                <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-                  Payment method
-                </h2>
-
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => setPaymentMethod('razorpay')}
-                  aria-pressed={paymentMethod === 'razorpay'}
-                  className={`w-full rounded-md p-4 flex flex-col items-start gap-0.5 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    paymentMethod === 'razorpay' ? 'bg-secondary' : 'bg-surface'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 font-sans font-semibold text-[14px] leading-[20px] text-text">
-                    <span
-                      className={`w-2 h-2 rounded-full inline-block ${
-                        paymentMethod === 'razorpay' ? 'bg-primary' : 'bg-muted/40'
-                      }`}
-                      aria-hidden="true"
-                    />
-                    <CreditCard className="w-4 h-4 text-primary" aria-hidden="true" />
-                    <span>Pay online · Razorpay</span>
-                  </span>
-                  <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                    UPI, Cards, Netbanking &amp; Wallets
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => setPaymentMethod('pay_at_counter')}
-                  aria-pressed={paymentMethod === 'pay_at_counter'}
-                  className={`w-full rounded-md px-5 py-3.5 font-sans font-semibold text-[14px] leading-[20px] text-left flex items-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    paymentMethod === 'pay_at_counter'
-                      ? 'bg-secondary text-primary'
-                      : 'bg-surface text-text hover:bg-surface/80'
-                  }`}
-                >
-                  <span
-                    className={`w-2 h-2 rounded-full inline-block ${
-                      paymentMethod === 'pay_at_counter' ? 'bg-primary' : 'bg-muted/40'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>Pay at counter</span>
-                </button>
-              </section>
-            </>
-          )}
-
-          <section className="w-full bg-surface rounded-lg p-4 flex flex-col gap-1.5">
-            <div className="flex items-center justify-between font-sans text-[12px] text-muted">
-              <span>Subtotal</span>
-              <span>{formatPaise(displayedSubtotalPaise)}</span>
+        {pendingOrder ? (
+          <section className="rounded-lg bg-secondary p-4 flex flex-col gap-1.5">
+            <div className="flex items-center gap-2 text-primary font-sans font-semibold text-[15px]">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Order #{pendingOrder.orderNumber} saved</span>
             </div>
-            <div className="flex items-center justify-between font-sans text-[12px] text-muted">
-              <span>
-                {taxRateBps > 0 ? `Tax (${formatTaxRateLabel(taxRateBps)})` : 'Tax (0%)'}
-              </span>
-              <span>{formatPaise(displayedTaxPaise)}</span>
-            </div>
-            <div className="w-full pt-1.5 border-t border-border flex items-center justify-between gap-3">
-              <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-                Total to pay
-              </span>
-              <span className="font-heading font-bold text-[16px] leading-[24px] text-text">
-                {formatPaise(displayedTotalPaise)}
-              </span>
-            </div>
-            <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-              Final totals are verified by the server.
+            <p className="font-sans text-[13px] leading-[19px] text-primary/90">
+              Complete the payment to send this order to the kitchen.
             </p>
           </section>
+        ) : null}
 
-          {pendingOrder && !isSubmitting && (
-            <OrderActions
-              orderSession={pendingOrder}
-              onChanged={() => navigate('/customer/order-confirmation', { replace: true })}
-            />
-          )}
-        </main>
+        {pendingOrder && !isSubmitting && (
+          <OrderActions
+            orderSession={pendingOrder}
+            onChanged={() => navigate('/customer/order-confirmation', { replace: true })}
+          />
+        )}
 
-        <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-            By placing your order, you agree to our terms.
-          </p>
+        {!pendingOrder && (
+          <>
+            <section className="flex flex-col gap-2.5" aria-label="Your details">
+              <div className="flex items-baseline justify-between">
+                <h2 className="font-display font-semibold text-[18px] text-text">Your details</h2>
+                {!requireCustomerDetails && <span className="font-sans text-[12px] text-muted">Optional</span>}
+              </div>
+              <label className={fieldClass}>
+                <span className="font-sans text-[12px] text-muted">Name{requireCustomerDetails ? ' *' : ''}</span>
+                <input
+                  type="text"
+                  autoComplete="name"
+                  required={requireCustomerDetails}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Guest"
+                  disabled={isSubmitting}
+                  className={inputClass}
+                />
+              </label>
+              <label className={fieldClass}>
+                <span className="font-sans text-[12px] text-muted">
+                  Email{requireCustomerDetails ? ' *' : ''}
+                </span>
+                <input
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  required={requireCustomerDetails}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  disabled={isSubmitting}
+                  className={inputClass}
+                />
+              </label>
+              <motion.label
+                whileTap={{ scale: 0.99 }}
+                className={`w-full rounded-lg p-4 flex items-start gap-3 cursor-pointer transition-colors ${
+                  hasAllergy ? 'bg-warning ring-1 ring-danger/30' : 'bg-surface shadow-card'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={hasAllergy}
+                  onChange={(e) => setHasAllergy(e.target.checked)}
+                  disabled={isSubmitting}
+                  className="w-5 h-5 mt-0.5 accent-primary shrink-0"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
+                    Someone has a food allergy
+                  </span>
+                  <span className="font-sans text-[12px] leading-[18px] text-muted">
+                    We will highlight it for the kitchen. For a severe allergy, please also tell a
+                    staff member.
+                  </span>
+                </span>
+              </motion.label>
+              <label className={fieldClass}>
+                <span className="font-sans text-[12px] text-muted">
+                  {hasAllergy ? 'Allergy details' : 'Note for the whole order'}
+                </span>
+                <input
+                  type="text"
+                  maxLength={250}
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                  placeholder={
+                    hasAllergy ? 'What are you allergic to?' : 'Celebration, timing, anything else…'
+                  }
+                  disabled={isSubmitting}
+                  className={inputClass}
+                />
+              </label>
+            </section>
 
-          <motion.button
-            type="submit"
-            disabled={isSubmitting || (!pendingOrder && (hasUnavailableItems || isOrderingClosed))}
-            whileHover={{ scale: isSubmitting ? 1 : 1.01 }}
-            whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
-            transition={{ duration: 0.14 }}
-            className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            {isSubmitting
-              ? 'Processing…'
-              : pendingOrder
-                ? `Pay now · ${formatPaise(displayedTotalPaise)}`
-                : paymentMethod === 'pay_at_counter'
-                  ? `Place order · ${formatPaise(displayedTotalPaise)}`
-                  : `Pay ${formatPaise(displayedTotalPaise)} & place order`}
-          </motion.button>
-        </footer>
+            <section className="flex flex-col gap-2.5" aria-label="Payment method" role="radiogroup">
+              <h2 className="font-display font-semibold text-[18px] text-text">Payment</h2>
+              {paymentOptions.map(({ id, Icon, title, hint }) => {
+                const active = paymentMethod === id;
+                return (
+                  <motion.button
+                    key={id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    disabled={isSubmitting}
+                    onClick={() => setPaymentMethod(id)}
+                    whileTap={{ scale: 0.98 }}
+                    className={`relative w-full rounded-lg p-4 flex items-center gap-3 text-left transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                      active ? 'bg-secondary ring-2 ring-primary' : 'bg-surface shadow-card'
+                    }`}
+                  >
+                    <span
+                      className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+                        active ? 'bg-primary text-surface' : 'bg-background text-primary'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </span>
+                    <span className="flex-1 flex flex-col">
+                      <span className="font-sans font-semibold text-[14px] text-text">{title}</span>
+                      <span className="font-sans text-[12px] leading-[17px] text-muted">{hint}</span>
+                    </span>
+                    <span
+                      className={`w-5 h-5 rounded-full border-2 flex items-center justify-center ${
+                        active ? 'border-primary' : 'border-border'
+                      }`}
+                      aria-hidden="true"
+                    >
+                      <AnimatePresence>
+                        {active && (
+                          <motion.span
+                            initial={{ scale: 0 }}
+                            animate={{ scale: 1 }}
+                            exit={{ scale: 0 }}
+                            className="w-2.5 h-2.5 rounded-full bg-primary"
+                          />
+                        )}
+                      </AnimatePresence>
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </section>
+          </>
+        )}
+
+        <section aria-label="Bill summary" className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
+          <div className="flex items-center justify-between font-sans text-[13px] text-muted">
+            <span>Item total</span>
+            <span className="text-text tabular">{formatPaise(displayedSubtotalPaise)}</span>
+          </div>
+          <div className="flex items-center justify-between font-sans text-[13px] text-muted">
+            <span>{taxRateBps > 0 ? `Taxes (${formatTaxRateLabel(taxRateBps)})` : 'Taxes'}</span>
+            <span className="text-text tabular">{formatPaise(displayedTaxPaise)}</span>
+          </div>
+          <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
+            <span className="font-sans font-semibold text-[15px] text-text">Total to pay</span>
+            <span className="font-display font-semibold text-[20px] text-text tabular">
+              {formatPaise(displayedTotalPaise)}
+            </span>
+          </div>
+        </section>
       </form>
-    </div>
+    </CustomerShell>
   );
 }
 

@@ -21,6 +21,7 @@ export function normalizePublicMenuItem(item) {
     image: resolveMenuImage(item.imageUrl),
     availability: item.availability || 'Available',
     isPopular: Boolean(item.isPopular),
+    dietType: item.dietType || '',
     badges: Array.isArray(item.badges) ? item.badges : [],
     addOns: Array.isArray(item.addOns)
       ? item.addOns.map((a) => ({
@@ -171,12 +172,20 @@ export const submitOrderFeedback = ({ rating, comment, ...session }) =>
 /**
  * Submits a waiter assistance request for the QR-validated table.
  */
-export async function requestWaiterAssistance({ cafeSlug, qrToken, tableNumber }) {
+export async function requestWaiterAssistance({
+  cafeSlug,
+  qrToken,
+  tableNumber,
+  requestType = 'waiter_assistance',
+  message = '',
+}) {
   const slug = normalizeSlug(cafeSlug);
   const res = await apiClient.post(
     `/public/${slug}/assistance`,
     {
       qrToken: String(qrToken || '').trim(),
+      requestType,
+      ...(message && String(message).trim() ? { message: String(message).trim() } : {}),
       ...(tableNumber ? { tableNumber: String(tableNumber).trim() } : {}),
     },
     {

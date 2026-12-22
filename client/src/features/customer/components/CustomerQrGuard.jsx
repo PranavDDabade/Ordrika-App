@@ -1,13 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { QrCode, RefreshCw, ShieldAlert } from 'lucide-react';
+import { QrCode, ReceiptText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import CustomerShell from './CustomerShell.jsx';
+import SteamingCup from './SteamingCup.jsx';
 
 export default function CustomerQrGuard({ children }) {
   const { qrStatus, qrError, revalidateQrSession, orderSessions } = useCustomerSession();
   const [isSlow, setIsSlow] = useState(false);
 
+  // A sleeping server can take a while to wake up, so say so instead of looking stuck
   useEffect(() => {
     if (qrStatus !== 'loading') return undefined;
     setIsSlow(false);
@@ -21,32 +24,35 @@ export default function CustomerQrGuard({ children }) {
 
   if (qrStatus === 'loading') {
     return (
-      <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-            <p className="font-sans font-normal text-[12px] leading-[18px] text-primary">
-              CAFEFLOW
-            </p>
-            <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-              Checking your table…
+      <CustomerShell>
+        <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 py-16">
+          <div className="w-24 h-24 rounded-full bg-primary flex items-center justify-center shadow-lift">
+            <SteamingCup size={60} />
+          </div>
+          <div className="flex flex-col gap-1">
+            <h1 className="font-display font-semibold text-[26px] leading-[32px] text-text">
+              Setting your table…
             </h1>
-          </header>
-          <main className="flex-1 px-6 pb-6 flex flex-col gap-3">
-            <div className="w-full bg-surface rounded-lg p-5 flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full border-2 border-secondary border-t-primary animate-spin shrink-0" />
-              <p className="font-sans text-[14px] leading-[22px] text-muted">
-                {isSlow
-                  ? 'The menu is starting up. This can take up to a minute the first time…'
-                  : 'Connecting you to your table’s live menu…'}
-              </p>
-            </div>
-            <div className="w-full bg-surface rounded-lg p-3 flex items-center gap-3">
-              <div className="w-16 h-16 rounded-md bg-border/80 animate-pulse shrink-0" />
-              <div className="flex-1 h-16 rounded-md bg-border/80 animate-pulse" />
-            </div>
-          </main>
+            <p className="font-sans text-[14px] leading-[22px] text-muted">
+              {isSlow
+                ? 'The menu is starting up. This can take up to a minute the first time…'
+                : 'Fetching today’s menu, fresh from the kitchen.'}
+            </p>
+          </div>
+          <div className="w-full flex flex-col gap-3 mt-4" aria-hidden="true">
+            {[0, 1].map((n) => (
+              <div key={n} className="w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card">
+                <div className="w-[96px] h-[96px] rounded-md skeleton" />
+                <div className="flex-1 flex flex-col gap-2 py-1">
+                  <div className="h-4 w-2/3 rounded-sm skeleton" />
+                  <div className="h-3 w-full rounded-sm skeleton" />
+                  <div className="h-3 w-1/2 rounded-sm skeleton" />
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
-      </div>
+      </CustomerShell>
     );
   }
 
@@ -68,65 +74,60 @@ export default function CustomerQrGuard({ children }) {
 
   const message =
     qrStatus === 'missing'
-      ? 'Please scan the QR code on your table to start ordering.'
+      ? 'Point your phone camera at the QR code on your table to see the menu and order.'
       : qrError || 'Please scan the QR code on your table to start ordering.';
 
+  const Icon = isOffline ? RefreshCw : isSuspendedOrRevoked ? ShieldAlert : QrCode;
+
   return (
-    <div className="min-h-dvh w-full bg-background flex justify-center">
-      <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-primary">
-            CAFEFLOW
-          </p>
-          <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            {title}
-          </h1>
-        </header>
-
-        <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
-          <motion.section
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22 }}
-            className={`w-full rounded-lg p-5 flex flex-col items-start gap-3 ${
-              isOffline || isSuspendedOrRevoked ? 'bg-warning' : 'bg-surface'
-            }`}
-          >
-            <div className="w-11 h-11 rounded-md bg-secondary/70 flex items-center justify-center text-primary">
-              {isOffline ? (
-                <RefreshCw className="w-5 h-5" />
-              ) : isSuspendedOrRevoked ? (
-                <ShieldAlert className="w-5 h-5 text-danger" />
-              ) : (
-                <QrCode className="w-5 h-5" />
-              )}
-            </div>
-
-            <p className="font-sans font-normal text-[14px] leading-[22px] text-text">
-              {message}
-            </p>
-
-            {isOffline && (
-              <button
-                type="button"
-                onClick={() => revalidateQrSession()}
-                className="bg-primary text-surface rounded-md px-5 py-2.5 font-sans font-semibold text-[14px] leading-[20px] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
-                Try again
-              </button>
-            )}
-          </motion.section>
-
-          {orderSessions.length > 0 && (
-            <Link
-              to="/customer/order-tracking"
-              className="w-full bg-secondary text-primary rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center"
-            >
-              Track your recent order
-            </Link>
+    <CustomerShell>
+      <div className="flex-1 flex flex-col items-center justify-center text-center gap-5 py-16">
+        <motion.div
+          initial={{ scale: 0.6, opacity: 0, rotate: -8 }}
+          animate={{ scale: 1, opacity: 1, rotate: 0 }}
+          transition={{ type: 'spring', stiffness: 260, damping: 16 }}
+          className={`relative w-24 h-24 rounded-xl flex items-center justify-center shadow-lift ${
+            isSuspendedOrRevoked ? 'bg-warning text-danger' : 'bg-primary text-surface'
+          }`}
+        >
+          {qrStatus === 'missing' && (
+            <motion.span
+              aria-hidden="true"
+              className="absolute left-3 right-3 h-0.5 rounded-full bg-mocha"
+              animate={{ top: ['22%', '78%', '22%'] }}
+              transition={{ duration: 2.4, repeat: Infinity, ease: 'easeInOut' }}
+            />
           )}
-        </main>
+          <Icon className="w-11 h-11" strokeWidth={1.6} />
+        </motion.div>
+        <div className="flex flex-col gap-2 max-w-[320px]">
+          <p className="font-sans font-semibold text-[12px] uppercase tracking-[0.14em] text-mocha-deep">
+            CafeFlow
+          </p>
+          <h1 className="font-display font-semibold text-[28px] leading-[34px] text-text">{title}</h1>
+          <p className="font-sans text-[14px] leading-[22px] text-muted">{message}</p>
+        </div>
+        {isOffline && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            onClick={() => revalidateQrSession()}
+            className="h-12 px-6 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Try again
+          </motion.button>
+        )}
+        {orderSessions.length > 0 && (
+          <Link
+            to="/customer/order-tracking"
+            className="h-12 px-6 rounded-full bg-secondary text-primary font-sans font-semibold text-[14px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+          >
+            <ReceiptText className="w-4 h-4" />
+            Track your recent order
+          </Link>
+        )}
       </div>
-    </div>
+    </CustomerShell>
   );
 }

@@ -154,6 +154,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/avocado-toast.png',
       availability: 'Available',
       isPopular: true,
+      dietType: 'egg',
       badges: [
         { label: 'Vegetarian', tone: 'secondary' },
         { label: 'Gluten · Egg', tone: 'warning' },
@@ -171,6 +172,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/iced-oat-latte.png',
       availability: 'Available',
       isPopular: true,
+      dietType: 'veg',
       badges: [
         { label: 'Dairy-free', tone: 'secondary' },
         { label: 'Oat', tone: 'warning' },
@@ -188,6 +190,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/harvest-bowl.png',
       availability: 'Available',
       isPopular: true,
+      dietType: 'veg',
       badges: [
         { label: 'Plant-based', tone: 'secondary' },
         { label: 'Sesame', tone: 'warning' },
@@ -204,6 +207,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/iced-oat-latte.png',
       availability: 'Available',
       isPopular: false,
+      dietType: 'veg',
       badges: [{ label: 'Dairy-free', tone: 'secondary' }],
       addOns: [],
     },
@@ -217,6 +221,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/harvest-bowl.png',
       availability: 'Available',
       isPopular: false,
+      dietType: 'veg',
       badges: [{ label: 'Plant-based', tone: 'secondary' }],
       addOns: [],
     },
@@ -230,6 +235,7 @@ async function seed() {
       imageUrl: '/assets/images/dishes/avocado-toast.png',
       availability: 'Sold out',
       isPopular: false,
+      dietType: 'egg',
       badges: [{ label: 'Gluten · Egg', tone: 'warning' }],
       addOns: [],
     },

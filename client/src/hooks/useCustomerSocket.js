@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   connectCustomerSocket,
   disconnectCustomerSocket,
+  getCustomerSocket,
 } from '../services/socketClient.js';
 
 /**
@@ -13,6 +14,7 @@ export function useCustomerSocket({
   qrToken,
   orderNumber,
   trackingToken,
+  extraOrders = [],
   enabled = true,
   onMenuUpdated,
   onCategoriesUpdated,
@@ -24,6 +26,8 @@ export function useCustomerSocket({
 }) {
   const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
   const [socketError, setSocketError] = useState('');
+  const extraOrdersRef = useRef(extraOrders);
+  extraOrdersRef.current = extraOrders;
 
   const handlersRef = useRef({});
 
@@ -67,6 +71,20 @@ export function useCustomerSocket({
           orderNumber: Number(orderNumber),
           trackingToken,
         });
+      }
+      for (const extra of extraOrdersRef.current || []) {
+        if (
+          extra?.cafeSlug === cafeSlug &&
+          extra?.orderNumber &&
+          extra?.trackingToken &&
+          Number(extra.orderNumber) !== Number(orderNumber)
+        ) {
+          socket.emit('customer:subscribe_order', {
+            cafeSlug,
+            orderNumber: Number(extra.orderNumber),
+            trackingToken: extra.trackingToken,
+          });
+        }
       }
       if (cafeSlug && qrToken) {
         socket.emit('customer:subscribe_table', {
@@ -150,6 +168,27 @@ export function useCustomerSocket({
       socket.off('waiter:assistance_resolved', handleAssistanceResolved);
     };
   }, [cafeSlug, qrToken, orderNumber, trackingToken, enabled]);
+
+  // Join rooms for additional open orders (multi-round dining) on the shared socket
+  const extraKey = (extraOrders || [])
+    .map((o) => `${o?.cafeSlug}:${o?.orderNumber}`)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!enabled || connectionState !== 'connected') return;
+    const socket = getCustomerSocket();
+    if (!socket?.connected) return;
+    for (const extra of extraOrdersRef.current || []) {
+      if (extra?.cafeSlug && extra?.orderNumber && extra?.trackingToken) {
+        socket.emit('customer:subscribe_order', {
+          cafeSlug: extra.cafeSlug,
+          orderNumber: Number(extra.orderNumber),
+          trackingToken: extra.trackingToken,
+        });
+      }
+    }
+  }, [extraKey, enabled, connectionState]);
 
   return {
     connectionState,

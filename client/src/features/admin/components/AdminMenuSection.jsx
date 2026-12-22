@@ -90,6 +90,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
     description: '',
     imageUrl: IMAGE_PRESETS[0].value,
     isPopular: false,
+    dietType: '',
     addOns: [],
   });
 
@@ -182,6 +183,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
       description: item.description || '',
       imageUrl: item.imageUrl || '',
       isPopular: Boolean(item.isPopular),
+      dietType: item.dietType || '',
       addOns: serializeAddOns(item.addOns),
     });
   };
@@ -208,6 +210,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         description: editingItem.description.trim(),
         imageUrl: editingItem.imageUrl.trim(),
         isPopular: Boolean(editingItem.isPopular),
+        dietType: editingItem.dietType || '',
         addOns,
       });
       if (updated) {
@@ -274,6 +277,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         description: newDraft.description.trim(),
         imageUrl: newDraft.imageUrl.trim(),
         isPopular: Boolean(newDraft.isPopular),
+        dietType: newDraft.dietType || '',
         addOns,
       });
       if (created) {
@@ -287,6 +291,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         description: '',
         imageUrl: IMAGE_PRESETS[0].value,
         isPopular: false,
+        dietType: '',
         addOns: [],
       });
       setIsAddOpen(false);
@@ -311,6 +316,37 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
       setIsSubmitting(false);
     }
   };
+
+  const renderDietSelect = (value, setter) => (
+
+    <label className="flex flex-col gap-1">
+
+      <span className="font-sans text-[12px] text-muted">Dietary mark (shown to guests)</span>
+
+      <select
+
+        value={value || ''}
+
+        onChange={(e) => setter((prev) => ({ ...prev, dietType: e.target.value }))}
+
+        className="bg-background rounded-md px-3 py-2 font-sans text-[13px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
+
+      >
+
+        <option value="">Not specified</option>
+
+        <option value="veg">Vegetarian</option>
+
+        <option value="egg">Contains egg</option>
+
+        <option value="non_veg">Non-vegetarian</option>
+
+      </select>
+
+    </label>
+
+  );
+
 
   const renderAddOnsEditor = (addOnsList, setDraft) => (
     <div className="flex flex-col gap-2">
@@ -709,6 +745,8 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 Mark as popular dish
               </label>
 
+              {renderDietSelect(editingItem.dietType, setEditingItem)}
+
               {renderAddOnsEditor(editingItem.addOns, setEditingItem)}
 
               {(isQuickCatOpen || categories.length === 0) && (
@@ -912,6 +950,8 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                   className="bg-background rounded-md px-3 py-2 font-sans text-[13px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </label>
+
+              {renderDietSelect(newDraft.dietType, setNewDraft)}
 
               {renderAddOnsEditor(newDraft.addOns, setNewDraft)}
 

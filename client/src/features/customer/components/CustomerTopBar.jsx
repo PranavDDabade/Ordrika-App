@@ -1,0 +1,105 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AnimatePresence, motion } from 'framer-motion';
+import { BellRing, ChevronLeft, ReceiptText } from 'lucide-react';
+import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import AssistanceSheet from './AssistanceSheet.jsx';
+
+/**
+ * Sticky top bar: back link or cafe/table identity, plus quick actions for
+ * calling a waiter and jumping to this table's orders. Gains a hairline once scrolled.
+ */
+export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions = true }) {
+  const { cafe, table, openOrderSessions, assistanceByType } = useCustomerSession();
+  const [scrolled, setScrolled] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 6);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const cafeName = cafe?.name || 'CafeFlow';
+  const tableText = table?.number ? `Table ${table.number}` : null;
+  const openCount = openOrderSessions?.length || 0;
+  const hasPendingAssistance = Object.values(assistanceByType || {}).some(
+    (s) => s === 'pending' || s === 'submitting'
+  );
+
+  return (
+    <>
+      <header
+        className={`sticky top-0 z-30 w-full px-5 pt-4 pb-3 flex items-center justify-between gap-3 transition-[background-color,box-shadow] duration-300 ${
+          scrolled ? 'bg-background/90 backdrop-blur-md shadow-[0_1px_0_rgba(42,30,23,0.08)]' : 'bg-background'
+        }`}
+      >
+        {backTo ? (
+          <Link
+            to={backTo}
+            className="group inline-flex items-center gap-1 -ml-2 pl-1 pr-3 py-2 rounded-full font-sans font-medium text-[14px] text-text hover:bg-secondary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <ChevronLeft className="w-5 h-5 transition-transform group-hover:-translate-x-0.5" />
+            {backLabel}
+          </Link>
+        ) : (
+          <div className="min-w-0 flex flex-col">
+            <span className="font-display font-semibold text-[18px] leading-[24px] text-text truncate">
+              {cafeName}
+            </span>
+            {tableText && (
+              <span className="font-sans text-[12px] leading-[16px] text-muted">
+                {tableText}
+                {table?.area ? ` · ${table.area}` : ''}
+              </span>
+            )}
+          </div>
+        )}
+
+        {showActions && (
+          <div className="flex items-center gap-2 shrink-0">
+            {backTo && tableText && (
+              <span className="hidden min-[360px]:inline-flex px-2.5 py-1 rounded-full bg-secondary font-sans font-medium text-[12px] text-primary">
+                {tableText}
+              </span>
+            )}
+            <AnimatePresence>
+              {openCount > 0 && (
+                <motion.div
+                  initial={{ scale: 0.6, opacity: 0 }}
+                  animate={{ scale: 1, opacity: 1 }}
+                  exit={{ scale: 0.6, opacity: 0 }}
+                >
+                  <Link
+                    to="/customer/order-tracking"
+                    aria-label={`Your orders (${openCount} in progress)`}
+                    className="relative w-10 h-10 rounded-full bg-surface shadow-card flex items-center justify-center text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <ReceiptText className="w-[18px] h-[18px]" />
+                    <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-mocha-deep text-surface font-sans font-bold text-[10px] leading-[18px] text-center">
+                      {openCount}
+                    </span>
+                  </Link>
+                </motion.div>
+              )}
+            </AnimatePresence>
+            <motion.button
+              type="button"
+              whileTap={{ scale: 0.9 }}
+              onClick={() => setSheetOpen(true)}
+              aria-label="Call a waiter"
+              className="relative w-10 h-10 rounded-full bg-primary text-surface shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+            >
+              {hasPendingAssistance && (
+                <span className="absolute inset-0 rounded-full bg-primary animate-pulse-ring" aria-hidden="true" />
+              )}
+              <BellRing className="w-[18px] h-[18px] relative" />
+            </motion.button>
+          </div>
+        )}
+      </header>
+      <AssistanceSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
+    </>
+  );
+}

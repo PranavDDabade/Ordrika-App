@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useOrderActions } from '../hooks/useOrderActions.js';
 
 const BUTTON =
-  'w-full bg-surface border border-border rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary';
+  'w-full h-12 bg-surface border border-border rounded-full px-5 font-sans font-semibold text-[14px] leading-[20px] text-center transition-colors hover:bg-secondary disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha';
 
 /** Cancel, edit, switch to counter and payment check. Shown only while they are possible. */
 export default function OrderActions({ orderSession, onChanged }) {

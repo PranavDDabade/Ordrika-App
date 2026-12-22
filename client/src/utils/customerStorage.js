@@ -3,6 +3,7 @@ const CUSTOMER_CART_KEY = 'cafeflow_customer_cart';
 const CUSTOMER_ORDERS_KEY = 'cafeflow_customer_orders';
 const CHECKOUT_DRAFT_KEY = 'cafeflow_customer_checkout_draft';
 const ORDER_LIFETIME_MS = 12 * 60 * 60 * 1000;
+const MAX_STORED_ORDERS = 12;
 
 function safeGet(key) {
   try {
@@ -76,7 +77,8 @@ export function readOrderSessions() {
 
 export function writeOrderSessions(sessions) {
   try {
-    window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(sessions));
+    const list = Array.isArray(sessions) ? sessions.slice(0, MAX_STORED_ORDERS) : [];
+    window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(list));
   } catch {
     // Private browsing can block storage; orders then last until the page is closed
   }

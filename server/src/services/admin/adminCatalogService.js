@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Cafe } from '../../models/Cafe.js';
 import { Category } from '../../models/Category.js';
-import { MenuItem } from '../../models/MenuItem.js';
+import { MenuItem, MENU_DIET_TYPES } from '../../models/MenuItem.js';
 import { Order } from '../../models/Order.js';
 import { Table } from '../../models/Table.js';
 import { User } from '../../models/User.js';
@@ -41,6 +41,18 @@ function formatCategory(cat, itemCount = undefined) {
   return out;
 }
 
+function normalizeDietType(raw) {
+  if (raw === undefined || raw === null) return '';
+  const value = String(raw).trim().toLowerCase();
+  if (!MENU_DIET_TYPES.includes(value)) {
+    throw createAdminError(
+      `Invalid dietType "${raw}". Allowed values: veg, egg, non_veg (or empty).`,
+      400
+    );
+  }
+  return value;
+}
+
 function formatMenuItem(item, categoryDoc = null) {
   const cat =
     categoryDoc ||
@@ -60,6 +72,7 @@ function formatMenuItem(item, categoryDoc = null) {
     imageUrl: item.imageUrl || '',
     availability: item.availability,
     isPopular: Boolean(item.isPopular),
+    dietType: item.dietType || '',
     badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
     addOns: (item.addOns || []).map((a) => ({
       id: a.id,
@@ -214,6 +227,7 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
     imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '',
     availability,
     isPopular: Boolean(body.isPopular),
+    dietType: normalizeDietType(body.dietType),
     badges: body.badges !== undefined ? validateBadges(body.badges) : [],
     addOns: body.addOns !== undefined ? validateAddOns(body.addOns) : [],
   });
@@ -298,6 +312,9 @@ export async function updateAdminMenuItem({ cafeId, workspaceName, user, itemId,
   }
   if (body.isPopular !== undefined) {
     item.isPopular = Boolean(body.isPopular);
+  }
+  if (body.dietType !== undefined) {
+    item.dietType = normalizeDietType(body.dietType);
   }
   if (body.badges !== undefined) {
     item.badges = validateBadges(body.badges);

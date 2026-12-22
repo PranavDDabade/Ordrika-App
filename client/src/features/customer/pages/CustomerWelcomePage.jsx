@@ -1,116 +1,124 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { ArrowRight, Check, Clock, Wifi } from 'lucide-react';
 import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
+import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
 
 function WelcomeContent() {
   const navigate = useNavigate();
   const { cafe, table } = useCustomerSession();
   const [wifiCopied, setWifiCopied] = useState(false);
 
-  const cafeUpper = (cafe?.name || 'CafeFlow').toUpperCase();
-  const tableUpper = table?.number ? `TABLE ${table.number}` : 'TABLE';
   const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'your table');
   const openState = cafe?.openState || {};
   const isOpen = openState.isOpen !== false;
   const statusLabel = isOpen
     ? openState.openUntilLabel || openState.businessHours?.weekday || 'Open now'
     : 'Currently closed';
-
   const wifiName = cafe?.wifi?.enabled ? cafe.wifi.networkName : null;
 
   const handleCopyWifi = () => {
     if (!wifiName) return;
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(wifiName).catch(() => {});
-    }
+    navigator.clipboard?.writeText?.(wifiName).catch(() => {});
     setWifiCopied(true);
-    window.setTimeout(() => setWifiCopied(false), 1500);
+    window.setTimeout(() => setWifiCopied(false), 1600);
   };
 
   return (
-    <div className="min-h-dvh w-full bg-background flex justify-center">
-      <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <header className="w-full px-6 pt-6 pb-5 flex flex-col items-start gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
-            {`${cafeUpper}  /  ${tableUpper}`}
-          </p>
-          <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
-            {cafe?.welcomeMessage?.headline || 'Good food. Great moments.'}
-          </h1>
-        </header>
+    <div className="min-h-dvh w-full bg-primary flex justify-center">
+      <div className="relative w-full max-w-[440px] min-h-dvh flex flex-col overflow-hidden">
+        <motion.div
+          initial={{ scale: 1.12, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: 1.1, ease: EASE_OUT }}
+          className="absolute inset-x-0 top-0 h-[58dvh]"
+        >
+          <img
+            src={welcomeCafeImg}
+            alt={`${cafe?.name || 'Cafe'} interior`}
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-primary/30 via-primary/10 to-primary" />
+        </motion.div>
 
-        <main className="flex-1 px-6 pb-6 flex flex-col items-start gap-4">
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.28, ease: 'easeOut' }}
-            className="w-full overflow-hidden rounded-lg"
+        <motion.div
+          variants={listContainer}
+          initial="initial"
+          animate="animate"
+          className="relative mt-auto px-6 pt-[44dvh] pb-safe flex flex-col gap-4"
+        >
+          <motion.span
+            variants={listItem}
+            className="self-start inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface/15 backdrop-blur-md font-sans font-medium text-[12px] text-surface"
           >
-            <img
-              src={welcomeCafeImg}
-              alt={`${cafe?.name || 'Cafe'} sunlit interior`}
-              className="w-full aspect-[3/2] max-h-[220px] object-cover block"
-            />
+            <span className="w-1.5 h-1.5 rounded-full bg-secondary" aria-hidden="true" />
+            You’re at {tableLabel}
+            {table?.area ? ` · ${table.area}` : ''}
+          </motion.span>
+
+          <motion.div variants={listItem} className="flex flex-col gap-1">
+            <p className="font-sans font-semibold text-[12px] uppercase tracking-[0.16em] text-secondary/80">
+              Welcome to
+            </p>
+            <h1 className="font-display font-semibold text-[40px] leading-[44px] text-surface">
+              {cafe?.name || 'CafeFlow'}
+            </h1>
           </motion.div>
 
-          <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans font-normal text-[12px] leading-[18px]">
-            You&apos;re seated at {tableLabel}
-            {table?.area ? ` · ${table.area}` : ''}
-          </span>
-
-          <h2 className="font-heading font-bold text-[24px] leading-[30px] text-text">
-            A little pause,
-            <br />
-            a lot of flavor.
-          </h2>
-
-          <p className="font-sans font-normal text-[14px] leading-[22px] text-muted">
+          <motion.p variants={listItem} className="font-sans text-[15px] leading-[23px] text-secondary">
             {cafe?.welcomeMessage?.subtitle ||
               'Seasonal plates, thoughtfully brewed coffee, and something sweet. Made fresh, just for you.'}
-          </p>
+          </motion.p>
 
-          <div className="flex flex-wrap items-center gap-4 font-sans font-normal text-[12px] leading-[18px]">
-            <span className={isOpen ? 'text-text' : 'text-danger font-semibold'}>
+          <motion.div variants={listItem} className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full font-sans text-[12px] font-medium ${
+                isOpen ? 'bg-surface/10 text-surface' : 'bg-warning text-danger'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
               {statusLabel}
             </span>
             {wifiName && (
               <button
                 type="button"
                 onClick={handleCopyWifi}
-                aria-label={`Copy guest Wi-Fi name ${wifiName}`}
-                className="text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                aria-label={`Copy Wi-Fi network name ${wifiName}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/10 text-surface font-sans text-[12px] font-medium hover:bg-surface/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
-                {wifiCopied ? `Wi-Fi: ${wifiName} (Copied)` : `Wi-Fi: ${wifiName}`}
+                {wifiCopied ? <Check className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
+                {wifiCopied ? 'Copied' : wifiName}
               </button>
             )}
-          </div>
+          </motion.div>
 
           {!isOpen && (
-            <div className="w-full rounded-md bg-warning p-3 font-sans text-[12px] leading-[18px] text-text">
-              This cafe is currently closed or paused for new orders. You can still browse the menu.
-            </div>
+            <motion.p
+              variants={listItem}
+              className="rounded-md bg-warning px-3 py-2.5 font-sans text-[13px] leading-[19px] text-text"
+            >
+              The cafe isn’t taking orders right now, but you can still browse the menu.
+            </motion.p>
           )}
-        </main>
-
-        <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col items-start gap-2 shrink-0">
-          <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-            No app. No waiting. Just scan, order, enjoy.
-          </p>
 
           <motion.button
+            variants={listItem}
             type="button"
             onClick={() => navigate('/customer/menu')}
-            whileHover={{ scale: 1.01 }}
             whileTap={{ scale: 0.98 }}
-            transition={{ duration: 0.14 }}
-            className="w-full bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="group mt-2 mb-2 h-14 w-full rounded-full bg-secondary text-primary font-sans font-semibold text-[15px] inline-flex items-center justify-center gap-2 shadow-lift focus:outline-none focus-visible:ring-2 focus-visible:ring-surface focus-visible:ring-offset-2 focus-visible:ring-offset-primary"
           >
             Explore the menu
+            <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
           </motion.button>
-        </footer>
+
+          <motion.p variants={listItem} className="text-center font-sans text-[12px] text-secondary/70 pb-2">
+            No app. No waiting. Scan, order, enjoy.
+          </motion.p>
+        </motion.div>
       </div>
     </div>
   );

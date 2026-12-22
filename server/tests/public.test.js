@@ -734,16 +734,79 @@ test('16. Guests at one table can order separately, even at the same moment', as
 
   const statuses = [r1.status, r2.status].sort((a, b) => a - b);
   assert.deepEqual(statuses, [201, 201]);
+  assert.notEqual(r1.data.data.order.orderNumber, r2.data.data.order.orderNumber);
 
   const counterAfter = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
   const orderCountAfter = await Order.countDocuments({ cafeId: testCafe._id });
   assert.equal(orderCountAfter, orderCountBefore + 2);
   assert.equal(counterAfter.seq, counterBefore.seq + 2);
 
-  const refreshedTable = await Table.findById(raceTable._id);
-  const placed = await Order.find({ cafeId: testCafe._id, tableId: raceTable._id });
-  assert.notEqual(placed[0].orderNumber, placed[1].orderNumber);
-  assert.ok(placed.some((order) => order._id.equals(refreshedTable.activeOrderId)));
+  const roundOrders = await Order.find({ cafeId: testCafe._id, tableId: raceTable._id }).sort({
+    createdAt: 1,
+    orderNumber: 1,
+  });
+  assert.equal(roundOrders.length, 2);
+
+  let refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Occupied');
+  assert.ok(
+    roundOrders.some((o) => o._id.toString() === refreshedTable.activeOrderId.toString()),
+    'table must reference one of its open orders'
+  );
+
+  // Closing the referenced order re-points the table to the remaining open order
+  const pointed = roundOrders.find((o) => o._id.toString() === refreshedTable.activeOrderId.toString());
+  const other = roundOrders.find((o) => o._id.toString() !== pointed._id.toString());
+  pointed.status = 'cancelled';
+  await pointed.save();
+  await releaseTableIfOrderClosed(pointed);
+
+  refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Occupied');
+  assert.equal(refreshedTable.activeOrderId.toString(), other._id.toString());
+
+  // Closing the last open order releases the table
+  other.status = 'cancelled';
+  await other.save();
+  await releaseTableIfOrderClosed(other);
+
+  refreshedTable = await Table.findById(raceTable._id);
+  assert.equal(refreshedTable.status, 'Available');
+  assert.equal(refreshedTable.activeOrderId, null);
+});
+
+test('16b. Assistance request types and per-type pending guard', async () => {
+  const bill = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'bill' },
+  });
+  assert.equal(bill.status, 201);
+  assert.equal(bill.data.data.request.requestType, 'bill');
+
+  const water = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'water', message: '2 glasses please' },
+  });
+  assert.equal(water.status, 201);
+
+  const dupBill = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'bill' },
+  });
+  assert.equal(dupBill.status, 409);
+
+  const invalid = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+    method: 'POST',
+    body: { qrToken: thirdTableQrToken, requestType: 'free_dessert' },
+  });
+  assert.equal(invalid.status, 400);
+
+  const storedWater = await AssistanceRequest.findOne({
+    cafeId: testCafe._id,
+    requestType: 'water',
+    status: 'pending',
+  });
+  assert.equal(storedWater.message, '2 glasses please');
 });
 
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {

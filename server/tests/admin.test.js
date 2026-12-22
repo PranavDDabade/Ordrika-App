@@ -15,6 +15,7 @@ import { Order } from '../src/models/Order.js';
 import { Payment } from '../src/models/Payment.js';
 import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { getAdminDashboard } from '../src/services/adminService.js';
+import { STAFF_VISIBLE_PAYMENT_FILTER } from '../src/services/orderService.js';
 
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
@@ -472,10 +473,12 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
   const releasedT1 = await Table.findById(tableA1._id);
-  // Other guests at this table still have open orders, so it is handed to the newest of them
+  // Other guests at this table still have open orders, so it is handed to the newest of them.
+  // Unpaid/failed Razorpay orders never hold a table, so they are skipped.
   const stillOpen = await Order.find({
     tableId: tableA1._id,
     status: { $nin: ['completed', 'cancelled', 'rejected'] },
+    ...STAFF_VISIBLE_PAYMENT_FILTER,
   }).sort({ createdAt: -1 });
   assert.ok(stillOpen.length > 0);
   assert.equal(releasedT1.status, 'Occupied');

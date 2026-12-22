@@ -113,31 +113,45 @@ export const MAX_UNSERVED_ORDERS_PER_TABLE = 15;
 /**
  * A table can hold several open orders; Table.activeOrderId points at the most recent one.
  * When an order closes, hand the table to the next open order, or free it if none remain.
- * Returns the updated table, or null when the table did not need to change.
+ * Unpaid online orders never hold a table (they expire on their own). Only touches the table
+ * while it still points at the closed order. Returns the updated table, or null.
  */
-export async function releaseTableIfOrderClosed(order, session = null) {
-  if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
-    return null;
-  }
-
+export async function reassignTableAfterOrderClosed(
+  { cafeId, tableId, closedOrderId },
+  session = null
+) {
   const nextOpenOrder = await Order.findOne({
-    cafeId: order.cafeId,
-    tableId: order.tableId,
-    _id: { $ne: order._id },
+    cafeId,
+    tableId,
+    _id: { $ne: closedOrderId },
     status: { $nin: TERMINAL_ORDER_STATUSES },
+    ...STAFF_VISIBLE_PAYMENT_FILTER,
   })
     .sort({ createdAt: -1 })
     .select('_id')
     .session(session);
 
   return Table.findOneAndUpdate(
-    { _id: order.tableId, cafeId: order.cafeId, activeOrderId: order._id },
+    { _id: tableId, cafeId, activeOrderId: closedOrderId },
     {
       $set: nextOpenOrder
         ? { activeOrderId: nextOpenOrder._id, status: 'Occupied' }
         : { activeOrderId: null, status: 'Available' },
     },
     { new: true, ...(session ? { session } : {}) }
+  );
+}
+
+/**
+ * Hands the table on (or frees it) when an order reaches a terminal status.
+ */
+export async function releaseTableIfOrderClosed(order, session = null) {
+  if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
+    return null;
+  }
+  return reassignTableAfterOrderClosed(
+    { cafeId: order.cafeId, tableId: order.tableId, closedOrderId: order._id },
+    session
   );
 }
 

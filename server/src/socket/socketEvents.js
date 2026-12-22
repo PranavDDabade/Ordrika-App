@@ -234,6 +234,7 @@ export function emitAssistanceResolved({ cafeId, request }) {
   const payload = {
     requestId: request._id.toString(),
     tableNumber: request.tableNumber,
+    requestType: request.requestType || 'waiter_assistance',
     status: request.status,
     resolvedAt: new Date(request.resolvedAt || Date.now()).toISOString(),
   };
