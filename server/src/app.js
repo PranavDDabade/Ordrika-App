@@ -23,6 +23,9 @@ export function createApp({
   // Respect X-Forwarded-For behind Render / reverse proxies for accurate rate-limit IPs
   app.set('trust proxy', 1);
 
+  // Admin and waiter routes need the same gateway as the public ones to refund or check payments
+  app.locals.gatewayOptions = { razorpayGateway, razorpayConfig };
+
   app.use(helmet());
   app.use(
     cors({
@@ -39,7 +42,7 @@ export function createApp({
   );
 
   // Mount raw-body webhook handler BEFORE express.json() so HMAC verifies unmodified request bytes
-  app.use('/api/webhooks/razorpay', createRazorpayWebhookRoutes({ razorpayConfig }));
+  app.use('/api/webhooks/razorpay', createRazorpayWebhookRoutes({ razorpayGateway, razorpayConfig }));
 
   app.use(express.json({ limit: '1mb' }));
 

@@ -15,6 +15,7 @@ import { Order } from '../src/models/Order.js';
 import { Payment } from '../src/models/Payment.js';
 import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { getAdminDashboard } from '../src/services/adminService.js';
+import { STAFF_VISIBLE_PAYMENT_FILTER } from '../src/services/orderService.js';
 
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
@@ -471,14 +472,19 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   assert.equal(winner.data.data.order.paymentStatus, 'Pending'); // Payment unchanged!
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
-  // Table A1 still has open paid order #6002 (an earlier round), so it is re-pointed rather than
-  // released. Unpaid/failed Razorpay orders (#6003, #6004) never hold a table.
-  const repointedT1 = await Table.findById(tableA1._id);
-  assert.equal(repointedT1.status, 'Occupied');
-  const ord6002Doc = await Order.findOne({ cafeId: cafeA._id, orderNumber: 6002 });
-  assert.equal(repointedT1.activeOrderId.toString(), ord6002Doc._id.toString());
+  const releasedT1 = await Table.findById(tableA1._id);
+  // Other guests at this table still have open orders, so it is handed to the newest of them.
+  // Unpaid/failed Razorpay orders never hold a table, so they are skipped.
+  const stillOpen = await Order.find({
+    tableId: tableA1._id,
+    status: { $nin: ['completed', 'cancelled', 'rejected'] },
+    ...STAFF_VISIBLE_PAYMENT_FILTER,
+  }).sort({ createdAt: -1 });
+  assert.ok(stillOpen.length > 0);
+  assert.equal(releasedT1.status, 'Occupied');
+  assert.equal(String(releasedT1.activeOrderId), String(stillOpen[0]._id));
 
-  // Rejecting #6002 (preparing -> cancelled requires reason, never auto-refunds Razorpay)
+  // Cancelling #6002 requires a reason. It has no Razorpay payment record, so nothing is refunded.
   const missingReason = await apiRequest('/api/admin/orders/6002/status', {
     method: 'PATCH',
     token: ownerAToken,
@@ -493,7 +499,7 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   });
   assert.equal(cancelledRes.status, 200);
   assert.equal(cancelledRes.data.data.order.status, 'cancelled');
-  assert.equal(cancelledRes.data.data.order.paymentStatus, 'Paid'); // Not auto-refunded!
+  assert.equal(cancelledRes.data.data.order.paymentStatus, 'Paid');
 });
 
 test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, referenced deletion guard, historical snapshots preserved', async () => {

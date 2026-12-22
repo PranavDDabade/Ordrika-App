@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, CreditCard, Lock, RefreshCw, Store } from 'lucide-react';
@@ -6,16 +6,28 @@ import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx'
 import * as customerService from '../../../services/customerService.js';
 import * as paymentService from '../../../services/paymentService.js';
 import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
+import { readCheckoutDraft, writeCheckoutDraft } from '../../../utils/customerStorage.js';
+import { isAwaitingOnlinePayment } from '../../../utils/orderDisplay.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import OrderActions from '../components/OrderActions.jsx';
 
 function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `cf-${crypto.randomUUID()}`;
   }
   return `cf-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/** One key per cart, kept across reloads, so a retry returns the same order instead of a new one. */
+function getIdempotencyKey(fingerprint) {
+  const draft = readCheckoutDraft();
+  if (draft?.key && draft.fingerprint === fingerprint) return draft.key;
+  const key = generateIdempotencyKey();
+  writeCheckoutDraft({ fingerprint, key });
+  return key;
 }
 
 function CheckoutContent() {
@@ -28,6 +40,7 @@ function CheckoutContent() {
     cafe,
     table,
     activeOrderSession,
+    orderSessions,
     setActiveOrderSession,
     updateActiveOrderSnapshot,
   } = useCustomerSession();
@@ -53,50 +66,52 @@ function CheckoutContent() {
   const [email, setEmail] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [noteText, setNoteText] = useState('');
+  const [hasAllergy, setHasAllergy] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [paymentNotice, setPaymentNotice] = useState('');
 
   // Holds created unpaid Razorpay order context so modal cancel / failure retries the SAME order
-  const [pendingOrder, setPendingOrder] = useState(() => {
-    if (
-      retryPaymentRequested &&
-      activeOrderSession?.order?.paymentMethod === 'razorpay' &&
-      activeOrderSession?.order?.paymentStatus !== 'Paid' &&
-      !['completed', 'cancelled', 'rejected'].includes(activeOrderSession?.order?.status)
-    ) {
-      return {
-        cafeSlug: activeOrderSession.cafeSlug,
-        orderNumber: activeOrderSession.orderNumber,
-        trackingToken: activeOrderSession.trackingToken,
-        order: activeOrderSession.order,
-      };
-    }
-    return null;
-  });
+  const [pendingOrderNumber, setPendingOrderNumber] = useState(() =>
+    retryPaymentRequested && isAwaitingOnlinePayment(activeOrderSession?.order)
+      ? activeOrderSession.orderNumber
+      : null
+  );
+  const pendingOrder =
+    orderSessions.find((s) => pendingOrderNumber && s.orderNumber === pendingOrderNumber) || null;
 
   // Stable idempotency key per cart draft so network retries recover the same order
   const cartFingerprint = useMemo(
     () =>
-      JSON.stringify(
-        cartItems.map((c) => [c.itemId, c.quantity, c.selectedAddOns, c.specialInstructions])
-      ),
-    [cartItems]
+      JSON.stringify([
+        qrCredentials?.cafeSlug,
+        table?.number,
+        cartItems.map((c) => [c.itemId, c.quantity, c.selectedAddOns, c.specialInstructions]),
+      ]),
+    [cartItems, qrCredentials?.cafeSlug, table?.number]
   );
+  const isOrderingClosed = cafe?.openState?.canOrder === false;
 
-  const idempotencyRef = useRef({ fingerprint: cartFingerprint, key: generateIdempotencyKey() });
-
-  useEffect(() => {
-    if (idempotencyRef.current.fingerprint !== cartFingerprint) {
-      idempotencyRef.current = {
-        fingerprint: cartFingerprint,
-        key: generateIdempotencyKey(),
-      };
-    }
-  }, [cartFingerprint]);
-
+  const tableUpper = table?.number ? `TABLE ${table.number}` : 'TABLE';
   const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'Your table');
+
+  /** Asks the server what really happened when the browser did not get a clear answer. */
+  const settleUnclearPayment = async (orderCtx, fallbackMessage) => {
+    setPaymentNotice('Checking your payment…');
+    const result = await customerService.refreshOrderPayment(orderCtx).catch(() => null);
+    setPaymentNotice('');
+    if (result?.order) updateActiveOrderSnapshot(result.order);
+    if (result?.paymentState === 'paid') {
+      navigate('/customer/order-confirmation', { replace: true });
+    } else if (result?.paymentState === 'processing') {
+      setErrorMessage(
+        'Your payment is still being confirmed. Please do not pay again. Tap "I have already paid" in a minute.'
+      );
+    } else {
+      setErrorMessage(fallbackMessage);
+    }
+  };
 
   const runRazorpayFlow = async (orderCtx) => {
     setErrorMessage('');
@@ -110,18 +125,8 @@ function CheckoutContent() {
         trackingToken: orderCtx.trackingToken,
       });
     } catch (err) {
-      if (err?.status === 409 && String(err?.message || '').toLowerCase().includes('already')) {
-        const refreshed = await customerService
-          .trackPublicOrder({
-            cafeSlug: orderCtx.cafeSlug,
-            orderNumber: orderCtx.orderNumber,
-            trackingToken: orderCtx.trackingToken,
-          })
-          .catch(() => null);
-        if (refreshed) {
-          updateActiveOrderSnapshot(refreshed);
-        }
-        navigate('/customer/order-confirmation', { replace: true });
+      if (err?.status === 409) {
+        await settleUnclearPayment(orderCtx, err.message);
         return;
       }
 
@@ -145,17 +150,13 @@ function CheckoutContent() {
         },
       });
     } catch (modalErr) {
-      setPaymentNotice('');
-      if (modalErr?.code === 'MODAL_DISMISSED') {
-        setErrorMessage(
-          `Order #${orderCtx.orderNumber} is created and awaiting payment. Click "Retry payment" when ready.`
-        );
-      } else {
-        setErrorMessage(
-          modalErr?.message ||
-            `Payment did not complete for Order #${orderCtx.orderNumber}. You can retry below.`
-        );
-      }
+      // The window can be closed after a UPI app has already taken the money
+      await settleUnclearPayment(
+        orderCtx,
+        modalErr?.code === 'MODAL_DISMISSED'
+          ? `Order #${orderCtx.orderNumber} is saved but not paid. Pay now, or choose another option below.`
+          : modalErr?.message || 'The payment did not go through. You can try again below.'
+      );
       return;
     }
 
@@ -188,10 +189,10 @@ function CheckoutContent() {
       setPaymentNotice('');
       navigate('/customer/order-confirmation', { replace: true });
     } catch (verifyErr) {
-      setPaymentNotice('');
-      setErrorMessage(
+      await settleUnclearPayment(
+        orderCtx,
         verifyErr?.message ||
-          `We received a payment response for Order #${orderCtx.orderNumber}, but verification is pending. You can retry verification or check live tracking.`
+          'We could not confirm your payment yet. Please do not pay again. Check again in a minute.'
       );
     }
   };
@@ -232,11 +233,16 @@ function CheckoutContent() {
         return;
       }
       if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setErrorMessage('Please enter a valid email address for your receipt.');
+        setErrorMessage('Please enter a valid email address.');
         return;
       }
     } else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setErrorMessage('Please enter a valid email address or leave it blank.');
+      return;
+    }
+
+    if (isOrderingClosed) {
+      setErrorMessage('The cafe is not taking orders right now.');
       return;
     }
 
@@ -257,10 +263,11 @@ function CheckoutContent() {
         cafeSlug: qrCredentials.cafeSlug,
         qrToken: qrCredentials.qrToken,
         tableNumber: table?.number || qrCredentials.tableNumber,
-        idempotencyKey: idempotencyRef.current.key,
+        idempotencyKey: getIdempotencyKey(cartFingerprint),
         paymentMethod,
         customerName: trimmedName || undefined,
         customerEmail: trimmedEmail || undefined,
+        hasAllergy,
         noteText: noteText.trim() || undefined,
         items: cartItems.map((entry) => ({
           menuItemId: entry.itemId,
@@ -278,18 +285,21 @@ function CheckoutContent() {
       };
 
       setActiveOrderSession(createdSession);
+      setPendingOrderNumber(createdSession.orderNumber);
       clearCart();
-      idempotencyRef.current = {
-        fingerprint: '',
-        key: generateIdempotencyKey(),
-      };
+      writeCheckoutDraft(null);
 
-      if (paymentMethod === 'pay_at_counter') {
+      // A retry can return an earlier order that was saved with the other payment method
+      const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
+      if (needsOnlinePayment && paymentMethod === 'pay_at_counter') {
+        const switched = await customerService.switchOrderToCounter(createdSession);
+        updateActiveOrderSnapshot(switched.order);
+      }
+      if (!needsOnlinePayment || paymentMethod === 'pay_at_counter') {
         navigate('/customer/order-confirmation', { replace: true });
         return;
       }
 
-      setPendingOrder(createdSession);
       await runRazorpayFlow(createdSession);
     } catch (err) {
       setErrorMessage(err?.message || 'Unable to submit your order right now. Please try again.');
@@ -344,7 +354,7 @@ function CheckoutContent() {
       <motion.button
         type="submit"
         form="checkout-form"
-        disabled={isSubmitting || (!pendingOrder && hasUnavailableItems)}
+        disabled={isSubmitting || (!pendingOrder && (hasUnavailableItems || isOrderingClosed))}
         whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
         className="w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-center gap-2 font-sans font-semibold text-[15px] disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
       >
@@ -354,7 +364,7 @@ function CheckoutContent() {
             Processing…
           </>
         ) : pendingOrder ? (
-          `Retry payment · ${formatPaise(displayedTotalPaise)}`
+          `Pay now · ${formatPaise(displayedTotalPaise)}`
         ) : paymentMethod === 'pay_at_counter' ? (
           `Place order · ${formatPaise(displayedTotalPaise)}`
         ) : (
@@ -393,6 +403,17 @@ function CheckoutContent() {
         </div>
 
         <AnimatePresence>
+          {isOrderingClosed && !pendingOrder && (
+            <motion.p
+              key="closed"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
+            >
+              The cafe is not taking orders right now. Your cart is saved.
+            </motion.p>
+          )}
           {cartReviewNotice && !pendingOrder && (
             <motion.p
               initial={{ opacity: 0, height: 0 }}
@@ -448,7 +469,16 @@ function CheckoutContent() {
               Complete the payment to send this order to the kitchen.
             </p>
           </section>
-        ) : (
+        ) : null}
+
+        {pendingOrder && !isSubmitting && (
+          <OrderActions
+            orderSession={pendingOrder}
+            onChanged={() => navigate('/customer/order-confirmation', { replace: true })}
+          />
+        )}
+
+        {!pendingOrder && (
           <>
             <section className="flex flex-col gap-2.5" aria-label="Your details">
               <div className="flex items-baseline justify-between">
@@ -470,7 +500,7 @@ function CheckoutContent() {
               </label>
               <label className={fieldClass}>
                 <span className="font-sans text-[12px] text-muted">
-                  Email for receipt{requireCustomerDetails ? ' *' : ''}
+                  Email{requireCustomerDetails ? ' *' : ''}
                 </span>
                 <input
                   type="email"
@@ -484,14 +514,41 @@ function CheckoutContent() {
                   className={inputClass}
                 />
               </label>
+              <motion.label
+                whileTap={{ scale: 0.99 }}
+                className={`w-full rounded-lg p-4 flex items-start gap-3 cursor-pointer transition-colors ${
+                  hasAllergy ? 'bg-warning ring-1 ring-danger/30' : 'bg-surface shadow-card'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={hasAllergy}
+                  onChange={(e) => setHasAllergy(e.target.checked)}
+                  disabled={isSubmitting}
+                  className="w-5 h-5 mt-0.5 accent-primary shrink-0"
+                />
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
+                    Someone has a food allergy
+                  </span>
+                  <span className="font-sans text-[12px] leading-[18px] text-muted">
+                    We will highlight it for the kitchen. For a severe allergy, please also tell a
+                    staff member.
+                  </span>
+                </span>
+              </motion.label>
               <label className={fieldClass}>
-                <span className="font-sans text-[12px] text-muted">Note for the whole order</span>
+                <span className="font-sans text-[12px] text-muted">
+                  {hasAllergy ? 'Allergy details' : 'Note for the whole order'}
+                </span>
                 <input
                   type="text"
                   maxLength={250}
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
-                  placeholder="Allergies, celebration, timing…"
+                  placeholder={
+                    hasAllergy ? 'What are you allergic to?' : 'Celebration, timing, anything else…'
+                  }
                   disabled={isSubmitting}
                   className={inputClass}
                 />

@@ -91,21 +91,23 @@ function MenuContent() {
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return menuItems.filter((item) => {
-      if (activeCategory === POPULAR_TAB_ID && !item.isPopular) return false;
-      if (activeCategory !== POPULAR_TAB_ID && activeCategory !== ALL_TAB_ID && item.categoryId !== activeCategory) {
-        return false;
-      }
       if (dietFilter !== 'all' && item.dietType !== dietFilter) return false;
-      if (!query) return true;
-      return (
-        item.name.toLowerCase().includes(query) ||
-        item.description.toLowerCase().includes(query) ||
-        item.categoryName.toLowerCase().includes(query)
-      );
+      // A search always covers the whole menu, whichever tab is open
+      if (query) {
+        return (
+          item.name.toLowerCase().includes(query) ||
+          item.description.toLowerCase().includes(query) ||
+          item.categoryName.toLowerCase().includes(query)
+        );
+      }
+      if (activeCategory === POPULAR_TAB_ID) return Boolean(item.isPopular);
+      if (activeCategory === ALL_TAB_ID) return true;
+      return item.categoryId === activeCategory;
     });
   }, [activeCategory, dietFilter, menuItems, searchQuery]);
 
-  const isClosed = cafe?.openState && cafe.openState.isOpen === false;
+  const isClosed = cafe?.openState?.canOrder === false;
+  const waitMinutes = isClosed ? null : cafe?.estimatedWaitMinutes;
   const visibleOrders = orderSessions.slice(0, 3);
   const activeTabName = categoryTabs.find((t) => t.id === activeCategory)?.name || 'All';
 
@@ -192,8 +194,14 @@ function MenuContent() {
             <div className="w-full rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text">
               {cafe.openState.acceptingOrders === false
                 ? 'Ordering is paused by the cafe for a moment.'
-                : 'The cafe is outside business hours right now.'}
+                : 'The cafe is closed right now. You can browse the menu, but orders are not accepted.'}
             </div>
+          )}
+
+          {waitMinutes > 0 && (
+            <p className="font-sans text-[12px] leading-[18px] text-muted -mt-1">
+              Orders are usually ready in about {waitMinutes} min right now.
+            </p>
           )}
 
           {cartReviewNotice && (
@@ -302,7 +310,9 @@ function MenuContent() {
                   >
                     <SearchX className="w-8 h-8 text-mocha" />
                     <p className="font-sans font-semibold text-[15px] text-text">Nothing matches that</p>
-                    <p className="font-sans text-[13px] text-muted">Try another word, category or diet filter.</p>
+                    <p className="font-sans text-[13px] text-muted">{searchQuery.trim()
+                        ? 'We searched the whole menu. Try another word or diet filter.'
+                        : 'Try another category or diet filter.'}</p>
                   </motion.div>
                 )}
               </AnimatePresence>

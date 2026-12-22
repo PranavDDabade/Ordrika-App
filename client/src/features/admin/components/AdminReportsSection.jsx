@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { RefreshCw } from 'lucide-react';
 import PageHeader from './PageHeader';
 import MetricCard from './MetricCard';
+import CustomerFeedbackCard from './CustomerFeedbackCard';
 import {
   downloadAdminOverviewCsv,
   getAdminOrdersReport,
@@ -244,6 +245,8 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
           index={3}
         />
       </section>
+
+      <CustomerFeedbackCard />
 
       <motion.section
         aria-label="Sales by category"

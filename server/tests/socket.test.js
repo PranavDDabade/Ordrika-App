@@ -10,7 +10,6 @@ import { connectDB, disconnectDB } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
 import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
-import { MAX_OPEN_ORDERS_PER_TABLE } from '../src/services/orderService.js';
 import {
   PLATFORM_ADMIN_ROOM,
   getAdminRoom,
@@ -178,12 +177,14 @@ before(async () => {
     name: 'Socket Test Cafe A',
     slug: `sock-cafe-a-${ts}`,
     contactEmail: `sock-a-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     status: 'Active',
   });
   cafeB = await Cafe.create({
     name: 'Socket Test Cafe B',
     slug: `sock-cafe-b-${ts}`,
     contactEmail: `sock-b-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     status: 'Active',
   });
   createdCafeIds.push(cafeA._id, cafeB._id);
@@ -669,30 +670,12 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
   });
   assert.equal(availRes.status, 200);
 
-  // 33. Failed transaction (tableA3 is filled up to the open-order cap -> the next order on tableA3
-  // rolls back with 409 and emits 0 events!)
-  const openOnA3 = await Order.countDocuments({
-    cafeId: cafeA._id,
-    tableId: tableA3._id,
-    status: { $nin: ['completed', 'cancelled', 'rejected'] },
-  });
-  setSocketEmitterOverride(() => {});
-  for (let i = openOnA3; i < MAX_OPEN_ORDERS_PER_TABLE; i += 1) {
-    const fill = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
-      method: 'POST',
-      body: {
-        qrToken: qrA3,
-        idempotencyKey: `sock-fill-${i}-${Date.now()}`,
-        paymentMethod: 'pay_at_counter',
-        items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
-      },
-    });
-    assert.equal(fill.status, 201);
-  }
-  setSocketEmitterOverride(null);
-  await delay(100);
-  failedTxEvents = 0;
-
+  // 33. A transaction that fails half-way rolls back the order number and emits 0 events
+  const counterBefore = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
+  const originalFindOneAndUpdate = Table.findOneAndUpdate;
+  Table.findOneAndUpdate = () => {
+    throw new Error('Simulated failure inside the order transaction');
+  };
   const failRes = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
     method: 'POST',
     body: {
@@ -702,9 +685,12 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
       items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
     },
   });
-  assert.equal(failRes.status, 409);
+  Table.findOneAndUpdate = originalFindOneAndUpdate;
+  assert.equal(failRes.status, 500);
   await delay(150);
   assert.equal(failedTxEvents, 0);
+  const counterAfter = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
+  assert.equal(counterAfter.seq, counterBefore.seq);
 
   // 34. Lost concurrent status update emits exactly 1 event, not 2
   const oSock = await connectSocket({ auth: { token: ownerAToken } });

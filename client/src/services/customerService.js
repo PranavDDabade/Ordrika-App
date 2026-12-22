@@ -96,7 +96,7 @@ export async function createPublicOrder({
   paymentMethod,
   customerName,
   customerEmail,
-  noteTag,
+  hasAllergy = false,
   noteText,
   items,
 }) {
@@ -119,9 +119,9 @@ export async function createPublicOrder({
   }
   if (typeof noteText === 'string' && noteText.trim()) {
     payload.noteText = noteText.trim();
-    if (noteTag === 'ALLERGY' || noteTag === 'NOTE') {
-      payload.noteTag = noteTag;
-    }
+  }
+  if (hasAllergy) {
+    payload.hasAllergy = true;
   }
 
   const res = await apiClient.post(`/public/${slug}/orders`, payload, {
@@ -154,6 +154,21 @@ export async function trackPublicOrder({ cafeSlug, orderNumber, trackingToken })
   return res?.data?.order || null;
 }
 
+async function postOrderAction(action, { cafeSlug, orderNumber, trackingToken }, body = {}) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/orders/${encodeURIComponent(String(orderNumber))}/${action}`,
+    body,
+    { auth: true, token: trackingToken, skipUnauthorizedHandler: true }
+  );
+  return res?.data || null;
+}
+
+export const cancelPublicOrder = (session) => postOrderAction('cancel', session);
+export const switchOrderToCounter = (session) => postOrderAction('payment/counter', session);
+export const refreshOrderPayment = (session) => postOrderAction('payment/refresh', session);
+export const submitOrderFeedback = ({ rating, comment, ...session }) =>
+  postOrderAction('feedback', session, { rating, comment });
+
 /**
  * Submits a waiter assistance request for the QR-validated table.
  */
@@ -185,22 +200,4 @@ export async function requestWaiterAssistance({
     message: res?.message || 'A waiter has been notified for your table.',
     request: res?.data?.request || null,
   };
-}
-
-/**
- * Submits one-time 1–5 star feedback for a served/completed order (tracking-token authorized).
- */
-export async function submitOrderFeedback({ cafeSlug, orderNumber, trackingToken, rating, comment }) {
-  const slug = normalizeSlug(cafeSlug);
-  const num = encodeURIComponent(String(orderNumber || '').trim());
-  const res = await apiClient.post(
-    `/public/${slug}/orders/${num}/feedback`,
-    { rating, ...(comment && comment.trim() ? { comment: comment.trim() } : {}) },
-    {
-      auth: true,
-      token: String(trackingToken || '').trim(),
-      skipUnauthorizedHandler: true,
-    }
-  );
-  return res?.data?.order || null;
 }

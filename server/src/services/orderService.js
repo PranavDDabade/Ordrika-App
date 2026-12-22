@@ -5,7 +5,8 @@ import { Order } from '../models/Order.js';
 import { Counter } from '../models/Counter.js';
 import { Table } from '../models/Table.js';
 import { encryptTrackingToken, decryptTrackingToken } from '../utils/tokenCrypto.js';
-import { resolveCafeBySlug } from './qrService.js';
+import { mentionsAllergy } from '../utils/allergy.js';
+import { getCafeOpenState, resolveCafeBySlug } from './qrService.js';
 import { emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
 
 export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', 'razorpay']);
@@ -30,7 +31,6 @@ export const ORDER_STATUSES = Object.freeze([
 ]);
 
 export const TERMINAL_ORDER_STATUSES = Object.freeze(['completed', 'cancelled', 'rejected']);
-export const FEEDBACK_ELIGIBLE_STATUSES = Object.freeze(['served', 'completed']);
 
 export const ALLOWED_ORDER_TRANSITIONS = Object.freeze({
   new: ['accepted', 'rejected', 'cancelled'],
@@ -104,52 +104,46 @@ export function applyOrderStatusTransition(order, nextStatus, { reason = '', wai
   return order;
 }
 
-/**
- * Maximum number of simultaneously open (non-terminal) orders a single table may hold.
- * Guests can order in rounds (e.g. mains, then dessert) without waiting for staff to close
- * the previous order, while abandoned/spam orders are still bounded.
- */
-export const MAX_OPEN_ORDERS_PER_TABLE = 6;
+// Orders still waiting on the cafe or on payment. Served orders do not count towards the limit.
+const UNSERVED_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready']);
+
+// Generous for a real table, small enough to stop one QR code flooding the kitchen
+export const MAX_UNSERVED_ORDERS_PER_TABLE = 15;
 
 /**
- * Re-points or releases a table after `closedOrderId` reaches a terminal status.
- * If another open, staff-visible order remains on the table (counter orders, or paid Razorpay
- * orders), the table stays Occupied and its activeOrderId moves to the oldest such order;
- * otherwise it becomes Available. Abandoned unpaid Razorpay orders never hold a table.
- * Only touches the table when it still references the closed order (or no order).
+ * A table can hold several open orders; Table.activeOrderId points at the most recent one.
+ * When an order closes, hand the table to the next open order, or free it if none remain.
+ * Unpaid online orders never hold a table (they expire on their own). Only touches the table
+ * while it still points at the closed order. Returns the updated table, or null.
  */
 export async function reassignTableAfterOrderClosed(
   { cafeId, tableId, closedOrderId },
   session = null
 ) {
-  const opts = session ? { session } : {};
-  const nextOpen = await Order.findOne(
-    {
-      cafeId,
-      tableId,
-      _id: { $ne: closedOrderId },
-      status: { $nin: TERMINAL_ORDER_STATUSES },
-      ...STAFF_VISIBLE_PAYMENT_FILTER,
-    },
-    { _id: 1 },
-    opts
-  ).sort({ createdAt: 1, orderNumber: 1 });
-
-  const filter = {
-    _id: tableId,
+  const nextOpenOrder = await Order.findOne({
     cafeId,
-    activeOrderId: { $in: [closedOrderId, null] },
-  };
+    tableId,
+    _id: { $ne: closedOrderId },
+    status: { $nin: TERMINAL_ORDER_STATUSES },
+    ...STAFF_VISIBLE_PAYMENT_FILTER,
+  })
+    .sort({ createdAt: -1 })
+    .select('_id')
+    .session(session);
 
-  const update = nextOpen
-    ? { $set: { activeOrderId: nextOpen._id, status: 'Occupied' } }
-    : { $set: { activeOrderId: null, status: 'Available' } };
-
-  return Table.findOneAndUpdate(filter, update, { new: true, ...opts });
+  return Table.findOneAndUpdate(
+    { _id: tableId, cafeId, activeOrderId: closedOrderId },
+    {
+      $set: nextOpenOrder
+        ? { activeOrderId: nextOpenOrder._id, status: 'Occupied' }
+        : { activeOrderId: null, status: 'Available' },
+    },
+    { new: true, ...(session ? { session } : {}) }
+  );
 }
 
 /**
- * Releases (or re-points) a table lock when an order transitions to a terminal status.
+ * Hands the table on (or frees it) when an order reaches a terminal status.
  */
 export async function releaseTableIfOrderClosed(order, session = null) {
   if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
@@ -168,6 +162,7 @@ export function formatPublicOrderSummary(order, cafe) {
     cafeName: cafe.name,
     cafeSlug: cafe.slug,
     items: (order.items || []).map((item) => ({
+      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
       name: item.nameSnapshot,
       quantity: item.quantity,
       unitPricePaise: item.unitPricePaise,
@@ -184,6 +179,7 @@ export function formatPublicOrderSummary(order, cafe) {
     totalPaise: order.totalPaise,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
+    refundStatus: order.refundStatus || 'none',
     status: order.status,
     statusReason: order.statusReason || '',
     timestampsByStatus: {
@@ -196,15 +192,6 @@ export function formatPublicOrderSummary(order, cafe) {
       cancelledAt: order.timestampsByStatus?.cancelledAt || null,
       rejectedAt: order.timestampsByStatus?.rejectedAt || null,
     },
-    feedback: order.feedback?.submittedAt
-      ? {
-          rating: order.feedback.rating,
-          comment: order.feedback.comment || '',
-          submittedAt: order.feedback.submittedAt,
-        }
-      : null,
-    canLeaveFeedback:
-      FEEDBACK_ELIGIBLE_STATUSES.includes(order.status) && !order.feedback?.submittedAt,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
@@ -213,6 +200,9 @@ export function formatPublicOrderSummary(order, cafe) {
 function validateAndNormalizeOrderInput(cafe, payload = {}) {
   if (cafe.preferences?.acceptNewOrders === false) {
     throw createOrderError('This cafe is currently not accepting new orders.', 403);
+  }
+  if (!getCafeOpenState(cafe).canOrder) {
+    throw createOrderError('This cafe is closed right now, so orders cannot be placed.', 403);
   }
 
   const rawKey = payload.idempotencyKey;
@@ -277,7 +267,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     };
   });
 
-  const noteTag = ['ALLERGY', 'NOTE'].includes(payload.noteTag) ? payload.noteTag : null;
+  const hasAllergy = payload.hasAllergy === true || payload.noteTag === 'ALLERGY';
   const noteText =
     typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '';
 
@@ -289,9 +279,31 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
       email: rawEmail.slice(0, 160),
     },
     items: normalizedItems,
-    noteTag: noteText ? noteTag || 'NOTE' : null,
+    hasAllergy,
     noteText,
   };
+}
+
+/**
+ * Builds the single note shown on kitchen and waiter tickets. An allergy anywhere in the order
+ * (the checkbox, the order note, or any item instruction) always wins over a plain note.
+ */
+function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots) {
+  const allergyInstructions = itemSnapshots
+    .filter((item) => mentionsAllergy(item.specialInstructions))
+    .map((item) => `${item.nameSnapshot}: ${item.specialInstructions}`);
+
+  if (hasAllergy || mentionsAllergy(noteText) || allergyInstructions.length > 0) {
+    const text = [noteText, ...allergyInstructions].filter(Boolean).join(' · ');
+    return {
+      noteTag: 'ALLERGY',
+      noteText: text || 'Customer reported an allergy. Check with the table before preparing.',
+    };
+  }
+
+  const text =
+    noteText || itemSnapshots.find((item) => item.specialInstructions)?.specialInstructions || '';
+  return { noteTag: text ? 'NOTE' : null, noteText: text };
 }
 
 function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotencyKey }) {
@@ -329,19 +341,21 @@ function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotency
  * encrypted idempotent token recovery, atomic table locking, and MongoDB transactions.
  */
 export async function createPublicOrder({ cafe, table, payload }) {
-  const input = validateAndNormalizeOrderInput(cafe, payload);
-
-  // Fast-path idempotency check
-  const existing = await Order.findOne({
-    cafeId: cafe._id,
-    idempotencyKey: input.idempotencyKey,
-  }).select('+trackingTokenEncrypted +trackingTokenHash');
+  // Fast-path idempotency check. Runs before validation so a customer retrying after a dropped
+  // connection still gets their order back even if the cafe closed in the meantime.
+  const replayKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
+  const existing =
+    replayKey.length >= 8 &&
+    (await Order.findOne({
+      cafeId: cafe._id,
+      idempotencyKey: replayKey,
+    }).select('+trackingTokenEncrypted +trackingTokenHash'));
 
   if (existing) {
     const recoveredToken = recoverTrackingTokenForReplay(existing, {
       cafe,
       table,
-      idempotencyKey: input.idempotencyKey,
+      idempotencyKey: replayKey,
     });
     return {
       created: false,
@@ -349,6 +363,20 @@ export async function createPublicOrder({ cafe, table, payload }) {
       order: formatPublicOrderSummary(existing, cafe),
       trackingToken: recoveredToken,
     };
+  }
+
+  const input = validateAndNormalizeOrderInput(cafe, payload);
+
+  const unservedCount = await Order.countDocuments({
+    cafeId: cafe._id,
+    tableId: table._id,
+    status: { $in: UNSERVED_ORDER_STATUSES },
+  });
+  if (unservedCount >= MAX_UNSERVED_ORDERS_PER_TABLE) {
+    throw createOrderError(
+      'This table already has many open orders. Please ask a staff member to help.',
+      409
+    );
   }
 
   // Load menu items strictly scoped to this cafe
@@ -420,15 +448,10 @@ export async function createPublicOrder({ cafe, table, payload }) {
   const taxPaise = Math.round((subtotalPaise * taxRateBps) / 10000);
   const totalPaise = subtotalPaise + taxPaise;
 
-  let derivedNoteTag = input.noteTag;
-  let derivedNoteText = input.noteText;
-  if (!derivedNoteText) {
-    const firstInstruction = itemSnapshots.find((i) => i.specialInstructions)?.specialInstructions;
-    if (firstInstruction) {
-      derivedNoteTag = 'NOTE';
-      derivedNoteText = firstInstruction;
-    }
-  }
+  const { noteTag: derivedNoteTag, noteText: derivedNoteText } = deriveKitchenNote(
+    input,
+    itemSnapshots
+  );
 
   const { rawToken, tokenHash } = Order.generateTrackingTokenPair();
   const trackingTokenEncrypted = encryptTrackingToken(rawToken, {
@@ -490,43 +513,24 @@ export async function createPublicOrder({ cafe, table, payload }) {
         { session }
       );
 
-      // Bound the number of open orders per table (rounds are allowed, spam is not)
-      const openOrderCount = await Order.countDocuments(
-        {
-          cafeId: cafe._id,
-          tableId: table._id,
-          status: { $nin: TERMINAL_ORDER_STATUSES },
-        },
-        { session }
-      );
-
-      if (openOrderCount > MAX_OPEN_ORDERS_PER_TABLE) {
-        throw createOrderError(
-          `This table already has ${MAX_OPEN_ORDERS_PER_TABLE} open orders. Please ask a waiter for help.`,
-          409
-        );
-      }
-
-      // Mark the table Occupied; keep the existing activeOrderId (oldest open order) if present
-      const claimedTable = await Table.findOneAndUpdate(
+      // Guests at one table may order separately, so an existing open order never blocks a new one
+      const occupiedTable = await Table.findOneAndUpdate(
         { _id: table._id, cafeId: cafe._id },
-        [
-          {
-            $set: {
-              status: 'Occupied',
-              activeOrderId: { $ifNull: ['$activeOrderId', inserted._id] },
-            },
+        {
+          $set: {
+            status: 'Occupied',
+            activeOrderId: inserted._id,
           },
-        ],
+        },
         { new: true, session }
       );
 
-      if (!claimedTable) {
-        throw createOrderError('Table not found for this cafe.', 404);
+      if (!occupiedTable) {
+        throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
       }
 
       createdOrder = inserted;
-      updatedTableDoc = claimedTable;
+      updatedTableDoc = occupiedTable;
     });
   } catch (err) {
     // Re-check idempotency race if duplicate key was triggered concurrently
@@ -599,51 +603,4 @@ export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTr
   }
 
   return { cafe, order };
-}
-
-/**
- * Stores one-time guest feedback (1–5 rating + optional comment) for a served/completed order.
- * Authorization is the order's tracking token, same as public tracking.
- */
-export async function submitCustomerOrderFeedback({
-  cafeSlug,
-  orderNumber,
-  rawTrackingToken,
-  payload = {},
-}) {
-  const { cafe, order } = await verifyCustomerOrderTracking({
-    cafeSlug,
-    orderNumber,
-    rawTrackingToken,
-  });
-
-  const rating = Number(payload.rating);
-  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
-    throw createOrderError('Rating must be a whole number between 1 and 5.', 400);
-  }
-
-  const comment =
-    typeof payload.comment === 'string' ? payload.comment.trim().slice(0, 500) : '';
-
-  if (!FEEDBACK_ELIGIBLE_STATUSES.includes(order.status)) {
-    throw createOrderError('Feedback can be shared once your order has been served.', 409);
-  }
-
-  const updated = await Order.findOneAndUpdate(
-    { _id: order._id, cafeId: cafe._id, 'feedback.submittedAt': null },
-    {
-      $set: {
-        'feedback.rating': rating,
-        'feedback.comment': comment,
-        'feedback.submittedAt': new Date(),
-      },
-    },
-    { new: true }
-  );
-
-  if (!updated) {
-    throw createOrderError('Feedback has already been submitted for this order.', 409);
-  }
-
-  return { cafe, order: updated };
 }

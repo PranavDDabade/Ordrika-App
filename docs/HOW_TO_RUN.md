@@ -45,6 +45,7 @@ npm --prefix server install
    - `JWT_EXPIRES_IN=7d`
    - `TOKEN_ENCRYPTION_KEY=` (exact 64-character hex string)
    - `RAZORPAY_KEY_ID=` / `RAZORPAY_KEY_SECRET=` / `RAZORPAY_WEBHOOK_SECRET=` / `RAZORPAY_CURRENCY=INR`
+   - `UNPAID_ORDER_TTL_MINUTES=20` (optional, 5-720: unpaid online orders are cancelled after this many minutes)
 
 ### B. Isolated E2E Test Environment (Optional / Recommended for E2E Tests)
 1. **Frontend** — Copy `client/.env.test.example` to `client/.env.test`:
@@ -178,6 +179,7 @@ npm --prefix server run test:waiter
 npm --prefix server run test:admin
 npm --prefix server run test:platform
 npm --prefix server run test:socket
+npm --prefix server run test:experience
 ```
 
 ---

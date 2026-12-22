@@ -184,6 +184,18 @@ export function emitPaymentFailed({ cafeId, order, payment }) {
   safeEmitToRoom(getAdminRoom(cafeId), 'payment:failed', payload);
 }
 
+export function emitRefundUpdated({ cafeId, order }) {
+  const payload = {
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+    refundStatus: order.refundStatus,
+    paymentStatus: order.paymentStatus,
+    updatedAt: new Date().toISOString(),
+  };
+  safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'payment:refund_updated', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'payment:refund_updated', payload);
+}
+
 export function emitAssistanceCreated({ cafeId, request }) {
   const payload = {
     requestId: request._id.toString(),
@@ -216,6 +228,19 @@ export function emitAssistanceAcknowledged({ cafeId, request }) {
     'waiter:assistance_acknowledged',
     payload
   );
+}
+
+export function emitAssistanceResolved({ cafeId, request }) {
+  const payload = {
+    requestId: request._id.toString(),
+    tableNumber: request.tableNumber,
+    requestType: request.requestType || 'waiter_assistance',
+    status: request.status,
+    resolvedAt: new Date(request.resolvedAt || Date.now()).toISOString(),
+  };
+  safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_resolved', payload);
+  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_resolved', payload);
+  safeEmitToRoom(getTableRoom(cafeId, request.tableNumber), 'waiter:assistance_resolved', payload);
 }
 
 export function emitTableStatusUpdated({ cafeId, table }) {

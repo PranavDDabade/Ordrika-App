@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowRight, Plus } from 'lucide-react';
+import { AlertCircle, ArrowRight, Download, Plus } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import * as customerService from '../../../services/customerService.js';
 import { formatPaise } from '../../../utils/currency.js';
+import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
+import { downloadReceipt } from '../../../utils/receipt.js';
 import CustomerShell from '../components/CustomerShell.jsx';
+import OrderActions from '../components/OrderActions.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
 
@@ -110,6 +113,8 @@ export default function CustomerConfirmationPage() {
       ? 'Complete your payment and the kitchen will start right away.'
       : `We’ve sent it to the kitchen. We’ll bring it to ${tableLabel}.`;
 
+  const extraLine = describeRefund(order) || describeWait(order);
+
   const footer = (
     <div className="flex flex-col gap-2">
       {isDeclined ? (
@@ -163,6 +168,11 @@ export default function CustomerConfirmationPage() {
         <motion.div variants={listItem} className="flex flex-col gap-1.5">
           <h1 className="font-display font-semibold text-[32px] leading-[38px] text-text">{headline}</h1>
           <p className="font-sans text-[14px] leading-[22px] text-muted max-w-[320px]">{subline}</p>
+          {extraLine && (
+            <p className="font-sans font-semibold text-[14px] leading-[20px] text-text max-w-[320px]">
+              {extraLine}
+            </p>
+          )}
         </motion.div>
         <motion.div
           variants={listItem}
@@ -206,7 +216,17 @@ export default function CustomerConfirmationPage() {
           <span>Total</span>
           <span className="tabular">{formatPaise(order.totalPaise)}</span>
         </div>
+        <button
+          type="button"
+          onClick={() => downloadReceipt(order)}
+          className="self-start inline-flex items-center gap-1.5 font-sans font-semibold text-[13px] text-primary underline underline-offset-2"
+        >
+          <Download className="w-3.5 h-3.5" />
+          Download order summary
+        </button>
       </motion.section>
+
+      <OrderActions orderSession={activeOrderSession} />
 
       {refreshError && <p className="font-sans text-[12px] text-muted text-center">{refreshError}</p>}
     </CustomerShell>

@@ -1,7 +1,8 @@
 const CUSTOMER_SESSION_KEY = 'cafeflow_customer_qr_session';
 const CUSTOMER_CART_KEY = 'cafeflow_customer_cart';
-const CUSTOMER_ORDER_KEY = 'cafeflow_customer_active_order';
 const CUSTOMER_ORDERS_KEY = 'cafeflow_customer_orders';
+const CHECKOUT_DRAFT_KEY = 'cafeflow_customer_checkout_draft';
+const ORDER_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const MAX_STORED_ORDERS = 12;
 
 function safeGet(key) {
@@ -54,40 +55,40 @@ export function writeCustomerCart(scopeKey, entries) {
   safeSet(CUSTOMER_CART_KEY, { scopeKey, entries });
 }
 
-export function readActiveOrderSession() {
-  return safeGet(CUSTOMER_ORDER_KEY);
-}
-
-export function writeActiveOrderSession(orderSession) {
-  safeSet(CUSTOMER_ORDER_KEY, orderSession);
-}
-
-export function clearActiveOrderSession() {
-  safeSet(CUSTOMER_ORDER_KEY, null);
-}
-
 /**
- * Multi-round order sessions for this browser tab (newest first). Each entry is
- * { cafeSlug, orderNumber, trackingToken, order }. Migrates the legacy single-order key.
+ * Placed orders live in localStorage so that closing the tab does not lose them.
+ * Each one is forgotten 12 hours after it was placed.
  */
 export function readOrderSessions() {
-  const list = safeGet(CUSTOMER_ORDERS_KEY);
-  if (Array.isArray(list)) {
-    return list.filter((s) => s && s.cafeSlug && s.orderNumber && s.trackingToken);
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(CUSTOMER_ORDERS_KEY) || '[]');
+    if (!Array.isArray(stored)) return [];
+    return stored.filter(
+      (s) =>
+        s?.cafeSlug &&
+        s.orderNumber &&
+        s.trackingToken &&
+        Date.now() - Number(s.savedAt || 0) < ORDER_LIFETIME_MS
+    );
+  } catch {
+    return [];
   }
-  const legacy = safeGet(CUSTOMER_ORDER_KEY);
-  if (legacy?.cafeSlug && legacy?.orderNumber && legacy?.trackingToken) {
-    safeSet(CUSTOMER_ORDERS_KEY, [legacy]);
-    safeSet(CUSTOMER_ORDER_KEY, null);
-    return [legacy];
-  }
-  return [];
 }
 
-export function writeOrderSessions(list) {
-  if (!Array.isArray(list) || list.length === 0) {
-    safeSet(CUSTOMER_ORDERS_KEY, null);
-    return;
+export function writeOrderSessions(sessions) {
+  try {
+    const list = Array.isArray(sessions) ? sessions.slice(0, MAX_STORED_ORDERS) : [];
+    window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(list));
+  } catch {
+    // Private browsing can block storage; orders then last until the page is closed
   }
-  safeSet(CUSTOMER_ORDERS_KEY, list.slice(0, MAX_STORED_ORDERS));
+}
+
+/** Remembers the idempotency key across reloads, so a retry never creates a second order. */
+export function readCheckoutDraft() {
+  return safeGet(CHECKOUT_DRAFT_KEY);
+}
+
+export function writeCheckoutDraft(draft) {
+  safeSet(CHECKOUT_DRAFT_KEY, draft);
 }

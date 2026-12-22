@@ -132,6 +132,12 @@ const orderSchema = new Schema(
       type: Date,
       default: null,
     },
+    // Customer-facing refund progress for cancelled online orders
+    refundStatus: {
+      type: String,
+      enum: ['none', 'pending', 'processed', 'failed'],
+      default: 'none',
+    },
     latestPaymentId: {
       type: Schema.Types.ObjectId,
       ref: 'Payment',
@@ -192,20 +198,6 @@ const orderSchema = new Schema(
       required: [true, 'idempotencyKey is required'],
       trim: true,
     },
-    feedback: {
-      rating: {
-        type: Number,
-        min: 1,
-        max: 5,
-        default: null,
-        validate: {
-          validator: (v) => v === null || Number.isInteger(v),
-          message: 'feedback rating must be an integer',
-        },
-      },
-      comment: { type: String, trim: true, maxlength: 500, default: '' },
-      submittedAt: { type: Date, default: null },
-    },
   },
   {
     timestamps: true,
@@ -230,6 +222,9 @@ const orderSchema = new Schema(
 
 orderSchema.index({ cafeId: 1, orderNumber: 1 }, { unique: true });
 orderSchema.index({ cafeId: 1, status: 1, createdAt: -1 });
+orderSchema.index({ cafeId: 1, tableId: 1, status: 1 });
+orderSchema.index({ paymentMethod: 1, status: 1, createdAt: 1 });
+orderSchema.index({ cafeId: 1, 'timestampsByStatus.readyAt': -1 });
 orderSchema.index({ cafeId: 1, idempotencyKey: 1 }, { unique: true });
 orderSchema.index({ trackingTokenHash: 1 }, { unique: true });
 

@@ -101,6 +101,19 @@ export async function updateAdminOrderStatus(orderNumber, { status, reason } = {
   return res?.data || null;
 }
 
+export async function refundAdminOrder(orderNumber) {
+  const res = await apiClient.post(
+    `/admin/orders/${encodeURIComponent(String(orderNumber))}/refund`,
+    {}
+  );
+  return res?.data?.order || null;
+}
+
+export async function getAdminFeedback() {
+  const res = await apiClient.get('/admin/feedback');
+  return res?.data || null;
+}
+
 // ─── MENU ─────────────────────────────────────────────────────────────────────
 
 export async function getAdminMenu({ categoryId, availability, search, page, limit } = {}) {

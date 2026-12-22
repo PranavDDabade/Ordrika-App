@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { Bell, BellOff, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 
 export default function WaiterHeader({
@@ -7,6 +7,8 @@ export default function WaiterHeader({
   connectionState = 'connected',
   isRefreshing = false,
   onRefresh,
+  soundEnabled = true,
+  onToggleSound,
 }) {
   const { user } = useAuth();
   const teamLabel = user?.cafe?.name
@@ -37,6 +39,22 @@ export default function WaiterHeader({
             />
             <span>{connectionState === 'connected' ? 'Live' : 'Sync'}</span>
           </span>
+
+          {onToggleSound && (
+            <button
+              type="button"
+              onClick={onToggleSound}
+              aria-pressed={soundEnabled}
+              aria-label={soundEnabled ? 'Turn alert sound off' : 'Turn alert sound on'}
+              className="p-1 rounded-sm text-secondary hover:text-surface hover:bg-surface/10 transition-colors"
+            >
+              {soundEnabled ? (
+                <Bell className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <BellOff className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+            </button>
+          )}
 
           {onRefresh && (
             <button

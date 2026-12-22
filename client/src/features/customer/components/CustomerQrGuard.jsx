@@ -1,11 +1,22 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { QrCode, RefreshCw, ShieldAlert } from 'lucide-react';
+import { QrCode, ReceiptText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerShell from './CustomerShell.jsx';
 import SteamingCup from './SteamingCup.jsx';
 
 export default function CustomerQrGuard({ children }) {
-  const { qrStatus, qrError, revalidateQrSession } = useCustomerSession();
+  const { qrStatus, qrError, revalidateQrSession, orderSessions } = useCustomerSession();
+  const [isSlow, setIsSlow] = useState(false);
+
+  // A sleeping server can take a while to wake up, so say so instead of looking stuck
+  useEffect(() => {
+    if (qrStatus !== 'loading') return undefined;
+    setIsSlow(false);
+    const timer = window.setTimeout(() => setIsSlow(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [qrStatus]);
 
   if (qrStatus === 'valid') {
     return children;
@@ -23,7 +34,9 @@ export default function CustomerQrGuard({ children }) {
               Setting your table…
             </h1>
             <p className="font-sans text-[14px] leading-[22px] text-muted">
-              Fetching today’s menu, fresh from the kitchen.
+              {isSlow
+                ? 'The menu is starting up. This can take up to a minute the first time…'
+                : 'Fetching today’s menu, fresh from the kitchen.'}
             </p>
           </div>
           <div className="w-full flex flex-col gap-3 mt-4" aria-hidden="true">
@@ -104,6 +117,15 @@ export default function CustomerQrGuard({ children }) {
             <RefreshCw className="w-4 h-4" />
             Try again
           </motion.button>
+        )}
+        {orderSessions.length > 0 && (
+          <Link
+            to="/customer/order-tracking"
+            className="h-12 px-6 rounded-full bg-secondary text-primary font-sans font-semibold text-[14px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+          >
+            <ReceiptText className="w-4 h-4" />
+            Track your recent order
+          </Link>
         )}
       </div>
     </CustomerShell>

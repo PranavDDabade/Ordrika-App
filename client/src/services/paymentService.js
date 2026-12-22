@@ -125,6 +125,7 @@ export async function openRazorpayCheckout({
 
   return new Promise((resolve, reject) => {
     let settled = false;
+    let lastFailure = null;
 
     const rzp = new RazorpayCtor({
       key: keyId,
@@ -149,22 +150,19 @@ export async function openRazorpayCheckout({
         ondismiss() {
           if (settled) return;
           settled = true;
-          const err = new Error('Payment checkout was cancelled before completion.');
-          err.code = 'MODAL_DISMISSED';
+          const err = new Error(
+            lastFailure?.description || 'Payment checkout was cancelled before completion.'
+          );
+          err.code = lastFailure ? 'PAYMENT_FAILED' : 'MODAL_DISMISSED';
           reject(err);
         },
       },
     });
 
     rzp.on('payment.failed', (failure) => {
-      if (settled) return;
-      settled = true;
-      const err = new Error(
-        failure?.error?.description || 'Payment failed at Razorpay. You can retry payment.'
-      );
-      err.code = 'PAYMENT_FAILED';
-      err.details = failure?.error || null;
-      reject(err);
+      // The window stays open and the customer can try another method in it, so only remember
+      // the reason. The result is decided by the success handler or by closing the window.
+      lastFailure = failure?.error || {};
     });
 
     rzp.open();

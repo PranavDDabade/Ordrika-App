@@ -78,6 +78,8 @@ async function seed() {
         },
         preferences: {
           acceptNewOrders: true,
+          // The demo cafe must accept test orders at any time of day.
+          acceptOrdersOutsideHours: true,
           tableService: true,
           guestCheckout: true,
           kitchenAutoAccept: false,

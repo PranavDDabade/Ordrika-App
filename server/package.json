@@ -20,7 +20,8 @@
     "test:waiter": "node tests/waiter.test.js",
     "test:admin": "node tests/admin.test.js",
     "test:platform": "node tests/platform.test.js",
-    "test:socket": "node tests/socket.test.js"
+    "test:socket": "node tests/socket.test.js",
+    "test:experience": "node tests/experience.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

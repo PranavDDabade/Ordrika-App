@@ -83,6 +83,7 @@ before(async () => {
     name: 'Test Roast Cafe',
     slug: `test-roast-${ts}`,
     contactEmail: `hello-${ts}@testroast.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     location: 'Brooklyn, NY',
     address: '100 Test St',
     wifiName: 'TestRoastWiFi',
@@ -99,6 +100,7 @@ before(async () => {
     name: 'Other Cafe',
     slug: `other-cafe-${ts}`,
     contactEmail: `hello-${ts}@othercafe.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
   });
   createdCafeIds.push(otherCafe._id);
 
@@ -695,7 +697,7 @@ test('15. Idempotent token recovery: normal retry, wrong table (409), cross-cafe
   assert.ok(c1.data.data.trackingToken);
 });
 
-test('16. Concurrent rounds on one table: both orders succeed, table keeps oldest open order and re-points on close', async () => {
+test('16. Guests at one table can order separately, even at the same moment', async () => {
   const raceToken = crypto.randomBytes(24).toString('hex');
   const raceTable = await Table.create({
     cafeId: testCafe._id,
@@ -730,7 +732,8 @@ test('16. Concurrent rounds on one table: both orders succeed, table keeps oldes
     }),
   ]);
 
-  assert.deepEqual([r1.status, r2.status], [201, 201]);
+  const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+  assert.deepEqual(statuses, [201, 201]);
   assert.notEqual(r1.data.data.order.orderNumber, r2.data.data.order.orderNumber);
 
   const counterAfter = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
@@ -772,35 +775,7 @@ test('16. Concurrent rounds on one table: both orders succeed, table keeps oldes
   assert.equal(refreshedTable.activeOrderId, null);
 });
 
-test('16b. Open orders per table are capped', async () => {
-  const capToken = crypto.randomBytes(24).toString('hex');
-  await Table.create({
-    cafeId: testCafe._id,
-    number: '16B',
-    seats: 2,
-    area: 'Main floor',
-    status: 'Available',
-    qrTokenHash: Table.hashQrToken(capToken),
-  });
-
-  const statuses = [];
-  for (let i = 0; i < 7; i += 1) {
-    const res = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
-      method: 'POST',
-      body: {
-        qrToken: capToken,
-        idempotencyKey: `cap-${i}-${Date.now()}`,
-        paymentMethod: 'pay_at_counter',
-        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
-      },
-    });
-    statuses.push(res.status);
-  }
-
-  assert.deepEqual(statuses, [201, 201, 201, 201, 201, 201, 409]);
-});
-
-test('16c. Assistance request types and per-type pending guard', async () => {
+test('16b. Assistance request types and per-type pending guard', async () => {
   const bill = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
     method: 'POST',
     body: { qrToken: thirdTableQrToken, requestType: 'bill' },
@@ -832,70 +807,6 @@ test('16c. Assistance request types and per-type pending guard', async () => {
     status: 'pending',
   });
   assert.equal(storedWater.message, '2 glasses please');
-});
-
-test('16d. Guest feedback: only after serving, validated, once per order', async () => {
-  const feedbackToken = crypto.randomBytes(24).toString('hex');
-  await Table.create({
-    cafeId: testCafe._id,
-    number: '16D',
-    seats: 2,
-    area: 'Main floor',
-    status: 'Available',
-    qrTokenHash: Table.hashQrToken(feedbackToken),
-  });
-
-  const created = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
-    method: 'POST',
-    body: {
-      qrToken: feedbackToken,
-      idempotencyKey: `feedback-${Date.now()}`,
-      paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
-    },
-  });
-  assert.equal(created.status, 201);
-  const { orderNumber } = created.data.data.order;
-  const { trackingToken } = created.data.data;
-  assert.equal(created.data.data.order.canLeaveFeedback, false);
-  const path = `/api/public/${testCafe.slug}/orders/${orderNumber}/feedback`;
-  const auth = { Authorization: `Bearer ${trackingToken}` };
-
-  const tooEarly = await apiRequest(baseUrl, path, {
-    method: 'POST',
-    headers: auth,
-    body: { rating: 5 },
-  });
-  assert.equal(tooEarly.status, 409);
-
-  await Order.updateOne({ cafeId: testCafe._id, orderNumber }, { $set: { status: 'served' } });
-
-  const noAuth = await apiRequest(baseUrl, path, { method: 'POST', body: { rating: 5 } });
-  assert.equal(noAuth.status, 401);
-
-  const badRating = await apiRequest(baseUrl, path, {
-    method: 'POST',
-    headers: auth,
-    body: { rating: 9 },
-  });
-  assert.equal(badRating.status, 400);
-
-  const ok = await apiRequest(baseUrl, path, {
-    method: 'POST',
-    headers: auth,
-    body: { rating: 4, comment: '  Lovely latte  ' },
-  });
-  assert.equal(ok.status, 201);
-  assert.equal(ok.data.data.order.feedback.rating, 4);
-  assert.equal(ok.data.data.order.feedback.comment, 'Lovely latte');
-  assert.equal(ok.data.data.order.canLeaveFeedback, false);
-
-  const again = await apiRequest(baseUrl, path, {
-    method: 'POST',
-    headers: auth,
-    body: { rating: 1 },
-  });
-  assert.equal(again.status, 409);
 });
 
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {

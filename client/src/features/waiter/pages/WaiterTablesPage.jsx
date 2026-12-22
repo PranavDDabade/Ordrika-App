@@ -21,6 +21,11 @@ export default function WaiterTablesPage() {
     acknowledgingRequestId,
     refreshWorkspace,
     acknowledgeAssistance,
+    resolveAssistance,
+    clearingTableId,
+    clearTable,
+    soundEnabled,
+    toggleSound,
   } = useOutletContext();
 
   const visibleTables = useMemo(() => {
@@ -44,6 +49,8 @@ export default function WaiterTablesPage() {
         connectionState={connectionState}
         isRefreshing={isRefreshing}
         onRefresh={refreshWorkspace}
+        soundEnabled={soundEnabled}
+        onToggleSound={toggleSound}
       />
 
       <main className="flex-1 px-6 py-5 flex flex-col items-start gap-4">
@@ -67,6 +74,7 @@ export default function WaiterTablesPage() {
                 request={reqItem}
                 isAcknowledging={acknowledgingRequestId === reqItem.id}
                 onAcknowledge={acknowledgeAssistance}
+                onResolve={resolveAssistance}
               />
             ))}
           </div>
@@ -94,7 +102,13 @@ export default function WaiterTablesPage() {
             className="w-full grid grid-cols-2 gap-3"
           >
             {visibleTables.map((table, index) => (
-              <TableStatusCard key={table.id} table={table} index={index} />
+              <TableStatusCard
+                key={table.id}
+                table={table}
+                index={index}
+                isClearing={clearingTableId === table.id}
+                onClear={clearTable}
+              />
             ))}
           </section>
         )}

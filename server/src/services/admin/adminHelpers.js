@@ -137,17 +137,11 @@ export function formatAdminOrder(order) {
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     paidAt: order.paidAt || null,
+    refundStatus: order.refundStatus || 'none',
     status: order.status,
     statusReason: order.statusReason || '',
     noteTag: order.noteTag || null,
     noteText: order.noteText || '',
-    feedback: order.feedback?.submittedAt
-      ? {
-          rating: order.feedback.rating,
-          comment: order.feedback.comment || '',
-          submittedAt: order.feedback.submittedAt,
-        }
-      : null,
     timestampsByStatus: {
       receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
       acceptedAt: order.timestampsByStatus?.acceptedAt || null,

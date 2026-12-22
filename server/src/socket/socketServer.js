@@ -32,6 +32,8 @@ const PRIVILEGED_CLIENT_EVENTS = [
   'waiter:assistance_acknowledged',
   'payment:captured',
   'payment:failed',
+  'payment:refund_updated',
+  'waiter:assistance_resolved',
   'platform:cafe_status_updated',
 ];
 

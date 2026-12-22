@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
@@ -138,7 +139,7 @@ function CartContent() {
                   className={`w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card ${!isAvailable ? 'ring-1 ring-danger/40' : ''}`}
                 >
                   <Link to={`/customer/menu/${item.id}`} className="shrink-0 w-[72px] h-[72px] rounded-md overflow-hidden bg-secondary">
-                    <img src={item.image} alt="" className={`w-full h-full object-cover ${!isAvailable ? 'grayscale' : ''}`} />
+                    <MenuImage src={item.image} alt="" className={`w-full h-full object-cover ${!isAvailable ? 'grayscale' : ''}`} />
                   </Link>
                   <div className="flex-1 min-w-0 flex flex-col gap-1">
                     <div className="flex items-start gap-1.5">

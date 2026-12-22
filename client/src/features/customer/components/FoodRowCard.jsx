@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import DietMark from './DietMark.jsx';
 import QuantityStepper from './QuantityStepper.jsx';
 import { listItem, springSnappy } from './motion.js';
@@ -34,10 +35,10 @@ const FoodRowCard = forwardRef(function FoodRowCard(
         aria-label={`View details for ${item.name}`}
         className="relative shrink-0 w-[96px] h-[96px] rounded-md overflow-hidden bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
-        <motion.img
+        <MenuImage
+          as={motion.img}
           src={item.image}
           alt=""
-          loading="lazy"
           whileHover={{ scale: 1.06 }}
           transition={{ duration: 0.4 }}
           className={`w-full h-full object-cover ${isSoldOut ? 'grayscale' : ''}`}

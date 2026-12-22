@@ -7,6 +7,7 @@ import { getPublicMenuItem } from '../../../services/customerService.js';
 import { formatPaise } from '../../../utils/currency.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import DietMark from '../components/DietMark.jsx';
 import QuantityStepper from '../components/QuantityStepper.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
@@ -126,7 +127,9 @@ function FoodDetailsContent() {
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="relative w-full max-w-[440px] min-h-dvh bg-background flex flex-col">
         <div className="relative w-full aspect-[4/3] overflow-hidden bg-secondary">
-          <motion.img
+          <MenuImage
+            as={motion.img}
+            eager
             src={item.image}
             alt={item.name}
             initial={{ scale: 1.1 }}

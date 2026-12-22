@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import PageHeader from './PageHeader';
 import {
   createAdminCategory,
@@ -17,6 +18,10 @@ import { formatPaise } from '../../../utils/currency';
 import { resolveMenuImage } from '../../../utils/menuImageResolver';
 
 const IMAGE_PRESETS = [
+  {
+    label: 'No photo',
+    value: '',
+  },
   {
     label: 'Avocado toast',
     value: '/assets/images/dishes/avocado-toast.png',
@@ -176,7 +181,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
       priceRupees: paiseToRupeesInput(item.pricePaise),
       availability: item.availability,
       description: item.description || '',
-      imageUrl: item.imageUrl || IMAGE_PRESETS[0].value,
+      imageUrl: item.imageUrl || '',
       isPopular: Boolean(item.isPopular),
       dietType: item.dietType || '',
       addOns: serializeAddOns(item.addOns),
@@ -506,7 +511,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 transition={{ duration: 0.2, delay: Math.min(index, 8) * 0.03 }}
                 className="bg-surface rounded-lg p-4 flex flex-col gap-3"
               >
-                <img
+                <MenuImage
                   src={resolveMenuImage(item.imageUrl)}
                   alt={item.name}
                   className="w-full h-[144px] rounded-md object-cover block"

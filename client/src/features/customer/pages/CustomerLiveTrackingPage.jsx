@@ -1,15 +1,26 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
-import { AlertCircle, BellRing, CreditCard, Printer, RefreshCw, Utensils } from 'lucide-react';
+import {
+  AlertCircle,
+  BellRing,
+  CreditCard,
+  Download,
+  Printer,
+  RefreshCw,
+  Utensils,
+} from 'lucide-react';
 import {
   isOrderTerminal,
   useCustomerSession,
 } from '../../../context/CustomerSessionContext.jsx';
 import { formatPaise } from '../../../utils/currency.js';
+import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
+import { downloadReceipt } from '../../../utils/receipt.js';
+import OrderActions from '../components/OrderActions.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
-import OrderProgress, { stageIndexFor } from '../components/OrderProgress.jsx';
+import OrderProgress from '../components/OrderProgress.jsx';
 import FeedbackCard from '../components/FeedbackCard.jsx';
 import AssistanceSheet from '../components/AssistanceSheet.jsx';
 import SteamingCup from '../components/SteamingCup.jsx';
@@ -82,7 +93,7 @@ export default function CustomerLiveTrackingPage() {
     order?.paymentMethod === 'razorpay' && order?.paymentStatus !== 'Paid' && !isTerminal;
   const copy = STATUS_COPY[order?.status] || STATUS_COPY.new;
   const isCooking = ['accepted', 'preparing'].includes(order?.status);
-  const canRate = order && (order.canLeaveFeedback || order.feedback);
+  const extraLine = order ? describeRefund(order) || describeWait(order) : '';
   const canCallWaiter = qrStatus === 'valid';
 
   const footer = (
@@ -222,6 +233,15 @@ export default function CustomerLiveTrackingPage() {
                       ? 'The kitchen starts once your online payment is confirmed.'
                       : order?.statusReason || copy.body}
                 </p>
+                {extraLine && (
+                  <p
+                    className={`font-sans font-semibold text-[13px] leading-[19px] pt-1 ${
+                      isDeclined ? 'text-text' : 'text-surface'
+                    }`}
+                  >
+                    {extraLine}
+                  </p>
+                )}
               </div>
               {isDeclined ? (
                 <AlertCircle className="w-8 h-8 text-danger shrink-0" />
@@ -248,6 +268,10 @@ export default function CustomerLiveTrackingPage() {
             </motion.button>
           )}
 
+          <div className="print:hidden">
+            <OrderActions key={`actions-${order?.orderNumber}`} orderSession={activeOrderSession} />
+          </div>
+
           {assistanceNotice && (
             <motion.p
               key={assistanceNotice}
@@ -260,9 +284,9 @@ export default function CustomerLiveTrackingPage() {
             </motion.p>
           )}
 
-          {canRate && stageIndexFor(order.status) >= 4 && (
-            <div className="print:hidden">
-              <FeedbackCard session={activeOrderSession} />
+          {order && (
+            <div className="print:hidden empty:hidden">
+              <FeedbackCard key={order.orderNumber} session={activeOrderSession} />
             </div>
           )}
 
@@ -276,14 +300,24 @@ export default function CustomerLiveTrackingPage() {
                     {order.createdAt ? ` · ${new Date(order.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  aria-label="Print receipt"
-                  className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary print:hidden"
-                >
-                  <Printer className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5 print:hidden">
+                  <button
+                    type="button"
+                    onClick={() => downloadReceipt(order)}
+                    aria-label="Download order summary"
+                    className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    aria-label="Print receipt"
+                    className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
               <ul className="flex flex-col gap-2.5">
                 {(order.items || []).map((item, idx) => (

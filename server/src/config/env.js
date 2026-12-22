@@ -76,6 +76,15 @@ export function validateEnv() {
     );
   }
 
+  const unpaidOrderTtlMinutes = Number(process.env.UNPAID_ORDER_TTL_MINUTES || '20');
+  if (
+    !Number.isInteger(unpaidOrderTtlMinutes) ||
+    unpaidOrderTtlMinutes < 5 ||
+    unpaidOrderTtlMinutes > 720
+  ) {
+    throw new Error('Invalid UNPAID_ORDER_TTL_MINUTES. Must be a whole number from 5 to 720.');
+  }
+
   const isPlaceholder = (val) => !val || val.includes('replace_with_your');
   const razorpayConfigured = !isPlaceholder(razorpayKeyId) && !isPlaceholder(razorpayKeySecret);
   const razorpayWebhookConfigured = !isPlaceholder(razorpayWebhookSecret);
@@ -92,6 +101,7 @@ export function validateEnv() {
     razorpayKeySecret: isPlaceholder(razorpayKeySecret) ? '' : razorpayKeySecret,
     razorpayWebhookSecret: isPlaceholder(razorpayWebhookSecret) ? '' : razorpayWebhookSecret,
     razorpayCurrency,
+    unpaidOrderTtlMinutes,
     razorpayConfigured,
     razorpayWebhookConfigured,
   };

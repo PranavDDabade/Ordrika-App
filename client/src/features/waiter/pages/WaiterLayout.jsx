@@ -1,15 +1,17 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
 import WaiterBottomNav from '../components/WaiterBottomNav';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as waiterService from '../../../services/waiterService.js';
+import { playNotificationSound } from '../../../utils/notificationSound.js';
 
 const WAITER_SOCKET_EVENTS = [
   'waiter:ready_order_created',
   'waiter:order_served',
   'waiter:assistance_created',
   'waiter:assistance_acknowledged',
+  'waiter:assistance_resolved',
   'order:waiter_notified',
   'order:completed',
   'order:cancelled',
@@ -36,6 +38,9 @@ export default function WaiterLayout() {
 
   const [acknowledgingRequestId, setAcknowledgingRequestId] = useState(null);
   const [servingOrderNumber, setServingOrderNumber] = useState(null);
+  const [clearingTableId, setClearingTableId] = useState(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const knownAlertsRef = useRef(null);
 
   const loadWaiterWorkspace = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
@@ -66,6 +71,21 @@ export default function WaiterLayout() {
   useEffect(() => {
     loadWaiterWorkspace({ silent: false });
   }, [loadWaiterWorkspace]);
+
+  // Chime and vibrate for each new waiter call or ready order, but not for what was already there
+  useEffect(() => {
+    if (isLoading) return;
+    const alerts = [
+      ...assistanceRequests.filter((r) => !r.acknowledged).map((r) => `call-${r.id}`),
+      ...readyOrders.map((o) => `ready-${o.orderNumber}`),
+    ];
+    const known = knownAlertsRef.current;
+    knownAlertsRef.current = new Set(alerts);
+    if (known && soundEnabled && alerts.some((id) => !known.has(id))) {
+      playNotificationSound();
+      navigator.vibrate?.([200, 100, 200]);
+    }
+  }, [assistanceRequests, readyOrders, isLoading, soundEnabled]);
 
   const { connectionState } = useStaffSocket({
     events: WAITER_SOCKET_EVENTS,
@@ -107,6 +127,38 @@ export default function WaiterLayout() {
     [acknowledgingRequestId, loadWaiterWorkspace]
   );
 
+  const resolveAssistance = useCallback(
+    async (requestId) => {
+      setAcknowledgingRequestId(requestId);
+      setErrorMessage('');
+      try {
+        await waiterService.resolveWaiterAssistance(requestId);
+        await loadWaiterWorkspace({ silent: true });
+      } catch (err) {
+        setErrorMessage(err?.message || 'Could not close this request.');
+      } finally {
+        setAcknowledgingRequestId(null);
+      }
+    },
+    [loadWaiterWorkspace]
+  );
+
+  const clearTable = useCallback(
+    async (tableId, options) => {
+      setClearingTableId(tableId);
+      try {
+        await waiterService.clearWaiterTable(tableId, options);
+        await loadWaiterWorkspace({ silent: true });
+      } catch (err) {
+        await loadWaiterWorkspace({ silent: true });
+        setErrorMessage(err?.message || 'Could not clear this table.');
+      } finally {
+        setClearingTableId(null);
+      }
+    },
+    [loadWaiterWorkspace]
+  );
+
   const serveOrder = useCallback(
     async (orderNumber) => {
       const normalized = String(orderNumber || '').trim();
@@ -132,7 +184,6 @@ export default function WaiterLayout() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-
         {errorMessage && (
           <div
             role="alert"
@@ -165,6 +216,15 @@ export default function WaiterLayout() {
             servingOrderNumber,
             refreshWorkspace: () => loadWaiterWorkspace({ silent: false }),
             acknowledgeAssistance,
+            resolveAssistance,
+            clearingTableId,
+            clearTable,
+            soundEnabled,
+            toggleSound: () => {
+              // Playing it here also lets the browser allow sound for later alerts
+              if (!soundEnabled) playNotificationSound();
+              setSoundEnabled(!soundEnabled);
+            },
             serveOrder,
           }}
         />

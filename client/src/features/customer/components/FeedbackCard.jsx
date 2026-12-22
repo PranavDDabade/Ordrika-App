@@ -18,9 +18,9 @@ export default function FeedbackCard({ session }) {
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
 
-  if (!order) return null;
+  if (!order || !['served', 'completed'].includes(order.status)) return null;
 
-  const existing = order.feedback;
+  const alreadyRated = Boolean(order.feedbackSubmitted);
   const shown = hover || rating;
 
   const handleSubmit = async (e) => {
@@ -29,16 +29,30 @@ export default function FeedbackCard({ session }) {
     setStatus('submitting');
     setError('');
     try {
-      const updated = await submitOrderFeedback({
+      await submitOrderFeedback({
         cafeSlug: session.cafeSlug,
         orderNumber: session.orderNumber,
         trackingToken: session.trackingToken,
         rating,
-        comment,
+        comment: comment.trim(),
       });
-      if (updated) updateActiveOrderSnapshot(updated);
       setStatus('done');
+      updateActiveOrderSnapshot({
+        cafeSlug: session.cafeSlug,
+        orderNumber: session.orderNumber,
+        feedbackSubmitted: true,
+      });
     } catch (err) {
+      if (err?.status === 409) {
+        // Already rated from another tab or phone
+        setStatus('done');
+        updateActiveOrderSnapshot({
+          cafeSlug: session.cafeSlug,
+          orderNumber: session.orderNumber,
+          feedbackSubmitted: true,
+        });
+        return;
+      }
       setStatus('idle');
       setError(err?.message || 'Could not send feedback right now.');
     }
@@ -53,7 +67,7 @@ export default function FeedbackCard({ session }) {
       className="w-full bg-surface rounded-lg p-5 shadow-card"
     >
       <AnimatePresence mode="wait" initial={false}>
-        {existing || status === 'done' ? (
+        {alreadyRated || status === 'done' ? (
           <motion.div
             key="thanks"
             initial={{ opacity: 0, scale: 0.96 }}
@@ -66,7 +80,9 @@ export default function FeedbackCard({ session }) {
             <div className="flex flex-col">
               <p className="font-sans font-semibold text-[14px] text-text">Thanks for the feedback!</p>
               <p className="font-sans text-[12px] text-muted">
-                You rated this order {existing?.rating || rating} out of 5.
+                {rating
+                  ? `You rated this order ${rating} out of 5.`
+                  : 'Your rating has been passed on to the cafe team.'}
               </p>
             </div>
           </motion.div>

@@ -8,7 +8,11 @@ const SEEDED_DISH_IMAGE_MAP = Object.freeze({
   '/assets/images/dishes/harvest-bowl.png': harvestBowlImg,
 });
 
-export const FALLBACK_DISH_IMAGE = avocadoToastImg;
+// Neutral plate drawing. A photo of some other dish would mislead customers.
+const PLACEHOLDER_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" fill="#DCE9DF"/><g fill="none" stroke="#173F35" stroke-width="3" stroke-linecap="round" opacity=".55"><circle cx="60" cy="60" r="24"/><circle cx="60" cy="60" r="15"/><path d="M24 40v14m6-14v14m-3-14v40M94 40c-6 4-7 14-3 20h3zv40"/></g></svg>';
+
+export const FALLBACK_DISH_IMAGE = `data:image/svg+xml,${encodeURIComponent(PLACEHOLDER_SVG)}`;
 
 /**
  * Maps seeded backend dish image paths to bundled Vite assets, allows valid http(s)/data

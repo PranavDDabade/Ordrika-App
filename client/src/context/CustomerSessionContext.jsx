@@ -13,6 +13,17 @@ import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
 
 const CustomerSessionContext = createContext(null);
 
+const ORDER_STATUSES = [
+  'new',
+  'accepted',
+  'preparing',
+  'ready',
+  'served',
+  'completed',
+  'cancelled',
+  'rejected',
+];
+
 export const TERMINAL_ORDER_STATUSES = ['completed', 'cancelled', 'rejected'];
 
 export function isOrderTerminal(order) {
@@ -324,16 +335,17 @@ export function CustomerSessionProvider({ children }) {
         setFocusedOrderNumber(null);
         return;
       }
-      commitOrderSessions((prev) => [
-        nextSession,
-        ...prev.filter(
-          (s) =>
-            !(
-              s.cafeSlug === nextSession.cafeSlug &&
-              Number(s.orderNumber) === Number(nextSession.orderNumber)
-            )
-        ),
-      ]);
+      commitOrderSessions((prev) => {
+        const isSame = (s) =>
+          s.cafeSlug === nextSession.cafeSlug &&
+          Number(s.orderNumber) === Number(nextSession.orderNumber);
+        const existing = prev.find(isSame);
+        // savedAt drives the 12-hour expiry of orders kept on this phone
+        return [
+          { ...nextSession, savedAt: existing?.savedAt || Date.now() },
+          ...prev.filter((s) => !isSame(s)),
+        ];
+      });
       setFocusedOrderNumber(nextSession.orderNumber);
     },
     [commitOrderSessions, focusedOrderNumber]
@@ -351,7 +363,7 @@ export function CustomerSessionProvider({ children }) {
         prev.map((s) =>
           Number(s.orderNumber) === Number(orderDoc.orderNumber) &&
           (!orderDoc.cafeSlug || orderDoc.cafeSlug === s.cafeSlug)
-            ? { ...s, order: orderDoc }
+            ? { ...s, order: { ...s.order, ...orderDoc } }
             : s
         )
       );
@@ -412,9 +424,11 @@ export function CustomerSessionProvider({ children }) {
       if (target.order) {
         updateActiveOrderSnapshot({
           ...target.order,
-          ...(payload.status ? { status: payload.status } : {}),
+          // Payment events carry a payment status ("captured") in the same field
+          ...(ORDER_STATUSES.includes(payload.status) ? { status: payload.status } : {}),
           ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
           ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
+          ...(payload.refundStatus ? { refundStatus: payload.refundStatus } : {}),
         });
       }
       refreshOrder(target);
@@ -493,7 +507,17 @@ export function CustomerSessionProvider({ children }) {
     onOrderEvent: handleCustomerOrderSocketEvent,
     onPaymentEvent: handleCustomerOrderSocketEvent,
     onAssistanceAcknowledged: handleAssistanceAcknowledged,
+    onAssistanceResolved: (payload) => {
+      const type = payload?.requestType || 'waiter_assistance';
+      setAssistanceByType((prev) => ({ ...prev, [type]: 'idle' }));
+    },
     onReconnect: () => {
+      // An answer may have been missed while offline, so let the guest ask again
+      setAssistanceByType((prev) =>
+        Object.fromEntries(
+          Object.entries(prev).map(([type, state]) => [type, state === 'pending' ? 'idle' : state])
+        )
+      );
       if (qrStatus === 'valid' && qrCredentials?.cafeSlug) {
         refreshMenu(qrCredentials.cafeSlug);
       }
