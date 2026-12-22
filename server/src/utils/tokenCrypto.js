@@ -64,3 +64,36 @@ export function decryptTrackingToken(payload, context) {
   const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
   return decrypted.toString('utf8');
 }
+
+// ─── TABLE QR TOKENS ──────────────────────────────────────────────────────────
+// Table QR tokens are verified by SHA-256 hash, but admins also need to re-display
+// (and re-print) the *current* QR without rotating it. We therefore keep an
+// AES-256-GCM copy bound to the cafe + table so it cannot be moved to another table.
+
+function buildQrAad({ cafeId, tableId }) {
+  return Buffer.from(`table-qr:${String(cafeId)}:${String(tableId)}`, 'utf8');
+}
+
+export function encryptQrToken(rawToken, context) {
+  if (!rawToken || typeof rawToken !== 'string') {
+    throw new Error('Cannot encrypt empty QR token');
+  }
+  const iv = crypto.randomBytes(IV_BYTES);
+  const cipher = crypto.createCipheriv(ALGORITHM, getKeyBuffer(), iv);
+  cipher.setAAD(buildQrAad(context));
+  const encrypted = Buffer.concat([cipher.update(rawToken, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+  return `${VERSION_PREFIX}:${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptQrToken(payload, context) {
+  const parts = typeof payload === 'string' ? payload.split(':') : [];
+  if (parts.length !== 4 || parts[0] !== VERSION_PREFIX) {
+    throw new Error('Invalid encrypted QR token format');
+  }
+  const [, ivHex, tagHex, cipherHex] = parts;
+  const decipher = crypto.createDecipheriv(ALGORITHM, getKeyBuffer(), Buffer.from(ivHex, 'hex'));
+  decipher.setAAD(buildQrAad(context));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(cipherHex, 'hex')), decipher.final()]).toString('utf8');
+}

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
+import { encryptQrToken } from '../utils/tokenCrypto.js';
 
 const { Schema } = mongoose;
 
@@ -56,6 +57,13 @@ const tableSchema = new Schema(
       default: null,
       select: false,
     },
+    // AES-256-GCM copy of the current raw QR token so admins can re-show / re-print
+    // the same QR without rotating it. Never returned in JSON.
+    qrTokenEncrypted: {
+      type: String,
+      default: null,
+      select: false,
+    },
     qrConfig: {
       destinationPath: { type: String, trim: true, default: '' },
       printFormat: { type: String, trim: true, default: 'Table tent · A6' },
@@ -71,6 +79,7 @@ const tableSchema = new Schema(
     toJSON: {
       transform(_doc, ret) {
         delete ret.qrTokenHash;
+        delete ret.qrTokenEncrypted;
         delete ret.__v;
         return ret;
       },
@@ -78,6 +87,7 @@ const tableSchema = new Schema(
     toObject: {
       transform(_doc, ret) {
         delete ret.qrTokenHash;
+        delete ret.qrTokenEncrypted;
         delete ret.__v;
         return ret;
       },
@@ -95,6 +105,7 @@ tableSchema.statics.hashQrToken = function hashQrToken(rawToken) {
 tableSchema.methods.regenerateQrToken = function regenerateQrToken() {
   const rawToken = crypto.randomBytes(24).toString('hex');
   this.qrTokenHash = this.constructor.hashQrToken(rawToken);
+  this.qrTokenEncrypted = encryptQrToken(rawToken, { cafeId: this.cafeId, tableId: this._id });
   this.qrConfig.version = (this.qrConfig.version || 0) + 1;
   this.qrConfig.lastGeneratedAt = new Date();
   this.qrConfig.revokedAt = null;
@@ -103,6 +114,7 @@ tableSchema.methods.regenerateQrToken = function regenerateQrToken() {
 
 tableSchema.methods.revokeQrToken = function revokeQrToken() {
   this.qrTokenHash = null;
+  this.qrTokenEncrypted = null;
   this.qrConfig.revokedAt = new Date();
 };
 

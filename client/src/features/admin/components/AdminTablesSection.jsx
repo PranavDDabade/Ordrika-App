@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { RefreshCw, Trash2, X } from 'lucide-react';
+import { QrCode, RefreshCw, Trash2, X } from 'lucide-react';
 import PageHeader from './PageHeader';
+import TableQrModal from './TableQrModal';
 import {
   assignTableWaiter,
   createAdminTable,
@@ -28,6 +29,8 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [selectedTable, setSelectedTable] = useState(null);
+  const [qrTable, setQrTable] = useState(null);
+  const closeQrModal = useCallback(() => setQrTable(null), []);
   const [editDraft, setEditDraft] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -366,10 +369,11 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
                   {isAvailable ? (
                     <button
                       type="button"
-                      onClick={() => navigate('/admin/qr-codes')}
-                      className="bg-surface text-text rounded-md px-4 py-2 font-sans font-semibold text-[13px] leading-[18px] hover:bg-surface/90 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      onClick={() => setQrTable(table)}
+                      className="inline-flex items-center gap-1.5 bg-surface text-text rounded-md px-4 py-2 font-sans font-semibold text-[13px] leading-[18px] hover:bg-surface/90 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
-                      View QR
+                      <QrCode className="w-4 h-4" />
+                      Show QR
                     </button>
                   ) : (
                     <button
@@ -380,13 +384,26 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
                       View order
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => openManageTable(table)}
-                    className="px-2 py-1 rounded-sm font-sans text-[12px] text-muted hover:text-primary hover:underline"
-                  >
-                    Manage
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {!isAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => setQrTable(table)}
+                        aria-label={`Show QR for Table ${table.number}`}
+                        title="Show QR"
+                        className="p-1.5 rounded-sm text-muted hover:text-primary hover:bg-background transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <QrCode className="w-4 h-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openManageTable(table)}
+                      className="px-2 py-1 rounded-sm font-sans text-[12px] text-muted hover:text-primary hover:underline"
+                    >
+                      Manage
+                    </button>
+                  </div>
                 </div>
               </motion.article>
             );
@@ -750,6 +767,10 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
             </motion.div>
           </div>
         )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {qrTable && <TableQrModal table={qrTable} onClose={closeQrModal} />}
       </AnimatePresence>
     </>
   );

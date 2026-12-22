@@ -46,6 +46,7 @@ router.patch('/tables/:tableId/assignment', adminController.patchTableAssignment
 
 // QR Codes
 router.get('/qr-codes', adminController.getQrCodes);
+router.get('/tables/:tableId/qr-code', adminController.getTableQrCode);
 router.post('/tables/:tableId/qr-code/regenerate', adminController.postRegenerateQrCode);
 router.post('/tables/:tableId/qr-code/revoke', adminController.postRevokeQrCode);
 

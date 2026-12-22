@@ -696,6 +696,36 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
   const qrList = await apiRequest('/api/admin/qr-codes', { token: ownerAToken });
   assert.equal(qrList.status, 200);
   assert.equal(JSON.stringify(qrList.data).includes('qrTokenHash'), false);
+  assert.equal(JSON.stringify(qrList.data).includes('qrTokenEncrypted'), false);
+  const t10Row = qrList.data.data.qrCodes.find((r) => r.tableId === t10Id);
+  assert.equal(t10Row.canShow, true);
+  // Legacy table (hash only, no encrypted copy) cannot be re-shown until regenerated once
+  const legacyRow = qrList.data.data.qrCodes.find((r) => r.tableId === tableA1._id.toString());
+  assert.equal(legacyRow.canShow, false);
+  const legacyShow = await apiRequest(`/api/admin/tables/${tableA1._id.toString()}/qr-code`, {
+    token: ownerAToken,
+  });
+  assert.equal(legacyShow.status, 200);
+  assert.equal(legacyShow.data.data.customerQrUrl, null);
+
+  // Show QR returns the SAME working link every time (no rotation)
+  const show1 = await apiRequest(`/api/admin/tables/${t10Id}/qr-code`, { token: managerAToken });
+  const show2 = await apiRequest(`/api/admin/tables/${t10Id}/qr-code`, { token: ownerAToken });
+  assert.equal(show1.status, 200);
+  assert.ok(show1.data.data.qrToken);
+  assert.equal(show1.data.data.qrToken, show2.data.data.qrToken);
+  assert.equal(show1.data.data.customerQrUrl, show2.data.data.customerQrUrl);
+  assert.equal(show1.data.data.qr.version, show2.data.data.qr.version);
+  assert.equal(
+    (await apiRequest(`/api/public/${cafeA.slug}/welcome?token=${show1.data.data.qrToken}`)).status,
+    200
+  );
+  // Cross-cafe show blocked
+  assert.equal(
+    (await apiRequest(`/api/admin/tables/${tableB1._id.toString()}/qr-code`, { token: ownerAToken }))
+      .status,
+    404
+  );
 
   // Regenerate QR -> public welcome accepts new token, then second regeneration invalidates first!
   const regen1 = await apiRequest(`/api/admin/tables/${t10Id}/qr-code/regenerate`, {
@@ -724,6 +754,9 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
     (await apiRequest(`/api/public/${cafeA.slug}/welcome?token=${qr2}`)).status,
     200
   );
+  // After regenerate, Show QR returns the new token (not the old one)
+  const show3 = await apiRequest(`/api/admin/tables/${t10Id}/qr-code`, { token: ownerAToken });
+  assert.equal(show3.data.data.qrToken, qr2);
 
   // Revoke QR -> invalidates current QR
   const revokeRes = await apiRequest(`/api/admin/tables/${t10Id}/qr-code/revoke`, {
@@ -736,6 +769,9 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
     (await apiRequest(`/api/public/${cafeA.slug}/welcome?token=${qr2}`)).status,
     401
   );
+  assert.equal(revokeRes.data.data.qr.canShow, false);
+  const showRevoked = await apiRequest(`/api/admin/tables/${t10Id}/qr-code`, { token: ownerAToken });
+  assert.equal(showRevoked.data.data.qrToken, null);
 });
 
 test('7. Staff: invitations, role promotion guard, hidden tokens in list, cross-cafe blocked, manager restrictions, suspend revokes JWT', async () => {

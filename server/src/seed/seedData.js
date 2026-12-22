@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { getEnv } from '../config/env.js';
+import { encryptQrToken } from '../utils/tokenCrypto.js';
 import { connectDB, disconnectDB } from '../config/db.js';
 import { Cafe } from '../models/Cafe.js';
 import { User } from '../models/User.js';
@@ -362,6 +363,19 @@ async function seed() {
         },
       },
       { new: true, upsert: true, runValidators: true }
+    );
+    // Keep a re-showable copy of the seed token, only while it is still the table's
+    // current token (never overwrites a QR an admin regenerated later).
+    await Table.updateOne(
+      { _id: table._id, qrTokenHash, qrTokenEncrypted: null },
+      {
+        $set: {
+          qrTokenEncrypted: encryptQrToken(rawSeedQrToken, {
+            cafeId: cafe._id,
+            tableId: table._id,
+          }),
+        },
+      }
     );
     tablesByNumber[num] = table;
   }

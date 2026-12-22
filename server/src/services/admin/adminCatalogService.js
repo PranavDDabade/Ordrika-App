@@ -19,6 +19,7 @@ import {
   emitMenuUpdated,
   emitTableStatusUpdated,
 } from '../../socket/socketEvents.js';
+import { decryptQrToken, encryptQrToken } from '../../utils/tokenCrypto.js';
 
 const ITEM_AVAILABILITIES = ['Available', 'Sold out'];
 const CATEGORY_VISIBILITIES = ['Published', 'Hidden'];
@@ -710,9 +711,11 @@ export async function createAdminTable({ cafeId, workspaceName, user, body = {} 
       : null;
 
   const rawQrToken = crypto.randomBytes(24).toString('hex');
+  const newTableId = new mongoose.Types.ObjectId();
 
   try {
     const created = await Table.create({
+      _id: newTableId,
       cafeId: cafeObjectId,
       number,
       seats,
@@ -720,6 +723,7 @@ export async function createAdminTable({ cafeId, workspaceName, user, body = {} 
       status: 'Available',
       assignedWaiterId,
       qrTokenHash: Table.hashQrToken(rawQrToken),
+      qrTokenEncrypted: encryptQrToken(rawQrToken, { cafeId: cafeObjectId, tableId: newTableId }),
       qrConfig: {
         destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${number}`,
         lastGeneratedAt: new Date(),
@@ -925,18 +929,70 @@ function formatQrSummary(table, cafeSlug) {
     lastGeneratedAt: table.qrConfig?.lastGeneratedAt || null,
     revokedAt: table.qrConfig?.revokedAt || null,
     isRevoked: Boolean(table.qrConfig?.revokedAt) || !table.qrTokenHash,
+    // True when the current QR can be shown again without rotating it.
+    canShow: Boolean(table.qrTokenHash && table.qrTokenEncrypted && !table.qrConfig?.revokedAt),
   };
+}
+
+function buildCustomerQrUrl(cafeSlug, tableNumber, rawToken) {
+  return `/customer/welcome?cafe=${cafeSlug}&table=${tableNumber}&token=${rawToken}`;
 }
 
 export async function listAdminQrCodes({ cafeId }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
   const [cafe, tables] = await Promise.all([
     Cafe.findById(cafeObjectId).select('slug'),
-    Table.find({ cafeId: cafeObjectId }).select('+qrTokenHash').sort({ number: 1 }),
+    Table.find({ cafeId: cafeObjectId })
+      .select('+qrTokenHash +qrTokenEncrypted')
+      .sort({ number: 1 }),
   ]);
 
   return {
     qrCodes: tables.map((t) => formatQrSummary(t, cafe.slug)),
+  };
+}
+
+/**
+ * Returns the table's CURRENT QR link without rotating it, so printed QR codes keep
+ * working. Tables whose token predates encrypted storage (or revoked tables) report
+ * canShow=false and need one explicit regenerate.
+ */
+export async function getTableQrCode({ cafeId, tableId }) {
+  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const tableObjectId = toObjectId(tableId, 'tableId');
+
+  const [cafe, table] = await Promise.all([
+    Cafe.findById(cafeObjectId).select('slug'),
+    Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }).select(
+      '+qrTokenHash +qrTokenEncrypted'
+    ),
+  ]);
+
+  if (!table) {
+    throw createAdminError('Table not found.', 404);
+  }
+
+  const qr = formatQrSummary(table, cafe.slug);
+  if (!qr.canShow) {
+    return { qr, qrToken: null, customerQrUrl: null };
+  }
+
+  let rawToken;
+  try {
+    rawToken = decryptQrToken(table.qrTokenEncrypted, { cafeId: cafeObjectId, tableId: table._id });
+  } catch {
+    rawToken = null;
+  }
+
+  // Never hand out a link that would not pass public QR validation.
+  if (!rawToken || Table.hashQrToken(rawToken) !== table.qrTokenHash) {
+    return { qr: { ...qr, canShow: false }, qrToken: null, customerQrUrl: null };
+  }
+
+  return {
+    qr,
+    qrToken: rawToken,
+    customerQrUrl: buildCustomerQrUrl(cafe.slug, table.number, rawToken),
   };
 }
 
@@ -967,7 +1023,7 @@ export async function regenerateTableQrCode({ cafeId, workspaceName, user, table
     tableNumber: table.number,
   });
 
-  const customerQrUrl = `/customer/welcome?cafe=${cafe.slug}&table=${table.number}&token=${rawToken}`;
+  const customerQrUrl = buildCustomerQrUrl(cafe.slug, table.number, rawToken);
 
   return {
     qr: formatQrSummary(table, cafe.slug),

@@ -229,6 +229,14 @@ export async function getAdminQrCodes() {
   return res?.data?.qrCodes || [];
 }
 
+// Returns the table's CURRENT QR link without rotating it (printed QRs keep working).
+export async function getTableQrCode(tableId) {
+  const res = await apiClient.get(
+    `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}/qr-code`
+  );
+  return res?.data || null;
+}
+
 export async function regenerateTableQrCode(tableId) {
   const res = await apiClient.post(
     `/admin/tables/${encodeURIComponent(String(tableId || '').trim())}/qr-code/regenerate`,

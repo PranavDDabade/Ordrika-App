@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Download,
+  Eye,
   ExternalLink,
   Printer,
   QrCode,
@@ -9,9 +10,12 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import PageHeader from './PageHeader';
+import { readQrBaseOrigin, writeQrBaseOrigin } from './TableQrModal';
 import {
   getAdminQrCodes,
+  getTableQrCode,
   regenerateTableQrCode,
   revokeTableQrCode,
 } from '../../../services/adminService';
@@ -41,12 +45,9 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
   const cafeTitle = (user?.cafe?.name || 'CafeFlow').toUpperCase();
 
   const [qrRows, setQrRows] = useState([]);
-  const [selectedTableId, setSelectedTableId] = useState('');
-  const [baseOrigin, setBaseOrigin] = useState(() =>
-    typeof window !== 'undefined' && window.location?.origin
-      ? window.location.origin
-      : 'http://localhost:5173'
-  );
+  const [searchParams] = useSearchParams();
+  const [selectedTableId, setSelectedTableId] = useState(() => searchParams.get('table') || '');
+  const [baseOrigin, setBaseOrigin] = useState(readQrBaseOrigin);
   const [selectedColorHex, setSelectedColorHex] = useState(QR_FOREGROUND_COLORS[0].hex);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -54,8 +55,11 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
   const [actionError, setActionError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Transient one-time newly regenerated backend paths keyed by tableId (memory only; never persisted)
+  // Current customer QR paths keyed by tableId (memory only; never persisted)
   const [revealedPaths, setRevealedPaths] = useState({});
+  const [showingId, setShowingId] = useState(null);
+  const showAttemptedRef = useRef(new Set());
+  const previewRef = useRef(null);
   const [qrPreviewDataUrl, setQrPreviewDataUrl] = useState('');
   const [qrPreviewSvg, setQrPreviewSvg] = useState('');
   const [copiedId, setCopiedId] = useState(null);
@@ -93,6 +97,44 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
     () => qrRows.find((r) => r.tableId === selectedTableId) || qrRows[0] || null,
     [qrRows, selectedTableId]
   );
+
+  // Fetch the table's existing QR (no rotation). Safe to call repeatedly.
+  const showQr = useCallback(async (row, { scroll = false } = {}) => {
+    if (!row) return;
+    setSelectedTableId(row.tableId);
+    if (scroll && previewRef.current?.scrollIntoView) {
+      previewRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (!row.canShow) return;
+    showAttemptedRef.current.add(row.tableId);
+    setShowingId(row.tableId);
+    setActionError('');
+    try {
+      const res = await getTableQrCode(row.tableId);
+      if (res?.qr) {
+        setQrRows((prev) => prev.map((r) => (r.tableId === row.tableId ? res.qr : r)));
+      }
+      if (res?.customerQrUrl) {
+        setRevealedPaths((prev) => ({ ...prev, [row.tableId]: res.customerQrUrl }));
+      }
+    } catch (err) {
+      setActionError(err?.message || 'Unable to load this table QR code.');
+    } finally {
+      setShowingId((curr) => (curr === row.tableId ? null : curr));
+    }
+  }, []);
+
+  // Selecting a table shows its current QR automatically (once per table per visit).
+  useEffect(() => {
+    if (
+      selectedRow &&
+      selectedRow.canShow &&
+      !revealedPaths[selectedRow.tableId] &&
+      !showAttemptedRef.current.has(selectedRow.tableId)
+    ) {
+      showQr(selectedRow);
+    }
+  }, [selectedRow, revealedPaths, showQr]);
 
   const activeCustomerPath = selectedRow ? revealedPaths[selectedRow.tableId] || '' : '';
   const scannableUrl = useMemo(() => {
@@ -160,6 +202,7 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
           delete next[row.tableId];
           return next;
         });
+        showAttemptedRef.current.delete(row.tableId);
         setUpdatedMessage(`Table ${row.tableNumber} QR revoked`);
       }
       setConfirmAction(null);
@@ -285,7 +328,10 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
               <input
                 type="url"
                 value={baseOrigin}
-                onChange={(e) => setBaseOrigin(e.target.value)}
+                onChange={(e) => {
+                  setBaseOrigin(e.target.value);
+                  writeQrBaseOrigin(e.target.value);
+                }}
                 placeholder="https://your-cafe-domain.com"
                 className="w-full bg-transparent font-sans font-normal text-[13px] leading-[20px] text-text focus:outline-none"
               />
@@ -369,11 +415,20 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
                   </a>
                 </div>
               </div>
+            ) : showingId === selectedRow.tableId ? (
+              <p className="font-sans text-[12px] leading-[18px] text-muted">
+                Loading Table {selectedRow.tableNumber}&rsquo;s QR code…
+              </p>
+            ) : selectedRow.isRevoked ? (
+              <p className="font-sans text-[12px] leading-[18px] text-muted">
+                This table&rsquo;s QR is revoked. Click <strong>Generate QR</strong> to issue a new
+                one for Table {selectedRow.tableNumber}.
+              </p>
             ) : (
               <p className="font-sans text-[12px] leading-[18px] text-muted">
-                For security, active QR tokens are stored only as SHA-256 hashes on the server.
-                Click <strong>Generate scannable QR</strong> to create a fresh token and render
-                a downloadable PNG/SVG QR code for Table {selectedRow.tableNumber}.
+                This QR was created before re-showing was supported, so it can&rsquo;t be displayed
+                again. Click <strong>Generate QR</strong> once — after that you can show and
+                re-print it any time without changing it.
               </p>
             )}
 
@@ -387,9 +442,11 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
                 whileHover={{ scale: 1.02 }}
                 whileTap={{ scale: 0.97 }}
                 transition={{ duration: 0.14 }}
-                className="bg-primary text-surface rounded-md px-5 py-2.5 font-sans font-semibold text-[14px] leading-[20px] disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                className={`rounded-md px-5 py-2.5 font-sans font-semibold text-[14px] leading-[20px] disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                  selectedRow.canShow ? 'bg-background text-text' : 'bg-primary text-surface'
+                }`}
               >
-                {scannableUrl ? 'Regenerate QR' : 'Generate scannable QR'}
+                {selectedRow.canShow ? 'Regenerate QR' : 'Generate QR'}
               </motion.button>
 
               {!selectedRow.isRevoked && (
@@ -409,6 +466,7 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.22, delay: 0.05 }}
+            ref={previewRef}
             aria-label="Table QR code preview"
             className="bg-secondary rounded-lg p-8 flex flex-col items-center text-center gap-4"
           >
@@ -441,9 +499,15 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
                 />
               ) : (
                 <div className="w-[180px] h-[180px] flex flex-col items-center justify-center gap-2 px-3 text-muted">
-                  <QrCode className="w-10 h-10 text-primary/60" />
+                  <QrCode
+                    className={`w-10 h-10 text-primary/60 ${
+                      showingId === selectedRow.tableId ? 'animate-pulse' : ''
+                    }`}
+                  />
                   <span className="font-sans text-[12px] leading-[16px]">
-                    Click &ldquo;Generate scannable QR&rdquo; to mint &amp; preview real QR
+                    {showingId === selectedRow.tableId
+                      ? 'Loading QR…'
+                      : 'Click \u201cGenerate QR\u201d to create this table\u2019s QR'}
                   </span>
                 </div>
               )}
@@ -467,7 +531,7 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
             <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
               {qrPreviewDataUrl
                 ? 'Live ISO/IEC 18004 QR code — ready to scan with your phone camera'
-                : 'Previously printed QR tokens remain hashed on server until regenerated'}
+                : 'Showing a QR never changes it — printed codes keep working until you regenerate'}
             </p>
           </motion.section>
         </div>
@@ -520,17 +584,41 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
                 </span>
                 <span>{row.scansToday}</span>
                 <span>{formatDateLabel(row.lastGeneratedAt)}</span>
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedTableId(row.tableId);
-                      setConfirmAction({ type: 'regenerate', row });
-                    }}
-                    className="font-sans font-normal text-[13px] text-primary hover:underline"
-                  >
-                    Generate QR
-                  </button>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {row.canShow ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => showQr(row, { scroll: true })}
+                        disabled={showingId === row.tableId}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-secondary text-primary font-sans font-semibold text-[12px] hover:bg-primary hover:text-surface transition-colors disabled:opacity-60"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        {showingId === row.tableId ? 'Loading…' : 'Show QR'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTableId(row.tableId);
+                          setConfirmAction({ type: 'regenerate', row });
+                        }}
+                        className="font-sans font-normal text-[13px] text-muted hover:text-text hover:underline"
+                      >
+                        Regenerate
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTableId(row.tableId);
+                        setConfirmAction({ type: 'regenerate', row });
+                      }}
+                      className="font-sans font-normal text-[13px] text-primary hover:underline"
+                    >
+                      Generate QR
+                    </button>
+                  )}
                   {!row.isRevoked && (
                     <button
                       type="button"
@@ -571,7 +659,7 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
               <div className="flex items-center justify-between">
                 <h3 className="font-heading font-bold text-[18px] text-text">
                   {confirmAction.type === 'regenerate'
-                    ? `Generate new QR for Table ${confirmAction.row.tableNumber}?`
+                    ? `${confirmAction.row.canShow ? 'Replace' : 'Generate'} QR for Table ${confirmAction.row.tableNumber}?`
                     : `Revoke QR for Table ${confirmAction.row.tableNumber}?`}
                 </h3>
                 <button
@@ -585,7 +673,9 @@ export default function AdminQrCodesSection({ realtimeTick = 0 }) {
               </div>
               <p className="font-sans text-[13px] text-muted">
                 {confirmAction.type === 'regenerate'
-                  ? 'This creates a brand-new scannable QR token for this table and immediately invalidates any previously printed QR link.'
+                  ? confirmAction.row.canShow
+                    ? 'You only need this if the printed QR was lost or leaked. A new code is created and the currently printed QR stops working immediately — use “Show QR” to just view or re-print it.'
+                    : 'This creates a scannable QR for this table. Any older printed QR for this table stops working. After this you can show and re-print it any time without changing it.'
                   : 'Guests scanning this table QR will be blocked until you generate a new link.'}
               </p>
               <div className="flex items-center justify-end gap-2 pt-2">

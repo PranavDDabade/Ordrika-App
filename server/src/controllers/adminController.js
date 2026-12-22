@@ -186,6 +186,9 @@ export const patchTableAssignment = asyncHandler((req) =>
 export const getQrCodes = asyncHandler((req) =>
   adminService.listAdminQrCodes({ cafeId: req.cafeId })
 );
+export const getTableQrCode = asyncHandler((req) =>
+  adminService.getTableQrCode({ cafeId: req.cafeId, tableId: req.params.tableId })
+);
 export const postRegenerateQrCode = asyncHandler((req) =>
   adminService.regenerateTableQrCode({
     cafeId: req.cafeId,
