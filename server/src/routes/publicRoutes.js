@@ -7,6 +7,7 @@ import {
   placePublicOrder,
   trackPublicOrder,
   requestAssistance,
+  getPublicTableBill,
   createRazorpayOrderHandler,
   verifyRazorpayPaymentHandler,
   cancelOrder,
@@ -88,6 +89,7 @@ export function createPublicRoutes(
   router.post('/orders', orderLimiter, placePublicOrder);
   router.get('/orders/:orderNumber', trackingLimiter, trackPublicOrder);
   router.post('/assistance', assistanceLimiter, requestAssistance);
+  router.get('/bill', trackingLimiter, getPublicTableBill);
 
   router.post(
     '/orders/:orderNumber/payment/razorpay',

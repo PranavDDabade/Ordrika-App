@@ -74,6 +74,8 @@ const cafeSchema = new Schema(
       tableService: { type: Boolean, default: true },
       guestCheckout: { type: Boolean, default: true },
       requireCustomerDetails: { type: Boolean, default: false },
+      // false: guests order freely and pay once at the end of the meal (counter / waiter)
+      payBeforeCooking: { type: Boolean, default: false },
       kitchenAutoAccept: { type: Boolean, default: false },
       soundAlerts: { type: Boolean, default: true },
       dailySummary: { type: Boolean, default: true },

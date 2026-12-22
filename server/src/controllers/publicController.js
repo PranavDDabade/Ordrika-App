@@ -13,6 +13,7 @@ import {
 import {
   createPublicOrder,
   formatPublicOrderSummary,
+  getTableBill,
   verifyCustomerOrderTracking,
 } from '../services/orderService.js';
 import {
@@ -97,6 +98,7 @@ export async function getWelcome(req, res, next) {
             tableService: cafe.preferences?.tableService !== false,
             guestCheckout: cafe.preferences?.guestCheckout !== false,
             requireCustomerDetails: Boolean(cafe.preferences?.requireCustomerDetails),
+            payBeforeCooking: cafe.preferences?.payBeforeCooking === true,
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
           seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
@@ -291,6 +293,20 @@ export async function trackPublicOrder(req, res, next) {
         },
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * GET /api/public/:cafeSlug/bill
+ * The table's running bill for pay-after-meal dining. Authorized by the table QR token.
+ */
+export async function getPublicTableBill(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const bill = await getTableBill({ cafe, table });
+    return res.status(200).json({ ok: true, data: { bill } });
   } catch (err) {
     return next(err);
   }

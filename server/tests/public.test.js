@@ -809,6 +809,75 @@ test('16b. Assistance request types and per-type pending guard', async () => {
   assert.equal(storedWater.message, '2 glasses please');
 });
 
+test('16c. Table bill: shared unpaid counter orders, totals, no guest details', async () => {
+  const billToken = crypto.randomBytes(24).toString('hex');
+  await Table.create({
+    cafeId: testCafe._id,
+    number: '16C',
+    seats: 4,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(billToken),
+  });
+
+  const place = (suffix, quantity) =>
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: billToken,
+        idempotencyKey: `bill-${suffix}-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        customerName: 'Private Guest',
+        customerEmail: 'private.guest@example.com',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity }],
+      },
+    });
+
+  const first = await place('a', 1);
+  const second = await place('b', 2);
+  const cancelled = await place('c', 1);
+  const paid = await place('d', 1);
+  for (const res of [first, second, cancelled, paid]) assert.equal(res.status, 201);
+
+  await Order.updateOne(
+    { cafeId: testCafe._id, orderNumber: cancelled.data.data.order.orderNumber },
+    { $set: { status: 'cancelled' } }
+  );
+  await Order.updateOne(
+    { cafeId: testCafe._id, orderNumber: paid.data.data.order.orderNumber },
+    { $set: { paymentStatus: 'Paid' } }
+  );
+
+  const billRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/bill`, {
+    headers: { 'x-qr-token': billToken },
+  });
+  assert.equal(billRes.status, 200);
+  const { bill } = billRes.data.data;
+  assert.equal(bill.tableNumber, '16C');
+  assert.deepEqual(
+    bill.orders.map((o) => o.orderNumber),
+    [first.data.data.order.orderNumber, second.data.data.order.orderNumber]
+  );
+  assert.equal(
+    bill.totalPaise,
+    first.data.data.order.totalPaise + second.data.data.order.totalPaise
+  );
+  assert.equal(bill.subtotalPaise + bill.taxPaise, bill.totalPaise);
+  const raw = JSON.stringify(billRes.data);
+  assert.ok(!raw.includes('Private Guest') && !raw.includes('private.guest@example.com'));
+  assert.ok(!/trackingToken/i.test(raw));
+
+  const noToken = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/bill`);
+  assert.ok([401, 403, 404].includes(noToken.status));
+
+  // Pay-after-meal is the default; the welcome payload tells the app which flow to show
+  const welcome = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/welcome`, {
+    headers: { 'x-qr-token': billToken },
+  });
+  assert.equal(welcome.status, 200);
+  assert.equal(welcome.data.data.cafe.orderingPreferences.payBeforeCooking, false);
+});
+
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {
   const missing = await apiRequest(
     baseUrl,

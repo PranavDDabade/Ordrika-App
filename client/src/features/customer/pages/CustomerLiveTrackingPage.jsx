@@ -18,6 +18,7 @@ import { formatPaise } from '../../../utils/currency.js';
 import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
 import { downloadReceipt } from '../../../utils/receipt.js';
 import OrderActions from '../components/OrderActions.jsx';
+import BillLink from '../components/BillLink.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import OrderProgress from '../components/OrderProgress.jsx';
@@ -271,6 +272,8 @@ export default function CustomerLiveTrackingPage() {
           <div className="print:hidden">
             <OrderActions key={`actions-${order?.orderNumber}`} orderSession={activeOrderSession} />
           </div>
+
+          <BillLink className="print:hidden" />
 
           {assistanceNotice && (
             <motion.p

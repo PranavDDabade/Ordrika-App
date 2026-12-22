@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, CheckCircle2, CreditCard, Lock, RefreshCw, Store } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  CreditCard,
+  Lock,
+  Receipt,
+  RefreshCw,
+  Store,
+} from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import * as customerService from '../../../services/customerService.js';
 import * as paymentService from '../../../services/paymentService.js';
@@ -73,7 +81,10 @@ function CheckoutContent() {
   const [email, setEmail] = useState(savedGuest.email);
   const hasSavedDetails = Boolean(savedGuest.name || savedGuest.email);
   const [isEditingDetails, setIsEditingDetails] = useState(!hasSavedDetails);
-  const [paymentMethod, setPaymentMethod] = useState('razorpay');
+  const [chosenPaymentMethod, setPaymentMethod] = useState('razorpay');
+  // Pay-after-meal cafes: every order goes on the table's bill, settled once at the end
+  const payAfterMeal = cafe?.orderingPreferences?.payBeforeCooking !== true;
+  const paymentMethod = payAfterMeal ? 'pay_at_counter' : chosenPaymentMethod;
   const [noteText, setNoteText] = useState('');
   const [hasAllergy, setHasAllergy] = useState(false);
 
@@ -381,6 +392,8 @@ function CheckoutContent() {
           </>
         ) : pendingOrder ? (
           `Pay now · ${formatPaise(displayedTotalPaise)}`
+        ) : payAfterMeal ? (
+          `Send to kitchen · ${formatPaise(displayedTotalPaise)}`
         ) : paymentMethod === 'pay_at_counter' ? (
           `Place order · ${formatPaise(displayedTotalPaise)}`
         ) : (
@@ -611,6 +624,25 @@ function CheckoutContent() {
               </label>
             </section>
 
+            {payAfterMeal ? (
+              <section
+                aria-label="Payment"
+                className="w-full rounded-lg bg-secondary p-4 flex items-start gap-3"
+              >
+                <span className="w-10 h-10 shrink-0 rounded-full bg-primary text-surface flex items-center justify-center">
+                  <Receipt className="w-5 h-5" />
+                </span>
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-sans font-semibold text-[14px] leading-[20px] text-primary">
+                    Pay once, after your meal
+                  </span>
+                  <span className="font-sans text-[12px] leading-[18px] text-primary/80">
+                    Order as many times as you like. Everything goes on one bill for your table,
+                    which you settle at the counter or with your waiter.
+                  </span>
+                </span>
+              </section>
+            ) : (
             <section className="flex flex-col gap-2.5" aria-label="Payment method" role="radiogroup">
               <h2 className="font-display font-semibold text-[18px] text-text">Payment</h2>
               {paymentOptions.map(({ id, Icon, title, hint }) => {
@@ -660,6 +692,7 @@ function CheckoutContent() {
                 );
               })}
             </section>
+            )}
           </>
         )}
 
@@ -673,7 +706,9 @@ function CheckoutContent() {
             <span className="text-text tabular">{formatPaise(displayedTaxPaise)}</span>
           </div>
           <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
-            <span className="font-sans font-semibold text-[15px] text-text">Total to pay</span>
+            <span className="font-sans font-semibold text-[15px] text-text">
+              {payAfterMeal && !pendingOrder ? 'Added to your bill' : 'Total to pay'}
+            </span>
             <span className="font-display font-semibold text-[20px] text-text tabular">
               {formatPaise(displayedTotalPaise)}
             </span>

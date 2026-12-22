@@ -592,6 +592,7 @@ const ALLOWED_PREFERENCE_KEYS = [
   'tableService',
   'guestCheckout',
   'requireCustomerDetails',
+  'payBeforeCooking',
   'kitchenAutoAccept',
   'soundAlerts',
   'dailySummary',

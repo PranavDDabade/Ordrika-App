@@ -9,6 +9,7 @@ import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
 import { downloadReceipt } from '../../../utils/receipt.js';
 import CustomerShell from '../components/CustomerShell.jsx';
 import OrderActions from '../components/OrderActions.jsx';
+import BillLink from '../components/BillLink.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
 
@@ -227,6 +228,8 @@ export default function CustomerConfirmationPage() {
       </motion.section>
 
       <OrderActions orderSession={activeOrderSession} />
+
+      <BillLink />
 
       {refreshError && <p className="font-sans text-[12px] text-muted text-center">{refreshError}</p>}
     </CustomerShell>

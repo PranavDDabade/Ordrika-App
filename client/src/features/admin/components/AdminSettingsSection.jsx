@@ -60,6 +60,12 @@ const ORDERING_PREFERENCE_DEFS = [
     offText: 'Off · Optional guest name',
   },
   {
+    key: 'payBeforeCooking',
+    title: 'Pay before cooking',
+    onText: 'On · Guests choose a payment method with every order',
+    offText: 'Off · Guests order freely and settle one bill after the meal',
+  },
+  {
     key: 'kitchenAutoAccept',
     title: 'Kitchen auto-accept',
     onText: 'On · Paid/counter orders move straight to accepted',
@@ -92,6 +98,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     tableService: true,
     guestCheckout: true,
     requireCustomerDetails: false,
+    payBeforeCooking: false,
     kitchenAutoAccept: false,
     soundAlerts: true,
     dailySummary: true,
@@ -176,6 +183,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         tableService: Boolean(preferences.tableService),
         guestCheckout: Boolean(preferences.guestCheckout),
         requireCustomerDetails: Boolean(preferences.requireCustomerDetails),
+        payBeforeCooking: Boolean(preferences.payBeforeCooking),
         kitchenAutoAccept: Boolean(preferences.kitchenAutoAccept),
         soundAlerts: Boolean(preferences.soundAlerts),
         dailySummary: Boolean(preferences.dailySummary),

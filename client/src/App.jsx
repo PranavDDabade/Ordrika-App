@@ -12,6 +12,7 @@ import CustomerCartPage from './features/customer/pages/CustomerCartPage';
 import CustomerCheckoutPage from './features/customer/pages/CustomerCheckoutPage';
 import CustomerConfirmationPage from './features/customer/pages/CustomerConfirmationPage';
 import CustomerLiveTrackingPage from './features/customer/pages/CustomerLiveTrackingPage';
+import CustomerBillPage from './features/customer/pages/CustomerBillPage';
 
 // Staff, owner and platform areas load on demand so guests scanning a table QR
 // only download the customer ordering experience.
@@ -76,6 +77,7 @@ export default function App() {
               <Route path="/customer/checkout" element={<CustomerCheckoutPage />} />
               <Route path="/customer/order-confirmation" element={<CustomerConfirmationPage />} />
               <Route path="/customer/order-tracking" element={<CustomerLiveTrackingPage />} />
+              <Route path="/customer/bill" element={<CustomerBillPage />} />
 
               {/* Legacy short customer redirects */}
               <Route path="/welcome" element={<Navigate to="/customer/welcome" replace />} />

@@ -8,6 +8,7 @@ import CategoryBadges from '../components/CategoryBadges.jsx';
 import SeasonalPromoCard from '../components/SeasonalPromoCard.jsx';
 import FoodRowCard from '../components/FoodRowCard.jsx';
 import BottomCartBar from '../components/BottomCartBar.jsx';
+import BillLink from '../components/BillLink.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import DietMark, { DIET_FILTERS } from '../components/DietMark.jsx';
 import { stageIndexFor, ORDER_STAGES } from '../components/OrderProgress.jsx';
@@ -189,6 +190,8 @@ function MenuContent() {
               );
             })}
           </AnimatePresence>
+
+          <BillLink />
 
           {isClosed && (
             <div className="w-full rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text">

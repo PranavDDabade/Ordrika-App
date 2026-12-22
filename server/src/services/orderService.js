@@ -604,3 +604,47 @@ export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTr
 
   return { cafe, order };
 }
+
+// Orders older than this are treated as a previous sitting, not part of the current bill
+const TABLE_BILL_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * The running bill for a table: every counter order placed at it recently that is still
+ * unpaid and was not cancelled or rejected. Guests at one table share it, so it carries
+ * dishes and totals only (no names, emails or tracking tokens).
+ */
+export async function getTableBill({ cafe, table }) {
+  const orders = await Order.find({
+    cafeId: cafe._id,
+    tableId: table._id,
+    paymentMethod: 'pay_at_counter',
+    paymentStatus: 'Pending',
+    status: { $nin: ['cancelled', 'rejected'] },
+    createdAt: { $gte: new Date(Date.now() - TABLE_BILL_WINDOW_MS) },
+  })
+    .sort({ createdAt: 1, orderNumber: 1 })
+    .lean();
+
+  const sum = (field) => orders.reduce((total, order) => total + (order[field] || 0), 0);
+
+  return {
+    tableNumber: table.number,
+    orders: orders.map((order) => ({
+      orderNumber: order.orderNumber,
+      status: order.status,
+      createdAt: order.createdAt,
+      items: (order.items || []).map((item) => ({
+        name: item.nameSnapshot,
+        quantity: item.quantity,
+        selectedAddOns: (item.selectedAddOns || []).map((a) => ({ label: a.label })),
+        lineTotalPaise: item.lineTotalPaise,
+      })),
+      subtotalPaise: order.subtotalPaise,
+      taxPaise: order.taxPaise,
+      totalPaise: order.totalPaise,
+    })),
+    subtotalPaise: sum('subtotalPaise'),
+    taxPaise: sum('taxPaise'),
+    totalPaise: sum('totalPaise'),
+  };
+}

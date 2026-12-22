@@ -201,3 +201,18 @@ export async function requestWaiterAssistance({
     request: res?.data?.request || null,
   };
 }
+
+/**
+ * The table's running bill (every unpaid counter order placed at this table).
+ * Pay-after-meal dining: guests settle it at the counter or with their waiter.
+ */
+export async function getTableBill({ cafeSlug, qrToken }) {
+  const res = await apiClient.get(`/public/${normalizeSlug(cafeSlug)}/bill`, {
+    auth: false,
+    skipUnauthorizedHandler: true,
+    headers: {
+      'x-qr-token': String(qrToken || '').trim(),
+    },
+  });
+  return res?.data?.bill || null;
+}
