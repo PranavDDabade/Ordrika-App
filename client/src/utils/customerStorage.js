@@ -92,3 +92,34 @@ export function readCheckoutDraft() {
 export function writeCheckoutDraft(draft) {
   safeSet(CHECKOUT_DRAFT_KEY, draft);
 }
+
+const GUEST_DETAILS_KEY = 'cafeflow_guest_details';
+
+/**
+ * The guest's name and email from their last order, so repeat orders do not ask again.
+ * Kept in localStorage on this phone only; never sent anywhere except with an order.
+ */
+export function readGuestDetails() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(GUEST_DETAILS_KEY) || 'null');
+    if (!stored || typeof stored !== 'object') return { name: '', email: '' };
+    return {
+      name: typeof stored.name === 'string' ? stored.name.slice(0, 80) : '',
+      email: typeof stored.email === 'string' ? stored.email.slice(0, 160) : '',
+    };
+  } catch {
+    return { name: '', email: '' };
+  }
+}
+
+export function writeGuestDetails({ name = '', email = '' } = {}) {
+  try {
+    if (!name && !email) {
+      window.localStorage.removeItem(GUEST_DETAILS_KEY);
+      return;
+    }
+    window.localStorage.setItem(GUEST_DETAILS_KEY, JSON.stringify({ name, email }));
+  } catch {
+    // Storage can be blocked in private browsing; the guest simply types them again
+  }
+}

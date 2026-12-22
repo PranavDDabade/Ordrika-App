@@ -6,7 +6,12 @@ import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx'
 import * as customerService from '../../../services/customerService.js';
 import * as paymentService from '../../../services/paymentService.js';
 import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
-import { readCheckoutDraft, writeCheckoutDraft } from '../../../utils/customerStorage.js';
+import {
+  readCheckoutDraft,
+  readGuestDetails,
+  writeCheckoutDraft,
+  writeGuestDetails,
+} from '../../../utils/customerStorage.js';
 import { isAwaitingOnlinePayment } from '../../../utils/orderDisplay.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
@@ -62,8 +67,12 @@ function CheckoutContent() {
     Boolean(cafe?.orderingPreferences?.requireCustomerDetails) ||
     cafe?.orderingPreferences?.guestCheckout === false;
 
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  // Returning guests: reuse the details from their last order instead of asking again
+  const [savedGuest] = useState(() => readGuestDetails());
+  const [name, setName] = useState(savedGuest.name);
+  const [email, setEmail] = useState(savedGuest.email);
+  const hasSavedDetails = Boolean(savedGuest.name || savedGuest.email);
+  const [isEditingDetails, setIsEditingDetails] = useState(!hasSavedDetails);
   const [paymentMethod, setPaymentMethod] = useState('razorpay');
   const [noteText, setNoteText] = useState('');
   const [hasAllergy, setHasAllergy] = useState(false);
@@ -227,17 +236,23 @@ function CheckoutContent() {
     const trimmedName = name.trim();
     const trimmedEmail = email.trim();
 
+    // Problems with the details reopen the form, even when it was collapsed to saved details
+    const rejectDetails = (message) => {
+      setIsEditingDetails(true);
+      setErrorMessage(message);
+    };
+
     if (requireCustomerDetails) {
       if (!trimmedName) {
-        setErrorMessage('Please enter your name to place this order.');
+        rejectDetails('Please enter your name to place this order.');
         return;
       }
       if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setErrorMessage('Please enter a valid email address.');
+        rejectDetails('Please enter a valid email address.');
         return;
       }
     } else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      setErrorMessage('Please enter a valid email address or leave it blank.');
+      rejectDetails('Please enter a valid email address or leave it blank.');
       return;
     }
 
@@ -288,6 +303,7 @@ function CheckoutContent() {
       setPendingOrderNumber(createdSession.orderNumber);
       clearCart();
       writeCheckoutDraft(null);
+      writeGuestDetails({ name: trimmedName, email: trimmedEmail });
 
       // A retry can return an earlier order that was saved with the other payment method
       const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
@@ -483,8 +499,43 @@ function CheckoutContent() {
             <section className="flex flex-col gap-2.5" aria-label="Your details">
               <div className="flex items-baseline justify-between">
                 <h2 className="font-display font-semibold text-[18px] text-text">Your details</h2>
-                {!requireCustomerDetails && <span className="font-sans text-[12px] text-muted">Optional</span>}
+                {!requireCustomerDetails && isEditingDetails && (
+                  <span className="font-sans text-[12px] text-muted">Optional</span>
+                )}
               </div>
+              {!isEditingDetails ? (
+                <motion.div
+                  initial={{ opacity: 0, y: 4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  className="w-full bg-surface rounded-lg px-4 py-3 flex items-center gap-3 shadow-card"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-10 h-10 shrink-0 rounded-full bg-secondary text-primary flex items-center justify-center font-sans font-semibold text-[15px]"
+                  >
+                    {(name.trim() || email.trim() || '?').charAt(0).toUpperCase()}
+                  </span>
+                  <span className="flex-1 min-w-0 flex flex-col">
+                    <span className="font-sans font-semibold text-[14px] leading-[20px] text-text truncate">
+                      {name.trim() || 'Guest'}
+                    </span>
+                    {email.trim() && (
+                      <span className="font-sans text-[12px] leading-[17px] text-muted truncate">
+                        {email.trim()}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingDetails(true)}
+                    disabled={isSubmitting}
+                    className="shrink-0 px-3 py-1.5 rounded-full font-sans font-semibold text-[13px] text-primary hover:bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    Change
+                  </button>
+                </motion.div>
+              ) : (
+                <>
               <label className={fieldClass}>
                 <span className="font-sans text-[12px] text-muted">Name{requireCustomerDetails ? ' *' : ''}</span>
                 <input
@@ -514,6 +565,11 @@ function CheckoutContent() {
                   className={inputClass}
                 />
               </label>
+              <p className="font-sans text-[11px] leading-[16px] text-muted px-1">
+                Saved on this phone so you don’t have to type it again next time.
+              </p>
+                </>
+              )}
               <motion.label
                 whileTap={{ scale: 0.99 }}
                 className={`w-full rounded-lg p-4 flex items-start gap-3 cursor-pointer transition-colors ${
