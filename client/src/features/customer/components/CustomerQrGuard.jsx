@@ -1,10 +1,19 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { QrCode, RefreshCw, ShieldAlert } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar.jsx';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 
 export default function CustomerQrGuard({ children }) {
-  const { qrStatus, qrError, revalidateQrSession } = useCustomerSession();
+  const { qrStatus, qrError, revalidateQrSession, orderSessions } = useCustomerSession();
+  const [isSlow, setIsSlow] = useState(false);
+
+  useEffect(() => {
+    if (qrStatus !== 'loading') return undefined;
+    setIsSlow(false);
+    const timer = window.setTimeout(() => setIsSlow(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [qrStatus]);
 
   if (qrStatus === 'valid') {
     return children;
@@ -14,8 +23,7 @@ export default function CustomerQrGuard({ children }) {
     return (
       <div className="min-h-dvh w-full bg-background flex justify-center">
         <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <DeviceStatusBar />
-          <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
             <p className="font-sans font-normal text-[12px] leading-[18px] text-primary">
               CAFEFLOW
             </p>
@@ -27,7 +35,9 @@ export default function CustomerQrGuard({ children }) {
             <div className="w-full bg-surface rounded-lg p-5 flex items-center gap-3">
               <div className="w-10 h-10 rounded-full border-2 border-secondary border-t-primary animate-spin shrink-0" />
               <p className="font-sans text-[14px] leading-[22px] text-muted">
-                Connecting you to your table’s live menu…
+                {isSlow
+                  ? 'The menu is starting up. This can take up to a minute the first time…'
+                  : 'Connecting you to your table’s live menu…'}
               </p>
             </div>
             <div className="w-full bg-surface rounded-lg p-3 flex items-center gap-3">
@@ -64,9 +74,7 @@ export default function CustomerQrGuard({ children }) {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-primary">
             CAFEFLOW
           </p>
@@ -108,6 +116,15 @@ export default function CustomerQrGuard({ children }) {
               </button>
             )}
           </motion.section>
+
+          {orderSessions.length > 0 && (
+            <Link
+              to="/customer/order-tracking"
+              className="w-full bg-secondary text-primary rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center"
+            >
+              Track your recent order
+            </Link>
+          )}
         </main>
       </div>
     </div>

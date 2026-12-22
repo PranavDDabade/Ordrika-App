@@ -1,4 +1,5 @@
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import CallWaiterButton from './CallWaiterButton.jsx';
 
 export default function CafeHeader({ cafeName, tableLabel }) {
   const { cafe, table } = useCustomerSession();
@@ -18,6 +19,7 @@ export default function CafeHeader({ cafeName, tableLabel }) {
           What sounds good?
         </h1>
       </div>
+      <CallWaiterButton compact />
     </div>
   );
 }

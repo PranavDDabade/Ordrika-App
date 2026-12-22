@@ -83,6 +83,7 @@ before(async () => {
     name: 'Test Roast Cafe',
     slug: `test-roast-${ts}`,
     contactEmail: `hello-${ts}@testroast.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     location: 'Brooklyn, NY',
     address: '100 Test St',
     wifiName: 'TestRoastWiFi',
@@ -99,6 +100,7 @@ before(async () => {
     name: 'Other Cafe',
     slug: `other-cafe-${ts}`,
     contactEmail: `hello-${ts}@othercafe.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
   });
   createdCafeIds.push(otherCafe._id);
 
@@ -695,7 +697,7 @@ test('15. Idempotent token recovery: normal retry, wrong table (409), cross-cafe
   assert.ok(c1.data.data.trackingToken);
 });
 
-test('16. Concurrent active orders on one table: atomic lock returns 409 and rolls back Counter & Order', async () => {
+test('16. Guests at one table can order separately, even at the same moment', async () => {
   const raceToken = crypto.randomBytes(24).toString('hex');
   const raceTable = await Table.create({
     cafeId: testCafe._id,
@@ -731,21 +733,17 @@ test('16. Concurrent active orders on one table: atomic lock returns 409 and rol
   ]);
 
   const statuses = [r1.status, r2.status].sort((a, b) => a - b);
-  assert.deepEqual(statuses, [201, 409]);
+  assert.deepEqual(statuses, [201, 201]);
 
-  // Verify transaction rollback: exactly 1 Order created and Counter incremented by only 1
   const counterAfter = await Counter.findOne({ cafeId: testCafe._id, name: 'orderNumber' });
   const orderCountAfter = await Order.countDocuments({ cafeId: testCafe._id });
-  assert.equal(orderCountAfter, orderCountBefore + 1);
-  assert.equal(counterAfter.seq, counterBefore.seq + 1);
+  assert.equal(orderCountAfter, orderCountBefore + 2);
+  assert.equal(counterAfter.seq, counterBefore.seq + 2);
 
   const refreshedTable = await Table.findById(raceTable._id);
-  const winner = r1.status === 201 ? r1 : r2;
-  const winnerDb = await Order.findOne({
-    cafeId: testCafe._id,
-    orderNumber: winner.data.data.order.orderNumber,
-  });
-  assert.equal(refreshedTable.activeOrderId.toString(), winnerDb._id.toString());
+  const placed = await Order.find({ cafeId: testCafe._id, tableId: raceTable._id });
+  assert.notEqual(placed[0].orderNumber, placed[1].orderNumber);
+  assert.ok(placed.some((order) => order._id.equals(refreshedTable.activeOrderId)));
 });
 
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {

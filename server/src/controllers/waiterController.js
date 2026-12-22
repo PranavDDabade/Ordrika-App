@@ -7,6 +7,33 @@ import {
   acknowledgeWaiterAssistance,
   getWaiterStats,
 } from '../services/waiterService.js';
+import {
+  clearTable,
+  completeServedOrder,
+  resolveWaiterAssistance,
+} from '../services/orderLifecycleService.js';
+
+function waiterAction(run) {
+  return async (req, res, next) => {
+    try {
+      const data = await run({
+        ...req.params,
+        cafeId: req.cafeId,
+        cafeName: req.cafe?.name,
+        user: req.user,
+        body: req.body,
+        gatewayOptions: req.app.locals.gatewayOptions,
+      });
+      return res.status(200).json({ ok: true, data });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+export const patchCompleteWaiterOrder = waiterAction(completeServedOrder);
+export const postClearWaiterTable = waiterAction(clearTable);
+export const patchResolveWaiterAssistance = waiterAction(resolveWaiterAssistance);
 
 export async function getWaiterTables(req, res, next) {
   try {

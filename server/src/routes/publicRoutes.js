@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import {
   getWelcome,
@@ -8,8 +9,36 @@ import {
   requestAssistance,
   createRazorpayOrderHandler,
   verifyRazorpayPaymentHandler,
+  cancelOrder,
+  extractBearerToken,
+  refreshOrderPayment,
+  submitFeedback,
+  switchToCounterPayment,
 } from '../controllers/publicController.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
+import { extractQrToken } from '../services/qrService.js';
+
+/**
+ * Everyone on the cafe Wi-Fi shares one IP address, so limits are counted per table or per order.
+ * A high per-IP cap still stops floods that use random tokens.
+ */
+function limitPerToken({ getToken, ipMax, ...options }) {
+  const { windowMs, message } = options;
+  return [
+    createRateLimiter({ windowMs, message, max: ipMax }),
+    createRateLimiter({
+      keyGenerator: (req) => {
+        const token = String(getToken(req) || '');
+        return token
+          ? crypto.createHash('sha256').update(token).digest('hex')
+          : `ip:${req.ip || 'unknown'}`;
+      },
+      ...options,
+    }),
+  ];
+}
+
+const getTrackingToken = (req) => extractBearerToken(req.headers?.authorization);
 
 export function createPublicRoutes(
   rateLimitOverrides = {},
@@ -17,28 +46,36 @@ export function createPublicRoutes(
 ) {
   const router = Router({ mergeParams: true });
 
-  const orderLimiter = createRateLimiter({
+  const orderLimiter = limitPerToken({
+    getToken: extractQrToken,
+    ipMax: 400,
     windowMs: 15 * 60 * 1000,
     max: 30,
     message: 'Too many order attempts. Please wait a moment before submitting again.',
     ...(rateLimitOverrides.orders || {}),
   });
 
-  const trackingLimiter = createRateLimiter({
+  const trackingLimiter = limitPerToken({
+    getToken: getTrackingToken,
+    ipMax: 1500,
     windowMs: 60 * 1000,
     max: 60,
     message: 'Too many order tracking requests. Please slow down.',
     ...(rateLimitOverrides.tracking || {}),
   });
 
-  const assistanceLimiter = createRateLimiter({
+  const assistanceLimiter = limitPerToken({
+    getToken: extractQrToken,
+    ipMax: 200,
     windowMs: 10 * 60 * 1000,
     max: 15,
     message: 'Too many waiter assistance requests. Please wait before trying again.',
     ...(rateLimitOverrides.assistance || {}),
   });
 
-  const paymentLimiter = createRateLimiter({
+  const paymentLimiter = limitPerToken({
+    getToken: getTrackingToken,
+    ipMax: 600,
     windowMs: 15 * 60 * 1000,
     max: 40,
     message: 'Too many payment requests. Please wait a moment before trying again.',
@@ -62,6 +99,11 @@ export function createPublicRoutes(
     paymentLimiter,
     verifyRazorpayPaymentHandler({ razorpayGateway, razorpayConfig })
   );
+
+  router.post('/orders/:orderNumber/payment/refresh', paymentLimiter, refreshOrderPayment);
+  router.post('/orders/:orderNumber/payment/counter', paymentLimiter, switchToCounterPayment);
+  router.post('/orders/:orderNumber/cancel', paymentLimiter, cancelOrder);
+  router.post('/orders/:orderNumber/feedback', paymentLimiter, submitFeedback);
 
   return router;
 }

@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
-import welcomeCafeImg from '../../../assets/images/welcome-cafe.jpg';
+import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 
@@ -34,9 +33,7 @@ function WelcomeContent() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-5 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-5 flex flex-col items-start gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
             {`${cafeUpper}  /  ${tableUpper}`}
           </p>
@@ -83,7 +80,7 @@ function WelcomeContent() {
               <button
                 type="button"
                 onClick={handleCopyWifi}
-                aria-label={`Copy guest Wi-Fi password ${wifiName}`}
+                aria-label={`Copy guest Wi-Fi name ${wifiName}`}
                 className="text-muted hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
               >
                 {wifiCopied ? `Wi-Fi: ${wifiName} (Copied)` : `Wi-Fi: ${wifiName}`}

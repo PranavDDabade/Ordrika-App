@@ -16,6 +16,10 @@ router.get('/orders/stats', adminController.getOrderStats);
 router.get('/orders', adminController.getOrders);
 router.get('/orders/:orderNumber', adminController.getOrder);
 router.patch('/orders/:orderNumber/status', adminController.patchOrderStatus);
+router.post('/orders/:orderNumber/refund', adminController.postOrderRefund);
+
+// Customer feedback
+router.get('/feedback', adminController.getFeedback);
 
 // Menu
 router.get('/menu', adminController.getMenu);

@@ -19,19 +19,13 @@ export function useCustomerSocket({
   onOrderEvent,
   onPaymentEvent,
   onAssistanceAcknowledged,
+  onAssistanceResolved,
   onReconnect,
 }) {
   const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
   const [socketError, setSocketError] = useState('');
 
-  const handlersRef = useRef({
-    onMenuUpdated,
-    onCategoriesUpdated,
-    onOrderEvent,
-    onPaymentEvent,
-    onAssistanceAcknowledged,
-    onReconnect,
-  });
+  const handlersRef = useRef({});
 
   handlersRef.current = {
     onMenuUpdated,
@@ -39,6 +33,7 @@ export function useCustomerSocket({
     onOrderEvent,
     onPaymentEvent,
     onAssistanceAcknowledged,
+    onAssistanceResolved,
     onReconnect,
   };
 
@@ -106,6 +101,8 @@ export function useCustomerSocket({
     const handlePaymentEvent = (payload) => handlersRef.current.onPaymentEvent?.(payload);
     const handleAssistanceAck = (payload) =>
       handlersRef.current.onAssistanceAcknowledged?.(payload);
+    const handleAssistanceResolved = (payload) =>
+      handlersRef.current.onAssistanceResolved?.(payload);
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -122,8 +119,10 @@ export function useCustomerSocket({
 
     socket.on('payment:captured', handlePaymentEvent);
     socket.on('payment:failed', handlePaymentEvent);
+    socket.on('payment:refund_updated', handlePaymentEvent);
 
     socket.on('waiter:assistance_acknowledged', handleAssistanceAck);
+    socket.on('waiter:assistance_resolved', handleAssistanceResolved);
 
     if (socket.connected) {
       ensureSubscribed();
@@ -145,8 +144,10 @@ export function useCustomerSocket({
 
       socket.off('payment:captured', handlePaymentEvent);
       socket.off('payment:failed', handlePaymentEvent);
+      socket.off('payment:refund_updated', handlePaymentEvent);
 
       socket.off('waiter:assistance_acknowledged', handleAssistanceAck);
+      socket.off('waiter:assistance_resolved', handleAssistanceResolved);
     };
   }, [cafeSlug, qrToken, orderNumber, trackingToken, enabled]);
 

@@ -102,5 +102,22 @@ export function getRazorpayGateway(gatewayAdapter = null, configOverrides = {}) 
       const sdk = getDefaultSdkInstance(configOverrides);
       return sdk.payments.fetch(paymentId);
     },
+    async fetchOrderPayments(orderId) {
+      const sdk = getDefaultSdkInstance(configOverrides);
+      const result = await sdk.orders.fetchPayments(orderId);
+      return result?.items || [];
+    },
+    async capturePayment(paymentId, amount, currency) {
+      const sdk = getDefaultSdkInstance(configOverrides);
+      return sdk.payments.capture(paymentId, amount, currency);
+    },
+    async refundPayment(paymentId, { amount, notes }) {
+      const sdk = getDefaultSdkInstance(configOverrides);
+      return sdk.payments.refund(paymentId, { amount, speed: 'normal', notes });
+    },
+    async fetchRefund(paymentId, refundId) {
+      const sdk = getDefaultSdkInstance(configOverrides);
+      return sdk.payments.fetchRefund(paymentId, refundId);
+    },
   };
 }

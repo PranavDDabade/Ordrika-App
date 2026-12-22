@@ -1,4 +1,5 @@
 import { motion } from 'framer-motion';
+import OrderNote from '../../../shared/components/OrderNote.jsx';
 
 export default function ReadyOrderCard({
   order,
@@ -45,12 +46,7 @@ export default function ReadyOrderCard({
         ))}
       </ul>
 
-      {order.noteText && (
-        <p className="font-sans font-normal text-[12px] leading-[18px] text-danger">
-          {order.noteTag && <span className="font-semibold uppercase mr-1.5">{order.noteTag}</span>}
-          <span>{order.noteText}</span>
-        </p>
-      )}
+      <OrderNote tag={order.noteTag} text={order.noteText} />
 
       <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
         {order.readyLabel}

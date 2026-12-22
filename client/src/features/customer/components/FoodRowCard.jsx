@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Check } from 'lucide-react';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 
 export default function FoodRowCard({ item, index, quantityInCart = 0, onAdd }) {
@@ -25,7 +26,7 @@ export default function FoodRowCard({ item, index, quantityInCart = 0, onAdd }) 
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.22, delay: index * 0.04, ease: 'easeOut' }}
+      transition={{ duration: 0.22, delay: Math.min(index, 8) * 0.04, ease: 'easeOut' }}
       className={`w-full bg-surface rounded-lg p-3 flex items-start gap-3 min-h-[116px] shrink-0 ${
         isSoldOut ? 'opacity-75' : ''
       }`}
@@ -35,7 +36,7 @@ export default function FoodRowCard({ item, index, quantityInCart = 0, onAdd }) 
         aria-label={`View details for ${item.name}`}
         className="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
-        <img
+        <MenuImage
           src={item.image}
           alt={item.name}
           className="w-[88px] h-[88px] rounded-md object-cover block"

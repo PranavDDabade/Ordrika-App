@@ -9,6 +9,9 @@ import {
   getWaiterAssistance,
   patchAcknowledgeWaiterAssistance,
   getWaiterDashboardStats,
+  patchCompleteWaiterOrder,
+  patchResolveWaiterAssistance,
+  postClearWaiterTable,
 } from '../controllers/waiterController.js';
 
 const router = Router();
@@ -20,8 +23,11 @@ router.get('/tables', getWaiterTables);
 router.get('/ready-orders', getWaiterReadyOrders);
 router.get('/orders/:orderNumber', getWaiterOrder);
 router.patch('/orders/:orderNumber/serve', patchServeWaiterOrder);
+router.patch('/orders/:orderNumber/complete', patchCompleteWaiterOrder);
+router.post('/tables/:tableId/clear', postClearWaiterTable);
 router.get('/assistance', getWaiterAssistance);
 router.patch('/assistance/:requestId/acknowledge', patchAcknowledgeWaiterAssistance);
+router.patch('/assistance/:requestId/resolve', patchResolveWaiterAssistance);
 router.get('/stats', getWaiterDashboardStats);
 
 export default router;

@@ -30,9 +30,11 @@ const ADMIN_SOCKET_EVENTS = [
   'order:rejected',
   'payment:captured',
   'payment:failed',
+  'payment:refund_updated',
   'table:status_updated',
   'waiter:assistance_created',
   'waiter:assistance_acknowledged',
+  'waiter:assistance_resolved',
   'menu:updated',
   'categories:updated',
 ];

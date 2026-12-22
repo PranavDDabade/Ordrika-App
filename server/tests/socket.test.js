@@ -177,12 +177,14 @@ before(async () => {
     name: 'Socket Test Cafe A',
     slug: `sock-cafe-a-${ts}`,
     contactEmail: `sock-a-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     status: 'Active',
   });
   cafeB = await Cafe.create({
     name: 'Socket Test Cafe B',
     slug: `sock-cafe-b-${ts}`,
     contactEmail: `sock-b-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     status: 'Active',
   });
   createdCafeIds.push(cafeA._id, cafeB._id);
@@ -668,7 +670,12 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
   });
   assert.equal(availRes.status, 200);
 
-  // 33. Failed transaction (tableA3 already has the active Razorpay order from earlier -> new order on tableA3 rolls back 409 and emits 0 events!)
+  // 33. A transaction that fails half-way rolls back the order number and emits 0 events
+  const counterBefore = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
+  const originalFindOneAndUpdate = Table.findOneAndUpdate;
+  Table.findOneAndUpdate = () => {
+    throw new Error('Simulated failure inside the order transaction');
+  };
   const failRes = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
     method: 'POST',
     body: {
@@ -678,9 +685,12 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
       items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
     },
   });
-  assert.equal(failRes.status, 409);
+  Table.findOneAndUpdate = originalFindOneAndUpdate;
+  assert.equal(failRes.status, 500);
   await delay(150);
   assert.equal(failedTxEvents, 0);
+  const counterAfter = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
+  assert.equal(counterAfter.seq, counterBefore.seq);
 
   // 34. Lost concurrent status update emits exactly 1 event, not 2
   const oSock = await connectSocket({ auth: { token: ownerAToken } });

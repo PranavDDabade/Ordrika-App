@@ -44,11 +44,38 @@ function normalizeTimeToMinutes(timeStr) {
   return hours * 60 + minutes;
 }
 
+const PREVIOUS_WEEKDAY = Object.freeze({
+  Mon: 'Sun',
+  Tue: 'Mon',
+  Wed: 'Tue',
+  Thu: 'Wed',
+  Fri: 'Thu',
+  Sat: 'Fri',
+  Sun: 'Sat',
+});
+
+/**
+ * Parses the configured range for a weekday. Unreadable ranges return {} and are treated as open,
+ * so a typo in settings never silently stops a cafe from selling.
+ */
+function parseHoursRange(businessHours, weekday) {
+  const isWeekend = weekday === 'Sat' || weekday === 'Sun';
+  const raw = String((isWeekend ? businessHours?.weekend : businessHours?.weekday) || '').trim();
+  if (/^closed$/i.test(raw)) return { closed: true };
+
+  const segments = raw.split(/[–-]/);
+  if (segments.length !== 2) return {};
+  const openMin = normalizeTimeToMinutes(segments[0]);
+  const closeMin = normalizeTimeToMinutes(segments[1]);
+  if (openMin === null || closeMin === null) return {};
+  return { openMin, closeMin };
+}
+
 export function getCafeOpenState(cafe, now = new Date()) {
   const acceptingOrders = cafe.preferences?.acceptNewOrders !== false;
   const tz = resolveIanaTimezone(cafe.timezone);
 
-  let isWithinHours = acceptingOrders;
+  let isWithinHours = true;
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: tz,
@@ -63,23 +90,39 @@ export function getCafeOpenState(cafe, now = new Date()) {
     const minute = Number(parts.find((p) => p.type === 'minute')?.value || 0);
     const currentMinutes = (hour === 24 ? 0 : hour) * 60 + minute;
 
-    const isWeekend = weekday === 'Sat' || weekday === 'Sun';
-    const hoursRange = isWeekend ? cafe.businessHours?.weekend : cafe.businessHours?.weekday;
-    const segments = String(hoursRange || '').split(/[–-]/);
-    if (segments.length === 2) {
-      const openMin = normalizeTimeToMinutes(segments[0]);
-      const closeMin = normalizeTimeToMinutes(segments[1]);
-      if (openMin !== null && closeMin !== null) {
-        isWithinHours = currentMinutes >= openMin && currentMinutes <= closeMin;
-      }
+    const today = parseHoursRange(cafe.businessHours, weekday);
+    const yesterday = parseHoursRange(cafe.businessHours, PREVIOUS_WEEKDAY[weekday]);
+
+    if (today.closed) {
+      isWithinHours = false;
+    } else if (today.openMin !== undefined) {
+      const { openMin, closeMin } = today;
+      isWithinHours =
+        openMin <= closeMin
+          ? currentMinutes >= openMin && currentMinutes <= closeMin
+          : currentMinutes >= openMin; // closes after midnight
+    }
+
+    // Late-night cafes: still open from yesterday's shift (e.g. 6:00 pm – 2:00 am)
+    if (
+      yesterday.openMin !== undefined &&
+      yesterday.closeMin < yesterday.openMin &&
+      currentMinutes <= yesterday.closeMin
+    ) {
+      isWithinHours = true;
     }
   } catch {
-    isWithinHours = acceptingOrders;
+    isWithinHours = true;
   }
 
   return {
     isOpen: acceptingOrders && isWithinHours,
     acceptingOrders,
+    isWithinHours,
+    // Whether an order submitted right now would be accepted by the server
+    canOrder:
+      acceptingOrders &&
+      (isWithinHours || cafe.preferences?.acceptOrdersOutsideHours === true),
     openUntilLabel: cafe.openUntilLabel || '',
     businessHours: cafe.businessHours || { weekday: '', weekend: '' },
     timezone: cafe.timezone || '',

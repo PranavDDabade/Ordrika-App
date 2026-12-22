@@ -8,9 +8,17 @@ import {
   getAdminOrderDetails,
   getAdminOrders,
   getAdminOrderStats,
+  refundAdminOrder,
   updateAdminOrderStatus,
 } from '../../../services/adminService';
+import OrderNote from '../../../shared/components/OrderNote.jsx';
 import { formatPaise } from '../../../utils/currency';
+
+const REFUND_LABELS = {
+  pending: 'Refund in progress',
+  processed: 'Refunded',
+  failed: 'Refund failed',
+};
 
 function padTwo(num) {
   return String(num ?? 0).padStart(2, '0');
@@ -161,6 +169,31 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
       setUpdatingOrderNum(null);
     }
   };
+
+  const handleRetryRefund = async (orderNumber) => {
+    setUpdatingOrderNum(orderNumber);
+    setActionError('');
+    try {
+      const order = await refundAdminOrder(orderNumber);
+      setSelectedOrder(order);
+      if (order?.refundStatus === 'failed') {
+        setActionError('Razorpay did not accept the refund. Check your Razorpay balance and retry.');
+      }
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(err?.message || 'Unable to refund this order.');
+    } finally {
+      setUpdatingOrderNum(null);
+    }
+  };
+
+  const confirmOrder = confirmState
+    ? [selectedOrder, ...orders].find((o) => o?.orderNumber === confirmState.orderNumber)
+    : null;
+  const willRefund =
+    ['cancelled', 'rejected'].includes(confirmState?.nextStatus) &&
+    confirmOrder?.paymentMethod === 'razorpay' &&
+    confirmOrder?.paymentStatus === 'Paid';
 
   return (
     <>
@@ -382,6 +415,12 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                       <span>{formatPaise(order.totalPaise)}</span>
                       <span className="text-[11px] leading-[16px] text-muted">
                         {formatPaymentMethodLabel(order.paymentMethod)} · {order.paymentStatus}
+                        {['pending', 'failed'].includes(order.refundStatus) && (
+                          <span className="text-danger font-semibold">
+                            {' '}
+                            · {REFUND_LABELS[order.refundStatus]}
+                          </span>
+                        )}
                       </span>
                     </div>
                     <span>{formatOrderStatusLabel(order.status)}</span>
@@ -509,12 +548,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 ))}
               </ul>
 
-              {selectedOrder.noteText && (
-                <p className="font-sans text-[12px] leading-[18px] text-danger">
-                  {selectedOrder.noteTag ? `${selectedOrder.noteTag}: ` : ''}
-                  {selectedOrder.noteText}
-                </p>
-              )}
+              <OrderNote tag={selectedOrder.noteTag} text={selectedOrder.noteText} />
 
               {selectedOrder.statusReason && (
                 <p className="font-sans text-[12px] leading-[18px] text-muted">
@@ -538,6 +572,27 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                     {selectedOrder.paymentStatus}
                   </span>
                 </div>
+                {REFUND_LABELS[selectedOrder.refundStatus] && (
+                  <div className="flex items-center justify-between gap-2 text-muted">
+                    <span>Refund</span>
+                    <span className="flex items-center gap-2">
+                      <span className={selectedOrder.refundStatus === 'failed' ? 'text-danger' : ''}>
+                        {REFUND_LABELS[selectedOrder.refundStatus]}
+                      </span>
+                      {selectedOrder.refundStatus === 'failed' &&
+                        ['cancelled', 'rejected'].includes(selectedOrder.status) && (
+                          <button
+                            type="button"
+                            disabled={updatingOrderNum === selectedOrder.orderNumber}
+                            onClick={() => handleRetryRefund(selectedOrder.orderNumber)}
+                            className="px-3 py-1.5 rounded-md bg-primary text-surface font-semibold text-[12px] disabled:opacity-50"
+                          >
+                            Retry refund
+                          </button>
+                        )}
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between pt-1">
                   <span className="font-sans text-[14px] font-semibold text-text">Total</span>
                   <span className="font-heading font-bold text-[18px] text-text">
@@ -645,6 +700,12 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 {confirmState.nextStatus === 'completed'
                   ? 'This finalizes the served order and releases the table if no other active order occupies it.'
                   : 'This action cannot be undone and releases the table if this order currently occupies it.'}
+                {willRefund && (
+                  <strong className="block pt-2 text-text">
+                    {formatPaise(confirmOrder.totalPaise)} will be refunded to the customer through
+                    Razorpay.
+                  </strong>
+                )}
               </p>
 
               {(confirmState.nextStatus === 'cancelled' ||

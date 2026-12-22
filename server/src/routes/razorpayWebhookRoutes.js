@@ -1,13 +1,13 @@
 import express, { Router } from 'express';
 import { createRazorpayWebhookHandler } from '../controllers/razorpayWebhookController.js';
 
-export function createRazorpayWebhookRoutes({ razorpayConfig = {} } = {}) {
+export function createRazorpayWebhookRoutes({ razorpayGateway = null, razorpayConfig = {} } = {}) {
   const router = Router();
 
   router.post(
     '/',
     express.raw({ type: 'application/json', limit: '1mb' }),
-    createRazorpayWebhookHandler({ razorpayConfig })
+    createRazorpayWebhookHandler({ razorpayGateway, razorpayConfig })
   );
 
   return router;

@@ -70,6 +70,7 @@ const cafeSchema = new Schema(
     },
     preferences: {
       acceptNewOrders: { type: Boolean, default: true },
+      acceptOrdersOutsideHours: { type: Boolean, default: false },
       tableService: { type: Boolean, default: true },
       guestCheckout: { type: Boolean, default: true },
       requireCustomerDetails: { type: Boolean, default: false },

@@ -13,6 +13,7 @@ import {
 
 const TABLE_AREAS = ['Main floor', 'Patio'];
 const TABLE_STATUSES = ['Available', 'Occupied'];
+const ACKNOWLEDGED_VISIBLE_MS = 2 * 60 * 60 * 1000;
 const ASSISTANCE_STATUSES = ['pending', 'acknowledged', 'resolved'];
 
 function createWaiterError(message, statusCode) {
@@ -82,7 +83,7 @@ export function formatWaiterOrder(order) {
   };
 }
 
-function formatWaiterTable(table) {
+function formatWaiterTable(table, openOrders = []) {
   const activeOrder =
     table.activeOrderId && typeof table.activeOrderId === 'object' && table.activeOrderId.orderNumber
       ? table.activeOrderId
@@ -107,6 +108,15 @@ function formatWaiterTable(table) {
           createdAt: activeOrder.createdAt,
         }
       : null,
+    // Everything still open at this table; guests may have ordered separately
+    openOrders: openOrders.map((order) => ({
+      orderNumber: order.orderNumber,
+      status: order.status,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      totalPaise: order.totalPaise,
+      noteTag: order.noteTag || null,
+    })),
     assignedWaiter: formatWaiterUserRef(table.assignedWaiterId),
   };
 }
@@ -164,8 +174,21 @@ export async function listWaiterTables({ cafeId, query = {} }) {
     Table.countDocuments(filter),
   ]);
 
+  const openOrders = await Order.find({
+    cafeId: filter.cafeId,
+    tableId: { $in: tables.map((table) => table._id) },
+    status: { $nin: ['completed', 'cancelled', 'rejected'] },
+  })
+    .sort({ createdAt: 1 })
+    .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag');
+
   return {
-    tables: tables.map(formatWaiterTable),
+    tables: tables.map((table) =>
+      formatWaiterTable(
+        table,
+        openOrders.filter((order) => String(order.tableId) === String(table._id))
+      )
+    ),
     pagination: {
       page,
       limit,
@@ -324,13 +347,20 @@ export async function listWaiterAssistance({ cafeId, query = {} }) {
     }
     filter.status = status;
   } else {
-    // Active assistance requests by default
-    filter.status = { $in: ['pending', 'acknowledged'] };
+    // Active requests by default. Acknowledged ones drop off after a while so they can never
+    // crowd out new calls when nobody marks them as done.
+    filter.$or = [
+      { status: 'pending' },
+      {
+        status: 'acknowledged',
+        acknowledgedAt: { $gte: new Date(Date.now() - ACKNOWLEDGED_VISIBLE_MS) },
+      },
+    ];
   }
 
   const [requests, total] = await Promise.all([
     AssistanceRequest.find(filter)
-      .sort({ createdAt: 1 })
+      .sort({ status: -1, createdAt: 1 }) // "pending" sorts before "acknowledged"
       .skip(skip)
       .limit(limit)
       .populate('acknowledgedBy', '_id name status'),

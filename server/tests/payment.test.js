@@ -133,6 +133,7 @@ before(async () => {
     name: 'Payment Test Cafe A',
     slug: `pay-cafe-a-${ts}`,
     contactEmail: `pay-a-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     taxRateBps: 0,
   });
   createdCafeIds.push(cafeA._id);
@@ -141,6 +142,7 @@ before(async () => {
     name: 'Payment Test Cafe B',
     slug: `pay-cafe-b-${ts}`,
     contactEmail: `pay-b-${ts}@cafeflow.local`,
+    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
     taxRateBps: 0,
   });
   createdCafeIds.push(cafeB._id);

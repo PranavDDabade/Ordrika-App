@@ -1,8 +1,8 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Minus, Plus, ShoppingBag, Trash2 } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
@@ -33,9 +33,7 @@ function CartContent() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <div className="flex items-center gap-2 font-sans font-normal text-[12px] leading-[18px] text-text whitespace-pre">
             <Link
               to="/customer/menu"
@@ -125,7 +123,7 @@ function CartContent() {
                           to={`/customer/menu/${item.id}`}
                           className="shrink-0 rounded-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
-                          <img
+                          <MenuImage
                             src={item.image}
                             alt={item.name}
                             className="w-[72px] h-[72px] rounded-md object-cover block"

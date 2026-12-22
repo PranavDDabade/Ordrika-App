@@ -124,6 +124,20 @@ const paymentSchema = new Schema(
       min: 0,
       validate: integerValidator,
     },
+    // Refund request lifecycle ("none" until a refund is requested)
+    refundState: {
+      type: String,
+      enum: ['none', 'pending', 'processed', 'failed'],
+      default: 'none',
+    },
+    providerRefundId: { type: String, trim: true, default: null },
+    refundReason: { type: String, trim: true, default: '' },
+    refundError: { type: String, trim: true, default: '' },
+    refundAttempts: { type: Number, default: 0, min: 0 },
+    refundRequestedAt: { type: Date, default: null },
+    refundedAt: { type: Date, default: null },
+    // Last time the background sweeper asked Razorpay about this payment
+    lastCheckedAt: { type: Date, default: null },
     webhookEvents: {
       type: [webhookEventLogSchema],
       default: [],
@@ -148,6 +162,9 @@ const paymentSchema = new Schema(
 
 // Query payments per cafe and per order
 paymentSchema.index({ cafeId: 1, orderId: 1, createdAt: -1 });
+
+// Background refund follow-up
+paymentSchema.index({ refundState: 1, refundRequestedAt: 1 });
 
 // Ensure providerOrderId is unique when present
 paymentSchema.index(

@@ -1,6 +1,8 @@
 const CUSTOMER_SESSION_KEY = 'cafeflow_customer_qr_session';
 const CUSTOMER_CART_KEY = 'cafeflow_customer_cart';
-const CUSTOMER_ORDER_KEY = 'cafeflow_customer_active_order';
+const CUSTOMER_ORDERS_KEY = 'cafeflow_customer_orders';
+const CHECKOUT_DRAFT_KEY = 'cafeflow_customer_checkout_draft';
+const ORDER_LIFETIME_MS = 12 * 60 * 60 * 1000;
 
 function safeGet(key) {
   try {
@@ -52,14 +54,39 @@ export function writeCustomerCart(scopeKey, entries) {
   safeSet(CUSTOMER_CART_KEY, { scopeKey, entries });
 }
 
-export function readActiveOrderSession() {
-  return safeGet(CUSTOMER_ORDER_KEY);
+/**
+ * Placed orders live in localStorage so that closing the tab does not lose them.
+ * Each one is forgotten 12 hours after it was placed.
+ */
+export function readOrderSessions() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(CUSTOMER_ORDERS_KEY) || '[]');
+    if (!Array.isArray(stored)) return [];
+    return stored.filter(
+      (s) =>
+        s?.cafeSlug &&
+        s.orderNumber &&
+        s.trackingToken &&
+        Date.now() - Number(s.savedAt || 0) < ORDER_LIFETIME_MS
+    );
+  } catch {
+    return [];
+  }
 }
 
-export function writeActiveOrderSession(orderSession) {
-  safeSet(CUSTOMER_ORDER_KEY, orderSession);
+export function writeOrderSessions(sessions) {
+  try {
+    window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(sessions));
+  } catch {
+    // Private browsing can block storage; orders then last until the page is closed
+  }
 }
 
-export function clearActiveOrderSession() {
-  safeSet(CUSTOMER_ORDER_KEY, null);
+/** Remembers the idempotency key across reloads, so a retry never creates a second order. */
+export function readCheckoutDraft() {
+  return safeGet(CHECKOUT_DRAFT_KEY);
+}
+
+export function writeCheckoutDraft(draft) {
+  safeSet(CHECKOUT_DRAFT_KEY, draft);
 }

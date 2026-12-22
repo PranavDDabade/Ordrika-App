@@ -132,6 +132,12 @@ const orderSchema = new Schema(
       type: Date,
       default: null,
     },
+    // Customer-facing refund progress for cancelled online orders
+    refundStatus: {
+      type: String,
+      enum: ['none', 'pending', 'processed', 'failed'],
+      default: 'none',
+    },
     latestPaymentId: {
       type: Schema.Types.ObjectId,
       ref: 'Payment',
@@ -216,6 +222,9 @@ const orderSchema = new Schema(
 
 orderSchema.index({ cafeId: 1, orderNumber: 1 }, { unique: true });
 orderSchema.index({ cafeId: 1, status: 1, createdAt: -1 });
+orderSchema.index({ cafeId: 1, tableId: 1, status: 1 });
+orderSchema.index({ paymentMethod: 1, status: 1, createdAt: 1 });
+orderSchema.index({ cafeId: 1, 'timestampsByStatus.readyAt': -1 });
 orderSchema.index({ cafeId: 1, idempotencyKey: 1 }, { unique: true });
 orderSchema.index({ trackingTokenHash: 1 }, { unique: true });
 

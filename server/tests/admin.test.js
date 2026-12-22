@@ -472,10 +472,16 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
   const releasedT1 = await Table.findById(tableA1._id);
-  assert.equal(releasedT1.status, 'Available');
-  assert.equal(releasedT1.activeOrderId, null);
+  // Other guests at this table still have open orders, so it is handed to the newest of them
+  const stillOpen = await Order.find({
+    tableId: tableA1._id,
+    status: { $nin: ['completed', 'cancelled', 'rejected'] },
+  }).sort({ createdAt: -1 });
+  assert.ok(stillOpen.length > 0);
+  assert.equal(releasedT1.status, 'Occupied');
+  assert.equal(String(releasedT1.activeOrderId), String(stillOpen[0]._id));
 
-  // Rejecting #6002 (preparing -> cancelled requires reason, never auto-refunds Razorpay)
+  // Cancelling #6002 requires a reason. It has no Razorpay payment record, so nothing is refunded.
   const missingReason = await apiRequest('/api/admin/orders/6002/status', {
     method: 'PATCH',
     token: ownerAToken,
@@ -490,7 +496,7 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   });
   assert.equal(cancelledRes.status, 200);
   assert.equal(cancelledRes.data.data.order.status, 'cancelled');
-  assert.equal(cancelledRes.data.data.order.paymentStatus, 'Paid'); // Not auto-refunded!
+  assert.equal(cancelledRes.data.data.order.paymentStatus, 'Paid');
 });
 
 test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, referenced deletion guard, historical snapshots preserved', async () => {

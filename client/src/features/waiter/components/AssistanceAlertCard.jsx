@@ -5,6 +5,7 @@ export default function AssistanceAlertCard({
   request,
   isAcknowledging = false,
   onAcknowledge,
+  onResolve,
 }) {
   return (
     <motion.section
@@ -27,20 +28,20 @@ export default function AssistanceAlertCard({
 
       <motion.button
         type="button"
-        onClick={() => onAcknowledge(request.id)}
-        disabled={request.acknowledged || isAcknowledging}
-        whileHover={{ scale: request.acknowledged || isAcknowledging ? 1 : 1.02 }}
-        whileTap={{ scale: request.acknowledged || isAcknowledging ? 1 : 0.97 }}
+        onClick={() => (request.acknowledged ? onResolve : onAcknowledge)(request.id)}
+        disabled={isAcknowledging}
+        whileHover={{ scale: isAcknowledging ? 1 : 1.02 }}
+        whileTap={{ scale: isAcknowledging ? 1 : 0.97 }}
         transition={{ duration: 0.14 }}
         className="mt-1 bg-surface text-primary rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] inline-flex items-center gap-1.5 disabled:opacity-75 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
       >
-        {request.acknowledged ? (
+        {isAcknowledging ? (
+          <span>Saving…</span>
+        ) : request.acknowledged ? (
           <>
             <Check className="w-4 h-4" />
-            <span>Acknowledged</span>
+            <span>Done</span>
           </>
-        ) : isAcknowledging ? (
-          <span>Acknowledging…</span>
         ) : (
           <span>Acknowledge request</span>
         )}

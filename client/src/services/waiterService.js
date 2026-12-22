@@ -45,6 +45,7 @@ export function normalizeWaiterTable(table) {
     status: table.status || 'Available',
     activeOrderNumber,
     activeOrder,
+    openOrders: Array.isArray(table.openOrders) ? table.openOrders : [],
     assignedWaiter: table.assignedWaiter || null,
     detail,
   };
@@ -171,6 +172,18 @@ export async function acknowledgeWaiterAssistance(requestId) {
     {}
   );
   return normalizeAssistanceRequest(res?.data?.request);
+}
+
+export async function resolveWaiterAssistance(requestId) {
+  await apiClient.patch(`/waiter/assistance/${encodeURIComponent(requestId)}/resolve`, {});
+}
+
+/** Completes served orders, closes waiter calls and frees the table. */
+export async function clearWaiterTable(tableId, { paymentCollected = false } = {}) {
+  const res = await apiClient.post(`/waiter/tables/${encodeURIComponent(tableId)}/clear`, {
+    paymentCollected,
+  });
+  return res?.data || null;
 }
 
 export async function getWaiterStats() {

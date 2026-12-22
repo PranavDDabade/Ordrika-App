@@ -137,6 +137,7 @@ export function formatAdminOrder(order) {
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     paidAt: order.paidAt || null,
+    refundStatus: order.refundStatus || 'none',
     status: order.status,
     statusReason: order.statusReason || '',
     noteTag: order.noteTag || null,

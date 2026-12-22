@@ -1,4 +1,5 @@
 import * as adminService from '../services/adminService.js';
+import { getAdminFeedback } from '../services/feedbackService.js';
 
 function asyncHandler(fn, statusCode = 200) {
   return async (req, res, next) => {
@@ -37,8 +38,21 @@ export const patchOrderStatus = asyncHandler((req) =>
     user: req.user,
     orderNumber: req.params.orderNumber,
     body: req.body,
+    ...req.app.locals.gatewayOptions,
   })
 );
+export const postOrderRefund = asyncHandler((req) =>
+  adminService.retryAdminOrderRefund({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    orderNumber: req.params.orderNumber,
+    ...req.app.locals.gatewayOptions,
+  })
+);
+
+// Customer feedback
+export const getFeedback = asyncHandler((req) => getAdminFeedback({ cafeId: req.cafeId }));
 
 // Menu
 export const getMenu = asyncHandler((req) =>

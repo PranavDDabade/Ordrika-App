@@ -19,6 +19,14 @@ import {
   createRazorpayOrderForCustomer,
   verifyRazorpayCheckoutPayment,
 } from '../services/paymentService.js';
+import {
+  cancelCustomerOrder,
+  refreshCustomerPayment,
+  switchOrderToCounter,
+} from '../services/orderLifecycleService.js';
+import { submitOrderFeedback } from '../services/feedbackService.js';
+import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
+import { Feedback } from '../models/Feedback.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
 
 function createHttpError(message, statusCode) {
@@ -136,6 +144,8 @@ export async function getPublicMenu(req, res, next) {
           slug: cafe.slug,
           openState: getCafeOpenState(cafe),
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
+          tableService: cafe.preferences?.tableService !== false,
+          estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),
         },
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
         categories: categories.map((c) => ({
@@ -225,7 +235,30 @@ export async function placePublicOrder(req, res, next) {
   }
 }
 
-function extractBearerToken(authHeader) {
+/** Wraps an action the customer performs on their own order using the tracking token. */
+function customerOrderAction(run) {
+  return async (req, res, next) => {
+    try {
+      const data = await run({
+        cafeSlug: req.params.cafeSlug,
+        orderNumber: req.params.orderNumber,
+        rawTrackingToken: extractBearerToken(req.headers?.authorization),
+        payload: req.body,
+        gatewayOptions: req.app.locals.gatewayOptions,
+      });
+      return res.status(200).json({ ok: true, data });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+export const refreshOrderPayment = customerOrderAction(refreshCustomerPayment);
+export const switchToCounterPayment = customerOrderAction(switchOrderToCounter);
+export const cancelOrder = customerOrderAction(cancelCustomerOrder);
+export const submitFeedback = customerOrderAction(submitOrderFeedback);
+
+export function extractBearerToken(authHeader) {
   if (!authHeader || typeof authHeader !== 'string') return '';
   const [scheme, ...rest] = authHeader.trim().split(/\s+/);
   if (!scheme || scheme.toLowerCase() !== 'bearer' || rest.length !== 1) {
@@ -250,7 +283,11 @@ export async function trackPublicOrder(req, res, next) {
     return res.status(200).json({
       ok: true,
       data: {
-        order: formatPublicOrderSummary(order, cafe),
+        order: {
+          ...formatPublicOrderSummary(order, cafe),
+          estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),
+          feedbackSubmitted: Boolean(await Feedback.exists({ orderId: order._id })),
+        },
       },
     });
   } catch (err) {

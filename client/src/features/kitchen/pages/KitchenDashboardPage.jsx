@@ -10,8 +10,8 @@ import * as kitchenService from '../../../services/kitchenService.js';
 import {
   KITCHEN_COLUMNS,
   ORDER_STATUSES,
-  playKitchenNotificationSound,
 } from '../data/kitchenOrdersData';
+import { playNotificationSound } from '../../../utils/notificationSound.js';
 
 const KITCHEN_SOCKET_EVENTS = [
   'kitchen:order_created',
@@ -100,7 +100,7 @@ export default function KitchenDashboardPage() {
     prevNewIdsRef.current = new Set(currentNewIds);
 
     if (hasNewArrival && soundEnabled) {
-      playKitchenNotificationSound();
+      playNotificationSound();
     }
   }, [orders, isLoading, soundEnabled]);
 

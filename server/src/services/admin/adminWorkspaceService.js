@@ -588,6 +588,7 @@ export async function updateAdminBusinessHours({ cafeId, user, body = {} }) {
 
 const ALLOWED_PREFERENCE_KEYS = [
   'acceptNewOrders',
+  'acceptOrdersOutsideHours',
   'tableService',
   'guestCheckout',
   'requireCustomerDetails',

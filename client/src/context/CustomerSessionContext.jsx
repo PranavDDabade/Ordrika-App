@@ -3,14 +3,31 @@ import { useLocation } from 'react-router-dom';
 import { ApiError } from '../services/apiClient.js';
 import * as customerService from '../services/customerService.js';
 import {
-  clearActiveOrderSession,
   clearCustomerSessionStorage,
-  readActiveOrderSession,
   readCustomerSession,
-  writeActiveOrderSession,
+  readOrderSessions,
   writeCustomerSession,
+  writeOrderSessions,
 } from '../utils/customerStorage.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
+import { isOrderClosed } from '../utils/orderDisplay.js';
+
+const ORDER_STATUSES = [
+  'new',
+  'accepted',
+  'preparing',
+  'ready',
+  'served',
+  'completed',
+  'cancelled',
+  'rejected',
+];
+const IDLE_ASSISTANCE = Object.freeze({ status: 'idle', message: '' });
+
+const isSameOrder = (a, b) =>
+  Boolean(a && b) &&
+  Number(a.orderNumber) === Number(b.orderNumber) &&
+  (!a.cafeSlug || !b.cafeSlug || a.cafeSlug === b.cafeSlug);
 
 const CustomerSessionContext = createContext(null);
 
@@ -98,9 +115,23 @@ export function CustomerSessionProvider({ children }) {
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState('');
 
-  const [activeOrderSession, setActiveOrderSessionState] = useState(() =>
-    readActiveOrderSession()
+  // Every order placed from this phone, newest first. One of them is shown at a time.
+  const [orderSessions, setOrderSessions] = useState(() => readOrderSessions());
+  const [selectedOrder, setSelectedOrder] = useState(null);
+  const [assistance, setAssistance] = useState(IDLE_ASSISTANCE);
+
+  const activeOrderSession = useMemo(
+    () =>
+      orderSessions.find((s) => isSameOrder(s, selectedOrder)) ||
+      orderSessions.find((s) => !isOrderClosed(s.order)) ||
+      orderSessions[0] ||
+      null,
+    [orderSessions, selectedOrder]
   );
+
+  useEffect(() => {
+    writeOrderSessions(orderSessions);
+  }, [orderSessions]);
 
   const validatingRef = useRef(false);
 
@@ -268,72 +299,111 @@ export function CustomerSessionProvider({ children }) {
     return res;
   }, [qrCredentials, refreshMenu, validateAndStoreQr]);
 
-  const setActiveOrderSession = useCallback((nextSession) => {
-    if (!nextSession) {
-      clearActiveOrderSession();
-      setActiveOrderSessionState(null);
-      return;
-    }
-    writeActiveOrderSession(nextSession);
-    setActiveOrderSessionState(nextSession);
+  /** Adds a placed order (or updates it) and shows it. */
+  const setActiveOrderSession = useCallback((session) => {
+    if (!session?.orderNumber || !session.trackingToken) return;
+    setOrderSessions((prev) => {
+      const existing = prev.find((s) => isSameOrder(s, session));
+      return [
+        { ...session, savedAt: existing?.savedAt || Date.now() },
+        ...prev.filter((s) => !isSameOrder(s, session)),
+      ];
+    });
+    setSelectedOrder({ cafeSlug: session.cafeSlug, orderNumber: session.orderNumber });
   }, []);
 
+  /** Merges fresh server data into whichever stored order it belongs to. */
   const updateActiveOrderSnapshot = useCallback((orderDoc) => {
     if (!orderDoc) return;
-    setActiveOrderSessionState((prev) => {
-      if (!prev) return prev;
-      const updated = { ...prev, order: orderDoc };
-      writeActiveOrderSession(updated);
-      return updated;
-    });
+    setOrderSessions((prev) =>
+      prev.map((s) =>
+        isSameOrder(s, orderDoc) ? { ...s, order: { ...s.order, ...orderDoc } } : s
+      )
+    );
   }, []);
 
-  const clearOrderSession = useCallback(() => {
-    clearActiveOrderSession();
-    setActiveOrderSessionState(null);
-  }, []);
+  /** Removes an order from this phone; the shown one by default. */
+  const clearOrderSession = useCallback(
+    (session) => {
+      const target = session?.orderNumber ? session : activeOrderSession;
+      setOrderSessions((prev) => prev.filter((s) => !isSameOrder(s, target)));
+      setSelectedOrder(null);
+    },
+    [activeOrderSession]
+  );
 
-  const refreshActiveOrder = useCallback(async () => {
-    const current = activeOrderSession;
-    if (!current?.cafeSlug || !current?.orderNumber || !current?.trackingToken) {
-      return null;
-    }
-    try {
-      const freshOrder = await customerService.trackPublicOrder({
-        cafeSlug: current.cafeSlug,
-        orderNumber: current.orderNumber,
-        trackingToken: current.trackingToken,
-      });
-      if (freshOrder) {
-        updateActiveOrderSnapshot(freshOrder);
-      }
+  // Read through a ref so that polling timers are not restarted by every update
+  const orderSessionsRef = useRef(orderSessions);
+  orderSessionsRef.current = orderSessions;
+
+  const refreshOrder = useCallback(
+    async (session) => {
+      const freshOrder = await customerService.trackPublicOrder(session);
+      updateActiveOrderSnapshot(freshOrder);
       return freshOrder;
-    } catch {
-      return null;
+    },
+    [updateActiveOrderSnapshot]
+  );
+
+  const refreshOpenOrders = useCallback(
+    () =>
+      Promise.allSettled(
+        orderSessionsRef.current.filter((s) => !isOrderClosed(s.order)).map(refreshOrder)
+      ),
+    [refreshOrder]
+  );
+
+  const activeCafeSlug = activeOrderSession?.cafeSlug;
+  const activeOrderNumber = activeOrderSession?.orderNumber;
+  const activeTrackingToken = activeOrderSession?.trackingToken;
+
+  /** Throws when the order cannot be loaded, so pages can show why. */
+  const refreshActiveOrder = useCallback(async () => {
+    if (!activeOrderNumber) return null;
+    return refreshOrder({
+      cafeSlug: activeCafeSlug,
+      orderNumber: activeOrderNumber,
+      trackingToken: activeTrackingToken,
+    });
+  }, [activeCafeSlug, activeOrderNumber, activeTrackingToken, refreshOrder]);
+
+  const callWaiter = useCallback(async () => {
+    if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) {
+      setAssistance({ status: 'idle', message: 'Scan your table QR code to call a waiter.' });
+      return;
     }
-  }, [activeOrderSession, updateActiveOrderSnapshot]);
+    setAssistance({ status: 'submitting', message: '' });
+    try {
+      await customerService.requestWaiterAssistance(qrCredentials);
+      setAssistance({ status: 'pending', message: 'A waiter has been notified.' });
+    } catch (err) {
+      if (err?.status === 409) {
+        setAssistance({ status: 'pending', message: 'A waiter has already been called.' });
+      } else {
+        setAssistance({
+          status: 'idle',
+          message: err?.message || 'Unable to notify a waiter right now.',
+        });
+      }
+    }
+  }, [qrCredentials]);
 
   const handleCustomerOrderSocketEvent = useCallback(
     (payload) => {
-      if (payload && Number(payload.orderNumber) === Number(activeOrderSession?.orderNumber)) {
-        setActiveOrderSessionState((prev) => {
-          if (!prev?.order) return prev;
-          const patched = {
-            ...prev,
-            order: {
-              ...prev.order,
-              ...(payload.status ? { status: payload.status } : {}),
-              ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
-              ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
-            },
-          };
-          writeActiveOrderSession(patched);
-          return patched;
+      if (payload && Number(payload.orderNumber) === Number(activeOrderNumber)) {
+        updateActiveOrderSnapshot({
+          cafeSlug: activeCafeSlug,
+          orderNumber: activeOrderNumber,
+          // Payment events carry a payment status ("captured") in the same field
+          ...(ORDER_STATUSES.includes(payload.status) ? { status: payload.status } : {}),
+          ...(payload.statusReason !== undefined ? { statusReason: payload.statusReason } : {}),
+          ...(payload.paymentStatus ? { paymentStatus: payload.paymentStatus } : {}),
+          ...(payload.refundStatus ? { refundStatus: payload.refundStatus } : {}),
         });
       }
-      refreshActiveOrder();
+      refreshActiveOrder().catch(() => {});
     },
-    [activeOrderSession?.orderNumber, refreshActiveOrder]
+    [activeCafeSlug, activeOrderNumber, refreshActiveOrder, updateActiveOrderSnapshot]
   );
 
   const customerSocket = useCustomerSocket({
@@ -355,47 +425,36 @@ export function CustomerSessionProvider({ children }) {
     },
     onOrderEvent: handleCustomerOrderSocketEvent,
     onPaymentEvent: handleCustomerOrderSocketEvent,
+    onAssistanceAcknowledged: () =>
+      setAssistance({ status: 'acknowledged', message: 'A waiter is on the way to your table.' }),
+    onAssistanceResolved: () => setAssistance(IDLE_ASSISTANCE),
     onReconnect: () => {
+      // An answer may have been missed while offline, so let the customer call again
+      setAssistance((prev) => (prev.status === 'pending' ? IDLE_ASSISTANCE : prev));
       if (qrStatus === 'valid' && qrCredentials?.cafeSlug) {
         refreshMenu(qrCredentials.cafeSlug);
       }
-      if (activeOrderSession?.orderNumber && activeOrderSession?.trackingToken) {
-        refreshActiveOrder();
-      }
+      refreshOpenOrders();
     },
   });
 
-  const isActiveOrderTerminal = Boolean(
-    activeOrderSession?.order &&
-      ['completed', 'cancelled', 'rejected'].includes(activeOrderSession.order.status)
-  );
+  const openOrderCount = orderSessions.filter((s) => !isOrderClosed(s.order)).length;
+  // Live updates cover the order on screen; the others are checked now and then
+  const pollMs = customerSocket.connectionState === 'connected' ? 30000 : 10000;
+  const needsPolling =
+    openOrderCount > (customerSocket.connectionState === 'connected' ? 1 : 0) ||
+    (openOrderCount === 1 && isOrderClosed(activeOrderSession?.order));
+
+  // Saved orders may be hours old when the page is opened again
+  useEffect(() => {
+    if (isCustomerRoute) refreshOpenOrders();
+  }, [isCustomerRoute, refreshOpenOrders]);
 
   useEffect(() => {
-    if (
-      !isCustomerRoute ||
-      !activeOrderSession?.cafeSlug ||
-      !activeOrderSession?.orderNumber ||
-      !activeOrderSession?.trackingToken ||
-      isActiveOrderTerminal ||
-      customerSocket.connectionState === 'connected'
-    ) {
-      return undefined;
-    }
-
-    const timer = window.setInterval(() => {
-      refreshActiveOrder();
-    }, 10000);
-
+    if (!isCustomerRoute || !needsPolling) return undefined;
+    const timer = window.setInterval(refreshOpenOrders, pollMs);
     return () => window.clearInterval(timer);
-  }, [
-    isCustomerRoute,
-    activeOrderSession?.cafeSlug,
-    activeOrderSession?.orderNumber,
-    activeOrderSession?.trackingToken,
-    isActiveOrderTerminal,
-    customerSocket.connectionState,
-    refreshActiveOrder,
-  ]);
+  }, [isCustomerRoute, needsPolling, pollMs, refreshOpenOrders]);
 
   const taxRateBps = useMemo(() => {
     const raw = cafe?.orderingPreferences?.taxRateBps ?? cafe?.taxRateBps ?? 0;
@@ -415,7 +474,11 @@ export function CustomerSessionProvider({ children }) {
       seasonalPromo,
       menuLoading,
       menuError,
+      orderSessions,
+      selectOrderSession: setSelectedOrder,
       activeOrderSession,
+      assistance,
+      callWaiter,
       socketConnectionState: customerSocket.connectionState,
       socketError: customerSocket.socketError,
       refreshMenu,
@@ -437,7 +500,10 @@ export function CustomerSessionProvider({ children }) {
       seasonalPromo,
       menuLoading,
       menuError,
+      orderSessions,
       activeOrderSession,
+      assistance,
+      callWaiter,
       customerSocket.connectionState,
       customerSocket.socketError,
       refreshMenu,

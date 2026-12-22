@@ -15,7 +15,7 @@ import {
 import { useAuth } from '../../../context/AuthContext';
 import { useCustomerSession } from '../../../context/CustomerSessionContext';
 import { formatRoleLabel, getDefaultRouteForRole } from '../../../utils/roleRouting';
-import welcomeCafeImg from '../../../assets/images/welcome-cafe.jpg';
+import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 
 const WORKFLOW_STEPS = [
   {

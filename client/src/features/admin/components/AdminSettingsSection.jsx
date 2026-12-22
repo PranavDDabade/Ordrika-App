@@ -36,6 +36,12 @@ const ORDERING_PREFERENCE_DEFS = [
     offText: 'Off · Ordering temporarily paused',
   },
   {
+    key: 'acceptOrdersOutsideHours',
+    title: 'Orders outside business hours',
+    onText: 'On · Guests can order at any time',
+    offText: 'Off · Ordering stops when the cafe is closed',
+  },
+  {
     key: 'tableService',
     title: 'Table service',
     onText: 'On · Deliver orders directly to tables',
@@ -82,6 +88,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
   const [hours, setHours] = useState({ weekday: '', weekend: '' });
   const [preferences, setPreferences] = useState({
     acceptNewOrders: true,
+    acceptOrdersOutsideHours: false,
     tableService: true,
     guestCheckout: true,
     requireCustomerDetails: false,
@@ -165,6 +172,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
 
       latestSettings = await updateAdminPreferences({
         acceptNewOrders: Boolean(preferences.acceptNewOrders),
+        acceptOrdersOutsideHours: Boolean(preferences.acceptOrdersOutsideHours),
         tableService: Boolean(preferences.tableService),
         guestCheckout: Boolean(preferences.guestCheckout),
         requireCustomerDetails: Boolean(preferences.requireCustomerDetails),

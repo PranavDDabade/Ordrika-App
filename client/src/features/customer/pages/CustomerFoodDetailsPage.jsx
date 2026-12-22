@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Check } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import { getPublicMenuItem } from '../../../services/customerService.js';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
@@ -104,9 +104,7 @@ function FoodDetailsContent() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <div className="flex items-center gap-2 font-sans font-normal text-[12px] leading-[18px] text-text whitespace-pre">
             <Link
               to="/customer/menu"
@@ -153,7 +151,8 @@ function FoodDetailsContent() {
                 transition={{ duration: 0.25 }}
                 className="w-full overflow-hidden rounded-lg"
               >
-                <img
+                <MenuImage
+                  eager
                   src={item.image}
                   alt={item.name}
                   className="w-full aspect-[3/2] max-h-[220px] object-cover block"

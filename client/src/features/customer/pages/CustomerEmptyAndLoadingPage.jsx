@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { CAFE_INFO } from '../data/menuData';
 
 export default function CustomerEmptyAndLoadingPage() {
@@ -16,9 +15,7 @@ export default function CustomerEmptyAndLoadingPage() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
             {`${CAFE_INFO.name}  /  ${CAFE_INFO.table}`}
           </p>

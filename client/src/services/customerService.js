@@ -95,7 +95,7 @@ export async function createPublicOrder({
   paymentMethod,
   customerName,
   customerEmail,
-  noteTag,
+  hasAllergy = false,
   noteText,
   items,
 }) {
@@ -118,9 +118,9 @@ export async function createPublicOrder({
   }
   if (typeof noteText === 'string' && noteText.trim()) {
     payload.noteText = noteText.trim();
-    if (noteTag === 'ALLERGY' || noteTag === 'NOTE') {
-      payload.noteTag = noteTag;
-    }
+  }
+  if (hasAllergy) {
+    payload.hasAllergy = true;
   }
 
   const res = await apiClient.post(`/public/${slug}/orders`, payload, {
@@ -152,6 +152,21 @@ export async function trackPublicOrder({ cafeSlug, orderNumber, trackingToken })
   });
   return res?.data?.order || null;
 }
+
+async function postOrderAction(action, { cafeSlug, orderNumber, trackingToken }, body = {}) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/orders/${encodeURIComponent(String(orderNumber))}/${action}`,
+    body,
+    { auth: true, token: trackingToken, skipUnauthorizedHandler: true }
+  );
+  return res?.data || null;
+}
+
+export const cancelPublicOrder = (session) => postOrderAction('cancel', session);
+export const switchOrderToCounter = (session) => postOrderAction('payment/counter', session);
+export const refreshOrderPayment = (session) => postOrderAction('payment/refresh', session);
+export const submitOrderFeedback = ({ rating, comment, ...session }) =>
+  postOrderAction('feedback', session, { rating, comment });
 
 /**
  * Submits a waiter assistance request for the QR-validated table.

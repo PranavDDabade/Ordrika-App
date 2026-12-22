@@ -2,49 +2,39 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { AlertCircle } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
-import * as customerService from '../../../services/customerService.js';
+import OrderActions from '../components/OrderActions.jsx';
+import { downloadReceipt } from '../../../utils/receipt.js';
+import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
 import { formatPaise } from '../../../utils/currency.js';
 
 export default function CustomerConfirmationPage() {
   const navigate = useNavigate();
-  const { activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
+  const { activeOrderSession, refreshActiveOrder, clearOrderSession } = useCustomerSession();
   const [refreshError, setRefreshError] = useState('');
 
   const order = activeOrderSession?.order || null;
   const cafeSlug = activeOrderSession?.cafeSlug;
+  const refundText = describeRefund(order);
+  const waitText = order ? describeWait(order) : '';
   const orderNumber = activeOrderSession?.orderNumber;
   const trackingToken = activeOrderSession?.trackingToken;
 
   useEffect(() => {
-    if (!cafeSlug || !orderNumber || !trackingToken) return;
     let active = true;
-
-    customerService
-      .trackPublicOrder({ cafeSlug, orderNumber, trackingToken })
-      .then((freshOrder) => {
-        if (active && freshOrder) {
-          updateActiveOrderSnapshot(freshOrder);
-        }
-      })
-      .catch((err) => {
-        if (active) {
-          setRefreshError(err?.message || '');
-        }
-      });
-
+    refreshActiveOrder().catch((err) => {
+      if (active) setRefreshError(err?.message || '');
+    });
     return () => {
       active = false;
     };
-  }, [cafeSlug, orderNumber, trackingToken, updateActiveOrderSnapshot]);
+  }, [refreshActiveOrder]);
 
   if (!orderNumber || !trackingToken || !order) {
     return (
       <div className="min-h-dvh w-full bg-background flex justify-center">
         <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <DeviceStatusBar />
-          <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
             <p className="font-sans text-[12px] leading-[18px] text-primary">CAFEFLOW</p>
             <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
               No active order
@@ -53,7 +43,7 @@ export default function CustomerConfirmationPage() {
           <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
             <div className="w-full bg-surface rounded-lg p-6 flex flex-col items-start gap-3">
               <p className="font-sans text-[14px] leading-[22px] text-muted">
-                We couldn&apos;t find a recent order in this browser session.
+                We couldn&apos;t find a recent order on this phone.
               </p>
               <Link
                 to="/customer/menu"
@@ -81,9 +71,7 @@ export default function CustomerConfirmationPage() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
             {`${cafeUpper}  /  ${tableUpper}`}
           </p>
@@ -141,6 +129,11 @@ export default function CustomerConfirmationPage() {
                   ? 'Complete your online payment so the kitchen can start preparing your order.'
                   : 'Your order is confirmed. Follow live updates as it moves from kitchen to table.'}
             </p>
+            {(refundText || waitText) && (
+              <p className="font-sans font-semibold text-[14px] leading-[20px] text-text">
+                {refundText || waitText}
+              </p>
+            )}
             <p
               className={`font-heading font-bold text-[32px] leading-[40px] pt-1 ${
                 isDeclined ? 'text-danger' : 'text-primary'
@@ -207,6 +200,16 @@ export default function CustomerConfirmationPage() {
               Complete Razorpay payment
             </button>
           )}
+
+          <OrderActions orderSession={activeOrderSession} />
+
+          <button
+            type="button"
+            onClick={() => downloadReceipt(order)}
+            className="font-sans font-semibold text-[13px] leading-[18px] text-primary underline w-fit"
+          >
+            Download order summary
+          </button>
 
           {refreshError && (
             <p className="font-sans text-[12px] text-muted">{refreshError}</p>

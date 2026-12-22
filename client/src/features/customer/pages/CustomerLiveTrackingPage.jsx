@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { AlertCircle, RefreshCw } from 'lucide-react';
-import DeviceStatusBar from '../../../shared/components/DeviceStatusBar';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
-import { useCustomerSocket } from '../../../hooks/useCustomerSocket.js';
-import * as customerService from '../../../services/customerService.js';
+import CallWaiterButton from '../components/CallWaiterButton.jsx';
+import FeedbackCard from '../components/FeedbackCard.jsx';
+import OrderActions from '../components/OrderActions.jsx';
 import { formatPaise } from '../../../utils/currency.js';
+import { downloadReceipt } from '../../../utils/receipt.js';
+import { describeRefund, describeWait, isOrderClosed } from '../../../utils/orderDisplay.js';
 
 const ORDER_STATUS_ORDER = ['new', 'accepted', 'preparing', 'ready', 'served', 'completed'];
 
@@ -81,38 +83,28 @@ export default function CustomerLiveTrackingPage() {
   const {
     qrCredentials,
     activeOrderSession,
-    updateActiveOrderSnapshot,
+    orderSessions,
+    selectOrderSession,
+    refreshActiveOrder,
     clearOrderSession,
+    socketConnectionState,
   } = useCustomerSession();
 
   const cafeSlug = activeOrderSession?.cafeSlug || qrCredentials?.cafeSlug;
   const orderNumber = activeOrderSession?.orderNumber;
   const trackingToken = activeOrderSession?.trackingToken;
 
-  const [order, setOrder] = useState(activeOrderSession?.order || null);
-  const [loading, setLoading] = useState(Boolean(orderNumber && trackingToken && !activeOrderSession?.order));
+  const order = activeOrderSession?.order || null;
+  const [loading, setLoading] = useState(!order);
   const [errorMessage, setErrorMessage] = useState('');
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const [assistanceStatus, setAssistanceStatus] = useState('idle'); // 'idle' | 'submitting' | 'pending' | 'acknowledged'
-  const [assistanceMessage, setAssistanceMessage] = useState('');
-
   const fetchLatestOrder = useCallback(
     async ({ silent = false } = {}) => {
-      if (!cafeSlug || !orderNumber || !trackingToken) return;
       if (!silent) setIsRefreshing(true);
-
       try {
-        const freshOrder = await customerService.trackPublicOrder({
-          cafeSlug,
-          orderNumber,
-          trackingToken,
-        });
-        if (freshOrder) {
-          setOrder(freshOrder);
-          updateActiveOrderSnapshot(freshOrder);
-          setErrorMessage('');
-        }
+        await refreshActiveOrder();
+        setErrorMessage('');
       } catch (err) {
         setErrorMessage(err?.message || 'Unable to load latest order status.');
       } finally {
@@ -120,83 +112,16 @@ export default function CustomerLiveTrackingPage() {
         setIsRefreshing(false);
       }
     },
-    [cafeSlug, orderNumber, trackingToken, updateActiveOrderSnapshot]
+    [refreshActiveOrder]
   );
 
   useEffect(() => {
-    if (activeOrderSession?.order) {
-      setOrder(activeOrderSession.order);
-    }
-  }, [activeOrderSession?.order]);
+    fetchLatestOrder({ silent: true });
+  }, [fetchLatestOrder]);
 
-  useEffect(() => {
-    fetchLatestOrder({ silent: Boolean(order) });
-  }, [fetchLatestOrder]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const { connectionState } = useCustomerSocket({
-    cafeSlug,
-    qrToken: qrCredentials?.qrToken,
-    orderNumber,
-    trackingToken,
-    enabled: Boolean(cafeSlug && orderNumber && trackingToken),
-    onOrderEvent: () => {
-      fetchLatestOrder({ silent: true });
-    },
-    onPaymentEvent: () => {
-      fetchLatestOrder({ silent: true });
-    },
-    onAssistanceAcknowledged: () => {
-      setAssistanceStatus('acknowledged');
-      setAssistanceMessage('Waiter acknowledged · On the way to your table');
-    },
-    onReconnect: () => {
-      fetchLatestOrder({ silent: true });
-    },
-  });
-
-  const isTerminal =
-    order && ['completed', 'cancelled', 'rejected'].includes(order.status);
-
-  // Fallback poll only while realtime socket is disconnected and order is still active
-  useEffect(() => {
-    if (!cafeSlug || !orderNumber || !trackingToken || isTerminal) return undefined;
-    if (connectionState === 'connected') return undefined;
-
-    const timer = window.setInterval(() => {
-      fetchLatestOrder({ silent: true });
-    }, 20000);
-
-    return () => window.clearInterval(timer);
-  }, [cafeSlug, orderNumber, trackingToken, isTerminal, connectionState, fetchLatestOrder]);
-
-  const handleCallWaiter = async () => {
-    if (assistanceStatus === 'submitting' || assistanceStatus === 'pending') return;
-    if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) {
-      setAssistanceMessage('Scan your table QR code to call a waiter.');
-      return;
-    }
-
-    setAssistanceStatus('submitting');
-    setAssistanceMessage('');
-
-    try {
-      const result = await customerService.requestWaiterAssistance({
-        cafeSlug: qrCredentials.cafeSlug,
-        qrToken: qrCredentials.qrToken,
-        tableNumber: order?.tableNumber || qrCredentials.tableNumber,
-      });
-      setAssistanceStatus('pending');
-      setAssistanceMessage(result.message || 'Waiter notified · Request pending');
-    } catch (err) {
-      if (err?.status === 409) {
-        setAssistanceStatus('pending');
-        setAssistanceMessage('A waiter assistance request is already pending for your table.');
-      } else {
-        setAssistanceStatus('idle');
-        setAssistanceMessage(err?.message || 'Unable to notify waiter right now.');
-      }
-    }
-  };
+  const isTerminal = isOrderClosed(order);
+  const refundText = describeRefund(order);
+  const waitText = order ? describeWait(order) : '';
 
   const journeySteps = useMemo(() => buildOrderJourneySteps(order), [order]);
 
@@ -204,8 +129,7 @@ export default function CustomerLiveTrackingPage() {
     return (
       <div className="min-h-dvh w-full bg-background flex justify-center">
         <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-          <DeviceStatusBar />
-          <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+          <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
             <p className="font-sans text-[12px] leading-[18px] text-primary">CAFEFLOW</p>
             <h1 className="font-heading font-bold text-[28px] leading-[36px] text-text">
               Track your order
@@ -253,9 +177,7 @@ export default function CustomerLiveTrackingPage() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
-        <DeviceStatusBar />
-
-        <header className="w-full px-6 pt-3 pb-4 flex flex-col items-start gap-2 shrink-0">
+        <header className="w-full px-6 pt-6 pb-4 flex flex-col items-start gap-2 shrink-0">
           <div className="w-full flex items-center justify-between gap-2">
             <p className="font-sans font-normal text-[12px] leading-[18px] text-primary whitespace-pre">
               {`${cafeUpper}  /  ${tableUpper}`}
@@ -292,6 +214,26 @@ export default function CustomerLiveTrackingPage() {
         </header>
 
         <main className="flex-1 px-6 pb-6 flex flex-col gap-4">
+          {orderSessions.length > 1 && (
+            <nav aria-label="Your orders" className="w-full flex gap-2 overflow-x-auto">
+              {orderSessions.map((session) => (
+                <button
+                  key={`${session.cafeSlug}-${session.orderNumber}`}
+                  type="button"
+                  aria-pressed={session === activeOrderSession}
+                  onClick={() => selectOrderSession(session)}
+                  className={`shrink-0 rounded-md px-4 py-2.5 font-sans font-semibold text-[13px] leading-[18px] ${
+                    session === activeOrderSession
+                      ? 'bg-primary text-surface'
+                      : 'bg-surface text-text'
+                  }`}
+                >
+                  #{session.orderNumber}
+                </button>
+              ))}
+            </nav>
+          )}
+
           {errorMessage && (
             <div
               role="alert"
@@ -364,6 +306,15 @@ export default function CustomerLiveTrackingPage() {
                         ? 'Awaiting Razorpay payment confirmation before kitchen preparation.'
                         : 'Real-time updates synced directly from the cafe.'}
                 </p>
+                {(refundText || waitText) && (
+                  <p
+                    className={`font-sans font-semibold text-[14px] leading-[20px] pt-1 ${
+                      ['cancelled', 'rejected'].includes(order.status) ? 'text-text' : 'text-surface'
+                    }`}
+                  >
+                    {refundText || waitText}
+                  </p>
+                )}
               </motion.section>
 
               {order.paymentMethod === 'razorpay' &&
@@ -377,6 +328,8 @@ export default function CustomerLiveTrackingPage() {
                     Complete Razorpay payment · {formatPaise(order.totalPaise)}
                   </button>
                 )}
+
+              <FeedbackCard key={order.orderNumber} orderSession={activeOrderSession} />
 
               {order.status !== 'cancelled' && order.status !== 'rejected' && (
                 <section className="flex flex-col gap-2.5" aria-label="Your order journey">
@@ -413,52 +366,42 @@ export default function CustomerLiveTrackingPage() {
                   )}
                 </section>
               )}
+
+              <OrderActions key={`actions-${order.orderNumber}`} orderSession={activeOrderSession} />
+
+              <button
+                type="button"
+                onClick={() => downloadReceipt(order)}
+                className="font-sans font-semibold text-[13px] leading-[18px] text-primary underline w-fit"
+              >
+                Download order summary
+              </button>
             </>
           ) : null}
         </main>
 
         <footer className="sticky bottom-0 z-20 w-full bg-surface p-6 flex flex-col gap-2 shrink-0">
           <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-            {assistanceMessage
-              ? assistanceMessage
-              : connectionState === 'connected'
-                ? 'Live updates connected'
-                : 'Auto-syncing status · Tap Refresh anytime'}
+            {socketConnectionState === 'connected'
+              ? 'Live updates connected'
+              : 'Checking for updates every few seconds'}
           </p>
-
-          {isTerminal && (
-            <motion.button
-              type="button"
-              onClick={() => {
-                clearOrderSession();
-                navigate('/customer/menu');
-              }}
-              whileHover={{ scale: 1.01 }}
-              whileTap={{ scale: 0.98 }}
-              transition={{ duration: 0.14 }}
-              className="w-full bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              Back to menu · Order again
-            </motion.button>
-          )}
 
           <motion.button
             type="button"
-            disabled={assistanceStatus === 'submitting' || assistanceStatus === 'pending'}
-            onClick={handleCallWaiter}
-            whileHover={{ scale: assistanceStatus === 'pending' ? 1 : 1.01 }}
-            whileTap={{ scale: assistanceStatus === 'pending' ? 1 : 0.98 }}
+            onClick={() => {
+              if (isTerminal) clearOrderSession();
+              navigate('/customer/menu');
+            }}
+            whileHover={{ scale: 1.01 }}
+            whileTap={{ scale: 0.98 }}
             transition={{ duration: 0.14 }}
-            className="w-full bg-primary text-surface rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            className="w-full bg-accent text-text rounded-md px-5 py-3 font-sans font-semibold text-[14px] leading-[20px] text-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
-            {assistanceStatus === 'submitting'
-              ? 'Calling waiter…'
-              : assistanceStatus === 'pending'
-                ? 'Waiter requested'
-                : assistanceStatus === 'acknowledged'
-                  ? 'Waiter on the way'
-                  : 'Call a waiter'}
+            {isTerminal ? 'Back to menu · Order again' : 'Order something else'}
           </motion.button>
+
+          <CallWaiterButton />
         </footer>
       </div>
     </div>

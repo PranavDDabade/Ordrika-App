@@ -73,6 +73,14 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 | Admin | `/admin/dashboard`, `/admin/orders`, `/admin/menu`, `/admin/categories`, `/admin/tables`, `/admin/qr-codes`, `/admin/staff`, `/admin/reports`, `/admin/settings` | Cafe Owner Admin Workspace |
 | Platform | `/platform/overview`, `/platform/cafes`, `/platform/subscriptions`, `/platform/users`, `/platform/revenue` | Platform Admin Workspace |
 
+## How Ordering Works
+
+- **Several orders per table.** Guests at one table can each order and can order again. A table holds up to 15 unserved orders.
+- **Online payment.** An unpaid order can be paid again, edited, cancelled or switched to pay at counter. If nothing happens it is cancelled after `UNPAID_ORDER_TTL_MINUTES` (default 20).
+- **Refunds are automatic.** Cancelling or rejecting a paid online order sends the full refund through Razorpay. A payment that arrives after cancellation is refunded too. If a refund fails, retry it from Admin → Live orders.
+- **Business hours.** Customers cannot order while the cafe is closed, unless Admin → Settings → "Orders outside business hours" is on. Check the cafe's hours and timezone first.
+- **Waiters** can complete a served order, close a call and clear a table after confirming that counter payment was collected.
+
 ## Quick Start
 
 See [docs/HOW_TO_RUN.md](docs/HOW_TO_RUN.md) for full environment setup and testing instructions:

@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import MenuImage from '../../../shared/components/MenuImage.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 
 export default function CartDrawer({
@@ -103,7 +104,7 @@ export default function CartDrawer({
                         transition={{ duration: 0.18 }}
                         className="bg-background rounded-lg p-3 flex items-center gap-3"
                       >
-                        <img
+                        <MenuImage
                           src={item.image}
                           alt={item.name}
                           className="w-14 h-14 rounded-md object-cover shrink-0"

@@ -4,7 +4,12 @@ import { Order } from '../../models/Order.js';
 import { Payment } from '../../models/Payment.js';
 import { Table } from '../../models/Table.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
-import { ORDER_STATUSES, validateOrderTransition } from '../orderService.js';
+import {
+  ORDER_STATUSES,
+  releaseTableIfOrderClosed,
+  validateOrderTransition,
+} from '../orderService.js';
+import { refundCancelledOrder } from '../refundService.js';
 import { emitOrderStatusUpdated, emitTableStatusUpdated } from '../../socket/socketEvents.js';
 import {
   ACTIVE_ORDER_STATUSES,
@@ -308,6 +313,8 @@ export async function updateAdminOrderStatus({
   user,
   orderNumber,
   body = {},
+  razorpayGateway = null,
+  razorpayConfig = {},
 }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
   const parsedNumber = parseOrderNumber(orderNumber);
@@ -373,23 +380,7 @@ export async function updateAdminOrderStatus({
         );
       }
 
-      if (['completed', 'cancelled', 'rejected'].includes(nextStatus)) {
-        // Release table ONLY if it still references this exact order
-        releasedTableDoc = await Table.findOneAndUpdate(
-          {
-            _id: updated.tableId,
-            cafeId: cafeObjectId,
-            activeOrderId: updated._id,
-          },
-          {
-            $set: {
-              activeOrderId: null,
-              status: 'Available',
-            },
-          },
-          { new: true, session }
-        );
-      }
+      releasedTableDoc = await releaseTableIfOrderClosed(updated, session);
 
       updatedOrder = updated;
     });
@@ -420,9 +411,67 @@ export async function updateAdminOrderStatus({
     emitTableStatusUpdated({ cafeId: cafeObjectId, table: releasedTableDoc });
   }
 
+  // A paid online order that will not be made is refunded automatically
+  if (['cancelled', 'rejected'].includes(nextStatus)) {
+    updatedOrder =
+      (await refundCancelledOrder({
+        orderId: updatedOrder._id,
+        reason: updatedOrder.statusReason,
+        razorpayGateway,
+        razorpayConfig,
+      })) || updatedOrder;
+  }
+
   return {
     order: formatAdminOrder(updatedOrder),
     previousStatus: existing.status,
     newStatus: nextStatus,
   };
+}
+
+/**
+ * POST /api/admin/orders/:orderNumber/refund
+ * Retries a refund that Razorpay did not accept. Only for cancelled or rejected online orders.
+ */
+export async function retryAdminOrderRefund({
+  cafeId,
+  workspaceName,
+  user,
+  orderNumber,
+  razorpayGateway = null,
+  razorpayConfig = {},
+}) {
+  const order = await Order.findOne({
+    cafeId: toObjectId(cafeId, 'cafeId'),
+    orderNumber: parseOrderNumber(orderNumber),
+  });
+  if (!order) {
+    throw createAdminError('Order not found.', 404);
+  }
+  if (!['cancelled', 'rejected'].includes(order.status)) {
+    throw createAdminError('Only cancelled or rejected orders can be refunded.', 409);
+  }
+
+  const refunded = await refundCancelledOrder({
+    orderId: order._id,
+    reason: order.statusReason,
+    razorpayGateway,
+    razorpayConfig,
+  });
+  if (!refunded) {
+    throw createAdminError('This order has no online payment waiting to be refunded.', 409);
+  }
+
+  await recordAdminAudit({
+    cafeId,
+    workspaceName,
+    user,
+    action: 'admin.order.refund_requested',
+    event: `Refund requested for order #${order.orderNumber}`,
+    orderId: order._id,
+    orderNumber: order.orderNumber,
+    tableNumber: order.tableNumber,
+  });
+
+  return { order: formatAdminOrder(refunded) };
 }
