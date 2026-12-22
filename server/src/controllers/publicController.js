@@ -108,6 +108,8 @@ export async function getWelcome(req, res, next) {
           label: `Table ${table.number}`,
           seats: table.seats,
           area: table.area,
+          // Lets a shared phone forget orders and details from the previous guests
+          sittingStartedAt: table.sittingStartedAt || null,
         },
       },
     });

@@ -878,6 +878,84 @@ test('16c. Table bill: shared unpaid counter orders, totals, no guest details', 
   assert.equal(welcome.data.data.cafe.orderingPreferences.payBeforeCooking, false);
 });
 
+test('16d. A freed table starts a new visit: next guests never see the previous bill', async () => {
+  const visitToken = crypto.randomBytes(24).toString('hex');
+  const visitTable = await Table.create({
+    cafeId: testCafe._id,
+    number: '16D',
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(visitToken),
+  });
+  const place = (suffix) =>
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: visitToken,
+        idempotencyKey: `visit-${suffix}-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+      },
+    });
+  const getBill = async () =>
+    (
+      await apiRequest(baseUrl, `/api/public/${testCafe.slug}/bill`, {
+        headers: { 'x-qr-token': visitToken },
+      })
+    ).data.data.bill;
+  const callForWater = () =>
+    apiRequest(baseUrl, `/api/public/${testCafe.slug}/assistance`, {
+      method: 'POST',
+      body: { qrToken: visitToken, requestType: 'water' },
+    });
+
+  // First guests: two orders and a waiter call
+  const first = await place('first');
+  const second = await place('second');
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.equal((await callForWater()).status, 201);
+  assert.equal((await getBill()).orders.length, 2);
+
+  // Staff close both orders but forget to mark them paid; the table is freed
+  for (const res of [second, first]) {
+    const order = await Order.findOne({
+      cafeId: testCafe._id,
+      orderNumber: res.data.data.order.orderNumber,
+    });
+    order.status = 'completed';
+    await order.save();
+    await releaseTableIfOrderClosed(order);
+  }
+  const freed = await Table.findById(visitTable._id);
+  assert.equal(freed.status, 'Available');
+  assert.ok(freed.sittingStartedAt instanceof Date);
+  const leftOpen = await AssistanceRequest.countDocuments({
+    tableId: visitTable._id,
+    status: { $in: ['pending', 'acknowledged'] },
+  });
+  assert.equal(leftOpen, 0);
+
+  // Next guests: an empty bill, a fresh visit marker, and they can call for water again
+  assert.equal((await getBill()).orders.length, 0);
+  const welcome = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/welcome`, {
+    headers: { 'x-qr-token': visitToken },
+  });
+  assert.equal(
+    new Date(welcome.data.data.table.sittingStartedAt).getTime(),
+    freed.sittingStartedAt.getTime()
+  );
+  assert.equal((await callForWater()).status, 201);
+
+  const next = await place('next');
+  assert.equal(next.status, 201);
+  assert.deepEqual(
+    (await getBill()).orders.map((o) => o.orderNumber),
+    [next.data.data.order.orderNumber]
+  );
+});
+
 test('17. Order tracking requires Authorization Bearer header and rejects query-param tokens', async () => {
   const missing = await apiRequest(
     baseUrl,

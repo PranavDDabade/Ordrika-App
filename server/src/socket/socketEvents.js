@@ -255,6 +255,12 @@ export function emitTableStatusUpdated({ cafeId, table }) {
 
   safeEmitToRoom(getAdminRoom(cafeId), 'table:status_updated', payload);
   safeEmitToRoom(getWaiterRoom(cafeId), 'table:status_updated', payload);
+  // Guests' phones only learn that the visit ended (no order ids or staff details)
+  safeEmitToRoom(getTableRoom(cafeId, table.number), 'table:status_updated', {
+    tableNumber: table.number,
+    status: table.status,
+    sittingStartedAt: table.sittingStartedAt ? new Date(table.sittingStartedAt).toISOString() : null,
+  });
 }
 
 export function emitMenuUpdated({ cafeId, action, item = null }) {

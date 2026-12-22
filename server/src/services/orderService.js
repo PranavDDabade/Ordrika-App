@@ -4,6 +4,7 @@ import { MenuItem } from '../models/MenuItem.js';
 import { Order } from '../models/Order.js';
 import { Counter } from '../models/Counter.js';
 import { Table } from '../models/Table.js';
+import { AssistanceRequest } from '../models/AssistanceRequest.js';
 import { encryptTrackingToken, decryptTrackingToken } from '../utils/tokenCrypto.js';
 import { mentionsAllergy } from '../utils/allergy.js';
 import { getCafeOpenState, resolveCafeBySlug } from './qrService.js';
@@ -131,15 +132,26 @@ export async function reassignTableAfterOrderClosed(
     .select('_id')
     .session(session);
 
-  return Table.findOneAndUpdate(
+  const opts = session ? { session } : {};
+  const updated = await Table.findOneAndUpdate(
     { _id: tableId, cafeId, activeOrderId: closedOrderId },
     {
       $set: nextOpenOrder
         ? { activeOrderId: nextOpenOrder._id, status: 'Occupied' }
-        : { activeOrderId: null, status: 'Available' },
+        : { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() },
     },
-    { new: true, ...(session ? { session } : {}) }
+    { new: true, ...opts }
   );
+
+  if (updated && !nextOpenOrder) {
+    // The visit is over: requests left open by these guests must not block the next ones
+    await AssistanceRequest.updateMany(
+      { cafeId, tableId, status: { $in: ['pending', 'acknowledged'] } },
+      { $set: { status: 'resolved', resolvedAt: new Date() } },
+      opts
+    );
+  }
+  return updated;
 }
 
 /**
@@ -614,13 +626,19 @@ const TABLE_BILL_WINDOW_MS = 12 * 60 * 60 * 1000;
  * dishes and totals only (no names, emails or tracking tokens).
  */
 export async function getTableBill({ cafe, table }) {
+  // Only the current visit: orders placed before the table was last freed belong to the
+  // previous guests, even if staff never marked them paid
+  const windowStart = new Date(Date.now() - TABLE_BILL_WINDOW_MS);
+  const sittingStart = table.sittingStartedAt ? new Date(table.sittingStartedAt) : null;
+  const since = sittingStart && sittingStart > windowStart ? sittingStart : windowStart;
+
   const orders = await Order.find({
     cafeId: cafe._id,
     tableId: table._id,
     paymentMethod: 'pay_at_counter',
     paymentStatus: 'Pending',
     status: { $nin: ['cancelled', 'rejected'] },
-    createdAt: { $gte: new Date(Date.now() - TABLE_BILL_WINDOW_MS) },
+    createdAt: { $gte: since },
   })
     .sort({ createdAt: 1, orderNumber: 1 })
     .lean();

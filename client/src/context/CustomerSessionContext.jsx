@@ -6,8 +6,11 @@ import {
   clearCustomerSessionStorage,
   readCustomerSession,
   readOrderSessions,
+  readTableSitting,
   writeCustomerSession,
+  writeGuestDetails,
   writeOrderSessions,
+  writeTableSitting,
 } from '../utils/customerStorage.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
 
@@ -165,6 +168,50 @@ export function CustomerSessionProvider({ children }) {
     }
   }, [qrCredentials?.cafeSlug]);
 
+  /**
+   * A table's visit starts again each time staff free it. When this phone sees a new visit
+   * (on scanning the QR code, or live when the table is cleared), it forgets the previous
+   * guests' orders, saved name/email and waiter requests, so a shared phone or the next
+   * person at the table never sees them.
+   */
+  const applyTableSitting = useCallback(({ cafeSlug, tableNumber, sittingStartedAt }) => {
+    if (!cafeSlug || !tableNumber) return;
+    const current = {
+      cafeSlug,
+      tableNumber: String(tableNumber),
+      sittingStartedAt: sittingStartedAt ? new Date(sittingStartedAt).toISOString() : null,
+    };
+    const previous = readTableSitting();
+    writeTableSitting(current);
+
+    const isNewVisit =
+      Boolean(previous) &&
+      (previous.cafeSlug !== current.cafeSlug ||
+        previous.tableNumber !== current.tableNumber ||
+        previous.sittingStartedAt !== current.sittingStartedAt);
+    if (isNewVisit) {
+      writeGuestDetails({});
+      setAssistanceByType({});
+      setAssistanceNotice('');
+    }
+
+    // Orders placed at this table before the visit began always belong to earlier guests
+    if (!current.sittingStartedAt) return;
+    const startedAt = new Date(current.sittingStartedAt).getTime();
+    setOrderSessionsState((prev) => {
+      const next = prev.filter((s) => {
+        const sameTable =
+          s.cafeSlug === cafeSlug && String(s.order?.tableNumber ?? '') === current.tableNumber;
+        if (!sameTable) return true;
+        const placedAt = new Date(s.order?.createdAt || s.savedAt || 0).getTime();
+        return placedAt >= startedAt;
+      });
+      if (next.length === prev.length) return prev;
+      writeOrderSessions(next);
+      return next;
+    });
+  }, []);
+
   const validateAndStoreQr = useCallback(async ({ cafeSlug, qrToken, tableNumber }) => {
     if (!cafeSlug || !qrToken) {
       clearCustomerSessionStorage();
@@ -202,6 +249,11 @@ export function CustomerSessionProvider({ children }) {
       setCafe(data.cafe);
       setTable(data.table);
       setSeasonalPromo(data.cafe?.seasonalPromo || null);
+      applyTableSitting({
+        cafeSlug: data.cafe.slug,
+        tableNumber: data.table.number,
+        sittingStartedAt: data.table.sittingStartedAt,
+      });
       setQrStatus('valid');
       setQrError('');
 
@@ -220,7 +272,7 @@ export function CustomerSessionProvider({ children }) {
     } finally {
       validatingRef.current = false;
     }
-  }, []);
+  }, [applyTableSitting]);
 
   // Capture QR params from URL or restore & revalidate sessionStorage on customer routes
   useEffect(() => {
@@ -507,6 +559,16 @@ export function CustomerSessionProvider({ children }) {
     onOrderEvent: handleCustomerOrderSocketEvent,
     onPaymentEvent: handleCustomerOrderSocketEvent,
     onAssistanceAcknowledged: handleAssistanceAcknowledged,
+    onTableStatus: (payload) => {
+      // The table was freed while this phone was open: the next guests start a new visit
+      if (payload?.status === 'Available' && payload.sittingStartedAt) {
+        applyTableSitting({
+          cafeSlug: qrCredentials?.cafeSlug,
+          tableNumber: payload.tableNumber,
+          sittingStartedAt: payload.sittingStartedAt,
+        });
+      }
+    },
     onAssistanceResolved: (payload) => {
       const type = payload?.requestType || 'waiter_assistance';
       setAssistanceByType((prev) => ({ ...prev, [type]: 'idle' }));

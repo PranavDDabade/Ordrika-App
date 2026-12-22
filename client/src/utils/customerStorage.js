@@ -123,3 +123,23 @@ export function writeGuestDetails({ name = '', email = '' } = {}) {
     // Storage can be blocked in private browsing; the guest simply types them again
   }
 }
+
+const TABLE_SITTING_KEY = 'cafeflow_table_sitting';
+
+/** Which table visit this phone last took part in: { cafeSlug, tableNumber, sittingStartedAt }. */
+export function readTableSitting() {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(TABLE_SITTING_KEY) || 'null');
+    return stored && typeof stored === 'object' ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeTableSitting(sitting) {
+  try {
+    window.localStorage.setItem(TABLE_SITTING_KEY, JSON.stringify(sitting));
+  } catch {
+    // Without storage the phone simply cannot tell visits apart across reloads
+  }
+}

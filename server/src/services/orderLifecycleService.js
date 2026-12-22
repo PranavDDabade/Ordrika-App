@@ -278,7 +278,7 @@ export async function clearTable({
   const closedIds = openOrders.map((o) => o._id);
   const freed = await Table.findOneAndUpdate(
     { _id: table._id, activeOrderId: { $in: [null, table.activeOrderId, ...closedIds] } },
-    { $set: { activeOrderId: null, status: 'Available' } },
+    { $set: { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() } },
     { new: true }
   );
   if (freed) emitTableStatusUpdated({ cafeId, table: freed });

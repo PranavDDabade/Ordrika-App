@@ -40,6 +40,12 @@ const tableSchema = new Schema(
       ref: 'Order',
       default: null,
     },
+    // When the current group of guests' visit began. Reset every time the table is freed, so
+    // the next guests never see the previous group's bill, orders or waiter requests.
+    sittingStartedAt: {
+      type: Date,
+      default: null,
+    },
     assignedWaiterId: {
       type: Schema.Types.ObjectId,
       ref: 'User',

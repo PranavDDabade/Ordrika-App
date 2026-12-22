@@ -805,6 +805,10 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
         409
       );
     }
+    if (body.status === 'Available' && table.status !== 'Available') {
+      // Freed by hand: whoever sits here next starts a fresh visit
+      table.sittingStartedAt = new Date();
+    }
     table.status = body.status;
   }
 
