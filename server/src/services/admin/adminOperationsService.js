@@ -1,3 +1,4 @@
+import { afterOrderStatusChange } from '../orderSideEffectsService.js';
 import mongoose from 'mongoose';
 import { Cafe } from '../../models/Cafe.js';
 import { Order } from '../../models/Order.js';
@@ -406,6 +407,7 @@ export async function updateAdminOrderStatus({
     order: updatedOrder,
     previousStatus: existing.status,
   });
+  await afterOrderStatusChange({ order: updatedOrder });
 
   if (releasedTableDoc) {
     emitTableStatusUpdated({ cafeId: cafeObjectId, table: releasedTableDoc });

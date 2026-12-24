@@ -84,6 +84,17 @@ const menuItemSchema = new Schema(
       enum: ['Available', 'Sold out'],
       default: 'Available',
     },
+    // null = stock not tracked; otherwise units left (auto-marks Sold out at 0)
+    stockQuantity: {
+      type: Number,
+      default: null,
+      min: [0, 'stockQuantity cannot be negative'],
+      validate: {
+        validator: (v) => v === null || Number.isInteger(v),
+        message: 'stockQuantity must be an integer',
+      },
+    },
+    soldOutReason: { type: String, trim: true, maxlength: 120, default: '' },
     isPopular: {
       type: Boolean,
       default: false,

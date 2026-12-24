@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, ClipboardList, PackageCheck, Printer, X } from 'lucide-react';
 import KitchenHeader from '../components/KitchenHeader';
 import KitchenSubHeader from '../components/KitchenSubHeader';
 import OrderColumn from '../components/OrderColumn';
 import KitchenStatusBar from '../components/KitchenStatusBar';
+import KitchenRejectDialog from '../components/KitchenRejectDialog';
+import KitchenStockPanel from '../components/KitchenStockPanel';
+import { printKitchenTicket } from '../utils/printKitchenTicket';
+import { useAuth } from '../../../context/AuthContext';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as kitchenService from '../../../services/kitchenService.js';
 import {
@@ -20,7 +24,10 @@ const KITCHEN_SOCKET_EVENTS = [
   'order:completed',
   'order:cancelled',
   'order:rejected',
+  'menu:updated',
 ];
+
+const AUTO_PRINT_KEY = 'cafeflow.kitchen.autoPrint';
 
 function formatSyncLabel() {
   return `All stations  /  Synced ${new Date().toLocaleTimeString([], {
@@ -30,6 +37,18 @@ function formatSyncLabel() {
 }
 
 export default function KitchenDashboardPage() {
+  const { user } = useAuth();
+  const [view, setView] = useState('orders');
+  const [stockTick, setStockTick] = useState(0);
+  const [rejectTarget, setRejectTarget] = useState(null);
+  const [notice, setNotice] = useState('');
+  const [autoPrint, setAutoPrint] = useState(() => {
+    try {
+      return window.localStorage.getItem(AUTO_PRINT_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [orders, setOrders] = useState([]);
   const [stats, setStats] = useState({
     newOrdersCount: 0,
@@ -96,18 +115,25 @@ export default function KitchenDashboardPage() {
       return;
     }
 
-    const hasNewArrival = currentNewIds.some((id) => !prevNewIdsRef.current.has(id));
+    const arrivals = currentNewIds.filter((id) => !prevNewIdsRef.current.has(id));
     prevNewIdsRef.current = new Set(currentNewIds);
 
-    if (hasNewArrival && soundEnabled) {
+    if (arrivals.length > 0 && soundEnabled) {
       playNotificationSound();
     }
-  }, [orders, isLoading, soundEnabled]);
+    if (arrivals.length > 0 && autoPrint) {
+      orders
+        .filter((o) => arrivals.includes(o.id))
+        .forEach((o, i) => setTimeout(() => printKitchenTicket(o, { cafeName: user?.cafe?.name }), i * 1500));
+    }
+  }, [orders, isLoading, soundEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { connectionState } = useStaffSocket({
     events: KITCHEN_SOCKET_EVENTS,
-    onEvent: () => {
-      loadKitchenBoard({ silent: true });
+    onEvent: (batch) => {
+      const names = (Array.isArray(batch) ? batch : [batch]).map((e) => (typeof e === 'string' ? e : e?.event || e?.name));
+      if (names.includes('menu:updated')) setStockTick((t) => t + 1);
+      if (names.some((n) => n !== 'menu:updated')) loadKitchenBoard({ silent: true });
     },
     onReconnect: () => {
       loadKitchenBoard({ silent: true });
@@ -161,6 +187,40 @@ export default function KitchenDashboardPage() {
     [transitioningOrderId, loadKitchenBoard]
   );
 
+  const handleReject = useCallback(
+    async (body) => {
+      const target = rejectTarget;
+      await kitchenService.rejectKitchenOrder(target.orderNumber, body);
+      setRejectTarget(null);
+      setNotice(
+        body.reason === 'out_of_stock'
+          ? `Order #${target.orderNumber} rejected. The item(s) are now Sold out on the menu.`
+          : `Order #${target.orderNumber} rejected. The guest has been told why.`
+      );
+      window.setTimeout(() => setNotice(''), 5000);
+      await loadKitchenBoard({ silent: true });
+      setStockTick((t) => t + 1);
+    },
+    [rejectTarget, loadKitchenBoard]
+  );
+
+  const handlePrint = useCallback(
+    (order) => printKitchenTicket(order, { cafeName: user?.cafe?.name, reprint: true }),
+    [user]
+  );
+
+  const toggleAutoPrint = () => {
+    setAutoPrint((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTO_PRINT_KEY, next ? '1' : '0');
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+  };
+
   const handleOpenHistory = async () => {
     setIsHistoryOpen(true);
     setHistoryLoading(true);
@@ -192,6 +252,60 @@ export default function KitchenDashboardPage() {
           onOpenHistory={handleOpenHistory}
         />
 
+        <div className="w-full flex flex-wrap items-center justify-between gap-3">
+          <div className="flex p-1 rounded-md bg-surface" role="tablist" aria-label="Kitchen view">
+            {[
+              ['orders', 'Orders', ClipboardList],
+              ['stock', 'Stock', PackageCheck],
+            ].map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={view === id}
+                onClick={() => setView(id)}
+                className={`relative h-9 px-4 rounded-sm font-sans font-semibold text-[13px] inline-flex items-center gap-2 ${
+                  view === id ? 'text-surface' : 'text-text hover:text-primary'
+                }`}
+              >
+                {view === id && (
+                  <motion.span layoutId="kitchen-view-pill" className="absolute inset-0 rounded-sm bg-primary" />
+                )}
+                <Icon className="relative w-4 h-4" />
+                <span className="relative">{label}</span>
+              </button>
+            ))}
+          </div>
+          {view === 'orders' && (
+            <button
+              type="button"
+              onClick={toggleAutoPrint}
+              aria-pressed={autoPrint}
+              title="Prints a kitchen ticket automatically when a new order arrives"
+              className={`h-9 px-3 rounded-sm font-sans text-[12px] font-semibold inline-flex items-center gap-2 transition-colors ${
+                autoPrint ? 'bg-primary text-surface' : 'bg-surface text-text hover:bg-secondary/60'
+              }`}
+            >
+              <Printer className="w-4 h-4" />
+              Auto-print tickets: {autoPrint ? 'On' : 'Off'}
+            </button>
+          )}
+        </div>
+
+        <AnimatePresence>
+          {notice && (
+            <motion.p
+              role="status"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="w-full rounded-md bg-secondary px-4 py-2.5 font-sans text-[13px] text-primary"
+            >
+              {notice}
+            </motion.p>
+          )}
+        </AnimatePresence>
+
         {errorMessage && (
           <div
             role="alert"
@@ -211,7 +325,9 @@ export default function KitchenDashboardPage() {
           </div>
         )}
 
-        {isLoading ? (
+        {view === 'stock' ? (
+          <KitchenStockPanel refreshTick={stockTick} />
+        ) : isLoading ? (
           <div className="w-full flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 items-stretch">
             {KITCHEN_COLUMNS.map((col) => (
               <div
@@ -232,6 +348,8 @@ export default function KitchenDashboardPage() {
                 orders={ordersByStatus[column.id] || []}
                 transitioningOrderId={transitioningOrderId}
                 onAdvanceOrder={handleAdvanceOrder}
+                onRejectOrder={setRejectTarget}
+                onPrintOrder={handlePrint}
               />
             ))}
           </div>
@@ -239,6 +357,8 @@ export default function KitchenDashboardPage() {
       </main>
 
       <KitchenStatusBar connectionState={connectionState} syncText={syncText} />
+
+      <KitchenRejectDialog order={rejectTarget} onClose={() => setRejectTarget(null)} onConfirm={handleReject} />
 
       <AnimatePresence>
         {isHistoryOpen && (

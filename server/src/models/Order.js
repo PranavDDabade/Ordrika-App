@@ -91,6 +91,22 @@ const orderSchema = new Schema(
     customerDetails: {
       name: { type: String, trim: true, default: 'Guest' },
       email: { type: String, lowercase: true, trim: true, default: '' },
+      // E.164-style digits with country code, e.g. 919876543210 ('' = not shared)
+      phone: { type: String, trim: true, default: '' },
+    },
+    // Guest opted in to order updates on this channel (null = no messages)
+    notifyChannel: { type: String, enum: ['whatsapp', 'sms', null], default: null },
+    couponCode: { type: String, trim: true, uppercase: true, default: '' },
+    discountPaise: { type: Number, default: 0, min: 0, validate: integerValidator },
+    loyaltyPointsRedeemed: { type: Number, default: 0, min: 0 },
+    loyaltyDiscountPaise: { type: Number, default: 0, min: 0, validate: integerValidator },
+    // null until points are credited (on serve); guards against double credit
+    loyaltyPointsEarned: { type: Number, default: null },
+    // Set once stock / loyalty points / coupon use were given back after reject/cancel
+    resourcesReleasedAt: { type: Date, default: null },
+    rejection: {
+      reason: { type: String, enum: ['out_of_stock', 'kitchen_busy', 'closing', 'other', null], default: null },
+      outOfStockItems: { type: [String], default: [] },
     },
     items: {
       type: [orderItemSnapshotSchema],

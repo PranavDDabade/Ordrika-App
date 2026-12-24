@@ -17,6 +17,7 @@ import {
 } from './orderService.js';
 import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './paymentService.js';
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
+import { afterOrderStatusChange } from './orderSideEffectsService.js';
 
 const CLOSED_STATUSES = ['completed', 'cancelled', 'rejected'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -58,6 +59,8 @@ async function closeOrder({ orderId, match, nextStatus, reason = '', markPaid = 
     const { order, previousStatus, table } = result;
     emitOrderStatusUpdated({ cafeId: order.cafeId, order, previousStatus });
     if (table) emitTableStatusUpdated({ cafeId: order.cafeId, table });
+    // Gives back stock, coupon use and points, awards points and sends the guest an update
+    await afterOrderStatusChange({ order });
   }
   return result;
 }

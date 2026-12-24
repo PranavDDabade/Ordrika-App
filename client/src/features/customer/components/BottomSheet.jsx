@@ -1,11 +1,13 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 /**
  * Accessible bottom sheet with backdrop, spring slide-up and drag-to-dismiss.
  */
 export default function BottomSheet({ open, onClose, title, subtitle, children, labelId }) {
+  const t = useT();
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
@@ -28,7 +30,7 @@ export default function BottomSheet({ open, onClose, title, subtitle, children, 
         <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-labelledby={id}>
           <motion.button
             type="button"
-            aria-label="Close"
+            aria-label={t('common.close')}
             onClick={onClose}
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -62,7 +64,7 @@ export default function BottomSheet({ open, onClose, title, subtitle, children, 
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="p-2 -mr-2 rounded-full text-muted hover:bg-background hover:text-text transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               >
                 <X className="w-5 h-5" />

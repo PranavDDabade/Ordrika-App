@@ -556,11 +556,37 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 </p>
               )}
 
+              {selectedOrder.rejection?.reason === 'out_of_stock' && selectedOrder.rejection.outOfStockItems?.length > 0 && (
+                <p className="rounded-md bg-warning px-3 py-2 font-sans text-[12px] leading-[18px] text-danger">
+                  Rejected by kitchen — out of stock: {selectedOrder.rejection.outOfStockItems.join(', ')}
+                </p>
+              )}
+
+              {(selectedOrder.customerPhoneLast4 || selectedOrder.loyaltyPointsEarned > 0) && (
+                <p className="font-sans text-[12px] leading-[18px] text-muted">
+                  {selectedOrder.customerPhoneLast4 ? `Guest phone •••• ${selectedOrder.customerPhoneLast4}` : ''}
+                  {selectedOrder.customerPhoneLast4 && selectedOrder.loyaltyPointsEarned > 0 ? ' · ' : ''}
+                  {selectedOrder.loyaltyPointsEarned > 0 ? `${selectedOrder.loyaltyPointsEarned} loyalty points earned` : ''}
+                </p>
+              )}
+
               <div className="flex flex-col gap-1 pt-2 border-t border-border font-sans text-[13px]">
                 <div className="flex items-center justify-between text-muted">
                   <span>Subtotal</span>
                   <span>{formatPaise(selectedOrder.subtotalPaise)}</span>
                 </div>
+                {selectedOrder.discountPaise > 0 && (
+                  <div className="flex items-center justify-between text-success">
+                    <span>Coupon {selectedOrder.couponCode}</span>
+                    <span>−{formatPaise(selectedOrder.discountPaise)}</span>
+                  </div>
+                )}
+                {selectedOrder.loyaltyPointsRedeemed > 0 && (
+                  <div className="flex items-center justify-between text-success">
+                    <span>Points redeemed ({selectedOrder.loyaltyPointsRedeemed})</span>
+                    <span>−{formatPaise(selectedOrder.loyaltyDiscountPaise || selectedOrder.loyaltyPointsRedeemed * 100)}</span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between text-muted">
                   <span>Tax</span>
                   <span>{formatPaise(selectedOrder.taxPaise)}</span>

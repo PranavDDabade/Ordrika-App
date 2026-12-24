@@ -12,6 +12,8 @@ import OrderActions from '../components/OrderActions.jsx';
 import BillLink from '../components/BillLink.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+import { declineMessage } from '../components/orderText.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 function SuccessMark({ declined }) {
   return (
@@ -57,6 +59,7 @@ export default function CustomerConfirmationPage() {
   const navigate = useNavigate();
   const { activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
   const [refreshError, setRefreshError] = useState('');
+  const t = useT();
 
   const order = activeOrderSession?.order || null;
   const cafeSlug = activeOrderSession?.cafeSlug;
@@ -81,12 +84,12 @@ export default function CustomerConfirmationPage() {
 
   if (!orderNumber || !trackingToken || !order) {
     return (
-      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" showActions={false} />}>
+      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} showActions={false} />}>
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-16">
-          <h1 className="font-display font-semibold text-[26px] text-text">No recent order</h1>
-          <p className="font-sans text-[14px] text-muted">We couldn’t find an order from this device.</p>
+          <h1 className="font-display font-semibold text-[26px] text-text">{t('confirm.none')}</h1>
+          <p className="font-sans text-[14px] text-muted">{t('confirm.noneHint')}</p>
           <Link to="/customer/menu" className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]">
-            Browse the menu
+            {t('common.browseMenu')}
           </Link>
         </div>
       </CustomerShell>
@@ -98,23 +101,23 @@ export default function CustomerConfirmationPage() {
   const isCancelled = order.status === 'cancelled';
   const isDeclined = isRejected || isCancelled;
   const awaitingPayment = order.paymentMethod === 'razorpay' && !isPaid && !isDeclined;
-  const tableLabel = order.tableNumber ? `Table ${order.tableNumber}` : 'your table';
+  const tableLabel = order.tableNumber ? t('common.table', { n: order.tableNumber }) : t('common.yourTable');
 
   const headline = isRejected
-    ? 'Order rejected'
+    ? t('confirm.rejected')
     : isCancelled
-      ? 'Order cancelled'
+      ? t('confirm.cancelled')
       : awaitingPayment
-        ? 'Almost there!'
-        : 'Order placed!';
+        ? t('confirm.almost')
+        : t('confirm.placed');
 
   const subline = isDeclined
-    ? order.statusReason || 'The cafe couldn’t fulfil this order. Please speak with your waiter or order again.'
+    ? declineMessage(order, t)
     : awaitingPayment
-      ? 'Complete your payment and the kitchen will start right away.'
-      : `We’ve sent it to the kitchen. We’ll bring it to ${tableLabel}.`;
+      ? t('confirm.payBody')
+      : t('confirm.sentBody', { table: tableLabel });
 
-  const extraLine = describeRefund(order) || describeWait(order);
+  const extraLine = describeRefund(order, t) || describeWait(order, t);
 
   const footer = (
     <div className="flex flex-col gap-2">
@@ -128,7 +131,7 @@ export default function CustomerConfirmationPage() {
           }}
           className="w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px]"
         >
-          Back to menu
+          {t('common.backToMenu')}
         </motion.button>
       ) : awaitingPayment ? (
         <motion.button
@@ -137,7 +140,7 @@ export default function CustomerConfirmationPage() {
           onClick={() => navigate('/customer/checkout?retryPayment=1')}
           className="w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px]"
         >
-          Complete payment · {formatPaise(order.totalPaise)}
+          {t('confirm.completePay', { amount: formatPaise(order.totalPaise) })}
         </motion.button>
       ) : (
         <motion.button
@@ -146,7 +149,7 @@ export default function CustomerConfirmationPage() {
           onClick={() => navigate('/customer/order-tracking')}
           className="group w-full h-14 rounded-full bg-primary text-surface shadow-lift font-sans font-semibold text-[15px] inline-flex items-center justify-center gap-2"
         >
-          Track my order
+          {t('confirm.track')}
           <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
         </motion.button>
       )}
@@ -156,14 +159,14 @@ export default function CustomerConfirmationPage() {
           className="w-full h-11 rounded-full inline-flex items-center justify-center gap-1.5 font-sans font-semibold text-[14px] text-primary hover:bg-secondary transition-colors"
         >
           <Plus className="w-4 h-4" />
-          Order something else
+          {t('confirm.orderMore')}
         </Link>
       )}
     </div>
   );
 
   return (
-    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />} footer={footer}>
+    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />} footer={footer}>
       <motion.div variants={listContainer} initial="initial" animate="animate" className="flex flex-col items-center text-center gap-4 pt-6">
         <SuccessMark declined={isDeclined} />
         <motion.div variants={listItem} className="flex flex-col gap-1.5">
@@ -174,6 +177,11 @@ export default function CustomerConfirmationPage() {
               {extraLine}
             </p>
           )}
+          {!isDeclined && order.notifyChannel && (
+            <p className="font-sans text-[12px] text-mocha-deep">
+              {t('confirm.updatesOn', { channel: order.notifyChannel === 'whatsapp' ? 'WhatsApp' : 'SMS' })}
+            </p>
+          )}
         </motion.div>
         <motion.div
           variants={listItem}
@@ -181,7 +189,7 @@ export default function CustomerConfirmationPage() {
             isDeclined ? 'bg-warning text-danger' : 'bg-secondary text-primary'
           }`}
         >
-          Order #{order.orderNumber}
+          {t('common.order', { n: order.orderNumber })}
         </motion.div>
       </motion.div>
 
@@ -189,13 +197,13 @@ export default function CustomerConfirmationPage() {
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, delay: 0.35, ease: EASE_OUT }}
-        aria-label="Order summary"
+        aria-label={t('confirm.summary')}
         className="relative w-full bg-surface rounded-lg p-5 flex flex-col gap-3 shadow-card mt-2"
       >
         <div className="flex items-center justify-between">
-          <h2 className="font-display font-semibold text-[17px] text-text">Summary</h2>
+          <h2 className="font-display font-semibold text-[17px] text-text">{t('confirm.summary')}</h2>
           <span className="font-sans text-[12px] text-muted">
-            {order.paymentMethod === 'pay_at_counter' ? 'Pay at counter' : 'Online'} · {order.paymentStatus}
+            {order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {order.paymentStatus}
           </span>
         </div>
         <ul className="flex flex-col gap-2.5">
@@ -213,8 +221,24 @@ export default function CustomerConfirmationPage() {
             </li>
           ))}
         </ul>
+        {(order.discountPaise > 0 || order.loyaltyPointsRedeemed > 0) && (
+          <div className="pt-3 border-t border-dashed border-border flex flex-col gap-1.5 font-sans text-[13px] text-success">
+            {order.discountPaise > 0 && (
+              <div className="flex justify-between">
+                <span>{t('bill.coupon', { code: order.couponCode })}</span>
+                <span className="tabular">−{formatPaise(order.discountPaise)}</span>
+              </div>
+            )}
+            {order.loyaltyPointsRedeemed > 0 && (
+              <div className="flex justify-between">
+                <span>{t('bill.points', { n: order.loyaltyPointsRedeemed })}</span>
+                <span className="tabular">−{formatPaise(order.loyaltyDiscountPaise || order.loyaltyPointsRedeemed * 100)}</span>
+              </div>
+            )}
+          </div>
+        )}
         <div className="pt-3 border-t border-dashed border-border flex items-center justify-between font-sans font-semibold text-[15px] text-text">
-          <span>Total</span>
+          <span>{t('bill.total')}</span>
           <span className="tabular">{formatPaise(order.totalPaise)}</span>
         </div>
         <button
@@ -223,7 +247,7 @@ export default function CustomerConfirmationPage() {
           className="self-start inline-flex items-center gap-1.5 font-sans font-semibold text-[13px] text-primary underline underline-offset-2"
         >
           <Download className="w-3.5 h-3.5" />
-          Download order summary
+          {t('track.downloadReceipt')}
         </button>
       </motion.section>
 

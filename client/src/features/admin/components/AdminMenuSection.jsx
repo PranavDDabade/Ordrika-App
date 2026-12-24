@@ -16,6 +16,16 @@ import {
 } from '../../../services/adminService';
 import { formatPaise } from '../../../utils/currency';
 import { resolveMenuImage } from '../../../utils/menuImageResolver';
+import DishPhotoPicker from './DishPhotoPicker';
+
+/** '' = not tracked (unlimited); otherwise a whole number of portions left. */
+function parseStockInput(raw) {
+  const v = String(raw ?? '').trim();
+  if (v === '') return { ok: true, value: null };
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > 100000) return { ok: false };
+  return { ok: true, value: n };
+}
 
 const IMAGE_PRESETS = [
   {
@@ -81,6 +91,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
   const [isQuickCatOpen, setIsQuickCatOpen] = useState(false);
   const [quickCatName, setQuickCatName] = useState('');
   const [isCreatingCat, setIsCreatingCat] = useState(false);
+  const [isUploadingPhoto, setIsUploadingPhoto] = useState(false);
 
   const [newDraft, setNewDraft] = useState({
     name: '',
@@ -92,6 +103,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
     isPopular: false,
     dietType: '',
     addOns: [],
+    stockQuantity: '',
   });
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
@@ -185,6 +197,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
       isPopular: Boolean(item.isPopular),
       dietType: item.dietType || '',
       addOns: serializeAddOns(item.addOns),
+      stockQuantity: item.stockQuantity === null || item.stockQuantity === undefined ? '' : String(item.stockQuantity),
     });
   };
 
@@ -196,6 +209,11 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
     const pricePaise = rupeesToPaise(editingItem.priceRupees);
     if (pricePaise === null) {
       setActionError('Price must be a valid non-negative amount in rupees.');
+      return;
+    }
+    const editStock = parseStockInput(editingItem.stockQuantity);
+    if (!editStock.ok) {
+      setActionError('Stock must be a whole number, or empty for unlimited.');
       return;
     }
 
@@ -212,6 +230,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         isPopular: Boolean(editingItem.isPopular),
         dietType: editingItem.dietType || '',
         addOns,
+        stockQuantity: editStock.value,
       });
       if (updated) {
         setItems((prev) => prev.map((it) => (it.id === editingItem.id ? updated : it)));
@@ -265,6 +284,11 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
       setActionError('Please create or select a category first.');
       return;
     }
+    const newStock = parseStockInput(newDraft.stockQuantity);
+    if (!newStock.ok) {
+      setActionError('Stock must be a whole number, or empty for unlimited.');
+      return;
+    }
 
     setIsSubmitting(true);
     try {
@@ -279,6 +303,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         isPopular: Boolean(newDraft.isPopular),
         dietType: newDraft.dietType || '',
         addOns,
+        stockQuantity: newStock.value,
       });
       if (created) {
         setItems((prev) => [created, ...prev]);
@@ -293,6 +318,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
         isPopular: false,
         dietType: '',
         addOns: [],
+        stockQuantity: '',
       });
       setIsAddOpen(false);
     } catch (err) {
@@ -511,11 +537,26 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 transition={{ duration: 0.2, delay: Math.min(index, 8) * 0.03 }}
                 className="bg-surface rounded-lg p-4 flex flex-col gap-3"
               >
-                <MenuImage
-                  src={resolveMenuImage(item.imageUrl)}
-                  alt={item.name}
-                  className="w-full h-[144px] rounded-md object-cover block"
-                />
+                <div className="relative">
+                  <MenuImage
+                    src={resolveMenuImage(item.imageUrl)}
+                    alt={item.name}
+                    className="w-full h-[144px] rounded-md object-cover block"
+                  />
+                  {item.stockQuantity !== null && item.stockQuantity !== undefined && (
+                    <span
+                      className={`absolute left-2 top-2 px-2 py-0.5 rounded-sm font-sans font-semibold text-[11px] ${
+                        item.stockQuantity === 0
+                          ? 'bg-danger text-surface'
+                          : item.stockQuantity <= 5
+                            ? 'bg-warning text-danger'
+                            : 'bg-surface/90 text-primary'
+                      }`}
+                    >
+                      {item.stockQuantity === 0 ? 'Out of stock' : `${item.stockQuantity} left`}
+                    </span>
+                  )}
+                </div>
 
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-start justify-between gap-2">
@@ -548,6 +589,9 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                       {isBusy ? 'Updating...' : item.availability}
                     </button>
                   </div>
+                  {!isAvailable && item.soldOutReason && (
+                    <span className="font-sans text-[11px] text-danger">{item.soldOutReason}</span>
+                  )}
 
                   {item.category?.name && (
                     <span className="font-sans text-[12px] text-muted">
@@ -697,29 +741,27 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Dish photo</span>
-                  <select
-                    value={
-                      IMAGE_PRESETS.some((p) => p.value === editingItem.imageUrl)
-                        ? editingItem.imageUrl
-                        : 'custom'
-                    }
-                    onChange={(e) => {
-                      if (e.target.value !== 'custom') {
-                        setEditingItem((prev) => ({ ...prev, imageUrl: e.target.value }));
-                      }
-                    }}
+                  <span className="font-sans text-[12px] text-muted">Portions in stock</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="numeric"
+                    value={editingItem.stockQuantity}
+                    onChange={(e) => setEditingItem((prev) => ({ ...prev, stockQuantity: e.target.value }))}
+                    placeholder="Unlimited"
                     className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    {IMAGE_PRESETS.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                    <option value="custom">Custom URL</option>
-                  </select>
+                  />
                 </label>
               </div>
+
+              <DishPhotoPicker
+                value={editingItem.imageUrl}
+                onChange={(url) => setEditingItem((prev) => ({ ...prev, imageUrl: url }))}
+                presets={IMAGE_PRESETS}
+                disabled={isSubmitting}
+                onBusyChange={setIsUploadingPhoto}
+              />
 
               <label className="flex flex-col gap-1">
                 <span className="font-sans text-[12px] text-muted">Description</span>
@@ -790,7 +832,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isUploadingPhoto}
                   className="px-5 py-2.5 rounded-md bg-primary font-sans font-semibold text-[14px] text-surface disabled:opacity-50"
                 >
                   {isSubmitting ? 'Saving...' : 'Save changes'}
@@ -922,22 +964,27 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 </label>
 
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Dish photo</span>
-                  <select
-                    value={newDraft.imageUrl}
-                    onChange={(e) =>
-                      setNewDraft((prev) => ({ ...prev, imageUrl: e.target.value }))
-                    }
+                  <span className="font-sans text-[12px] text-muted">Portions in stock</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    inputMode="numeric"
+                    value={newDraft.stockQuantity}
+                    onChange={(e) => setNewDraft((prev) => ({ ...prev, stockQuantity: e.target.value }))}
+                    placeholder="Unlimited"
                     className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
-                  >
-                    {IMAGE_PRESETS.map((p) => (
-                      <option key={p.value} value={p.value}>
-                        {p.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </label>
               </div>
+
+              <DishPhotoPicker
+                value={newDraft.imageUrl}
+                onChange={(url) => setNewDraft((prev) => ({ ...prev, imageUrl: url }))}
+                presets={IMAGE_PRESETS}
+                disabled={isSubmitting}
+                onBusyChange={setIsUploadingPhoto}
+              />
 
               <label className="flex flex-col gap-1">
                 <span className="font-sans text-[12px] text-muted">Description</span>
@@ -998,7 +1045,7 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isUploadingPhoto}
                   className="px-5 py-2.5 rounded-md bg-primary font-sans font-semibold text-[14px] text-surface disabled:opacity-50"
                 >
                   {isSubmitting ? 'Adding...' : 'Add item'}

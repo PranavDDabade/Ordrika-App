@@ -298,3 +298,56 @@ export const patchTaxSettings = asyncHandler((req) =>
     body: req.body,
   })
 );
+
+// Branding, images, coupons, loyalty, guest messages
+export const postAsset = asyncHandler(
+  (req) =>
+    adminService.uploadCafeAsset({
+      cafeId: req.cafeId,
+      user: req.user,
+      kind: String(req.query?.kind || ''),
+      contentType: req.headers['content-type'],
+      buffer: Buffer.isBuffer(req.body) ? req.body : null,
+    }),
+  201
+);
+export const patchBrandingSettings = asyncHandler((req) =>
+  adminService.updateCafeBranding({ cafeId: req.cafeId, user: req.user, body: req.body })
+);
+export const patchLoyaltySettings = asyncHandler((req) =>
+  adminService.updateAdminLoyaltySettings({ cafeId: req.cafeId, user: req.user, body: req.body })
+);
+export const patchNotificationSettings = asyncHandler((req) =>
+  adminService.updateAdminNotificationSettings({ cafeId: req.cafeId, user: req.user, body: req.body })
+);
+export const getLoyaltyMembers = asyncHandler((req) =>
+  adminService.listAdminLoyaltyMembers({ cafeId: req.cafeId, query: req.query })
+);
+export const getCoupons = asyncHandler((req) => adminService.listAdminCoupons({ cafeId: req.cafeId }));
+export const postCoupon = asyncHandler(
+  (req) =>
+    adminService.createAdminCoupon({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      user: req.user,
+      body: req.body,
+    }),
+  201
+);
+export const patchCoupon = asyncHandler((req) =>
+  adminService.updateAdminCoupon({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    couponId: req.params.couponId,
+    body: req.body,
+  })
+);
+export const deleteCoupon = asyncHandler((req) =>
+  adminService.deleteAdminCoupon({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    couponId: req.params.couponId,
+  })
+);

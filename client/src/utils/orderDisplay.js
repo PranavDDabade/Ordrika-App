@@ -10,24 +10,24 @@ export const isAwaitingOnlinePayment = (order) =>
       !isOrderClosed(order)
   );
 
-export function describeRefund(order) {
-  const extraPayment = !['cancelled', 'rejected'].includes(order?.status);
-  const subject = extraPayment ? 'Your extra payment' : 'Your payment';
+/** `t` is the guest-language translator from useT(). */
+export function describeRefund(order, t) {
+  const extra = !['cancelled', 'rejected'].includes(order?.status) ? 'Extra' : '';
   switch (order?.refundStatus) {
     case 'processed':
-      return `${subject} has been refunded. Banks usually show it within 5–7 working days.`;
+      return t(`refund.processed${extra}`);
     case 'pending':
-      return `${subject} is being refunded.`;
+      return t(`refund.pending${extra}`);
     case 'failed':
-      return `${subject} could not be refunded automatically yet. The cafe has been alerted. Please show this screen to a staff member.`;
+      return t(`refund.failed${extra}`);
     default:
       return '';
   }
 }
 
-export function describeWait(order) {
+export function describeWait(order, t) {
   const minutes = order?.estimatedWaitMinutes;
   if (!minutes || isAwaitingOnlinePayment(order)) return '';
   if (!['new', 'accepted', 'preparing'].includes(order.status)) return '';
-  return `Orders are usually ready in about ${minutes} min right now.`;
+  return t('wait.usual', { n: minutes });
 }

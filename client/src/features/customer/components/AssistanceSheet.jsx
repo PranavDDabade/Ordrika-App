@@ -3,6 +3,7 @@ import { BellRing, Check, GlassWater, ReceiptText, UtensilsCrossed } from 'lucid
 import BottomSheet from './BottomSheet.jsx';
 import { ASSISTANCE_OPTIONS, useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import { listContainer, listItem } from './motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 const ICONS = {
   waiter_assistance: BellRing,
@@ -11,16 +12,12 @@ const ICONS = {
   bill: ReceiptText,
 };
 
-const STATUS_LABEL = {
-  submitting: 'Sending…',
-  pending: 'Requested',
-  acknowledged: 'On the way',
-};
 
 export default function AssistanceSheet({ open, onClose }) {
   const { table, assistanceByType, assistanceNotice, requestAssistance, cafe } =
     useCustomerSession();
-  const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'your table');
+  const t = useT();
+  const tableLabel = table?.number ? t('common.table', { n: table.number }) : t('common.yourTable');
   const disabled = cafe?.orderingPreferences?.tableService === false;
 
   return (
@@ -28,12 +25,12 @@ export default function AssistanceSheet({ open, onClose }) {
       open={open}
       onClose={onClose}
       labelId="assistance-title"
-      title="How can we help?"
-      subtitle={`We'll send a waiter to ${tableLabel}.`}
+      title={t('assist.title')}
+      subtitle={t('assist.subtitle', { table: tableLabel })}
     >
       {disabled ? (
         <p className="font-sans text-[14px] leading-[22px] text-muted pb-4">
-          Table service is turned off right now. Please visit the counter.
+          {t('assist.off')}
         </p>
       ) : (
         <motion.ul
@@ -75,10 +72,10 @@ export default function AssistanceSheet({ open, onClose }) {
                   </span>
                   <span className="flex flex-col gap-0.5">
                     <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-                      {opt.label}
+                      {t(`assist.${opt.type}`)}
                     </span>
                     <span className="font-sans text-[12px] leading-[17px] text-muted">
-                      {STATUS_LABEL[status] || opt.hint}
+                      {status !== 'idle' ? t(`assist.${status}`) : t(`assist.${opt.type}.hint`)}
                     </span>
                   </span>
                 </motion.button>

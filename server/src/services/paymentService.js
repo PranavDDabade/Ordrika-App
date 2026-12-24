@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
+import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { resolveCafeBySlug } from './qrService.js';
 import {
   getRazorpayGateway,
@@ -92,6 +93,10 @@ function applyCapturedPayment({ order, payment, gatewayPayment = {} }) {
 async function finishCapture({ order, payment, result, razorpayGateway, razorpayConfig }) {
   if (!result.duplicate) {
     emitPaymentCaptured({ cafeId: order.cafeId, order, payment, newlyPaid: result.newlyPaid });
+  }
+  // The kitchen only sees online orders once paid, so that is when the guest hears "order received"
+  if (!result.duplicate && result.newlyPaid && !result.refund) {
+    void notifyOrderReceived({ order });
   }
   if (!result.refund) return order;
 

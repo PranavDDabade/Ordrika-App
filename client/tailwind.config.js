@@ -31,25 +31,31 @@ export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
   theme: {
     extend: {
+      // Themeable colours read CSS variables ("R G B") so each cafe's palette
+      // (src/theme/themes.js) can recolour the guest site; defaults live in index.css.
       colors: {
-        background: palette.milk,
-        primary: palette.espresso,
-        secondary: palette.crema,
-        accent: palette.mocha,
-        warning: palette.foam,
+        background: 'rgb(var(--c-background) / <alpha-value>)',
+        primary: 'rgb(var(--c-primary) / <alpha-value>)',
+        secondary: 'rgb(var(--c-secondary) / <alpha-value>)',
+        accent: 'rgb(var(--c-accent) / <alpha-value>)',
+        warning: 'rgb(var(--c-warning) / <alpha-value>)',
         danger: palette.chili,
-        text: palette.roast,
-        muted: palette.grounds,
+        text: 'rgb(var(--c-text) / <alpha-value>)',
+        muted: 'rgb(var(--c-muted) / <alpha-value>)',
         surface: '#FFFFFF',
-        border: palette.paper,
+        border: 'rgb(var(--c-border) / <alpha-value>)',
         success: palette.veg,
-        mocha: { DEFAULT: palette.mocha, deep: palette.mochaDeep },
+        mocha: {
+          DEFAULT: 'rgb(var(--c-accent) / <alpha-value>)',
+          deep: 'rgb(var(--c-accent-deep) / <alpha-value>)',
+        },
         diet: { veg: palette.veg, nonveg: palette.nonVeg, egg: palette.egg },
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-        heading: ['"Plus Jakarta Sans"', 'system-ui', '-apple-system', 'sans-serif'],
-        display: ['Fraunces', 'Georgia', 'serif'],
+        // Devanagari fallbacks render Hindi / Marathi with matching weight
+        sans: ['Inter', '"Noto Sans Devanagari"', 'system-ui', '-apple-system', 'sans-serif'],
+        heading: ['"Plus Jakarta Sans"', '"Noto Sans Devanagari"', 'system-ui', '-apple-system', 'sans-serif'],
+        display: ['Fraunces', '"Noto Serif Devanagari"', 'Georgia', 'serif'],
       },
       borderRadius: {
         sm: '8px',

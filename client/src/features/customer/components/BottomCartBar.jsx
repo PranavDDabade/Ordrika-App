@@ -2,12 +2,13 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronRight, ShoppingBag } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
 import { springSoft } from './motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 /**
  * Floating cart pill. Slides in with the first item and the badge pops on every change.
  */
 export default function BottomCartBar({ totalItems, totalPaise, onOpenCart }) {
-  const itemWord = totalItems === 1 ? 'item' : 'items';
+  const t = useT();
 
   return (
     <div className="sticky bottom-0 z-30 w-full px-5 pb-safe pt-3 pointer-events-none">
@@ -36,9 +37,9 @@ export default function BottomCartBar({ totalItems, totalPaise, onOpenCart }) {
               </motion.span>
             </span>
             <span className="flex flex-col items-start leading-tight">
-              <span className="font-sans font-semibold text-[14px]">View cart</span>
+              <span className="font-sans font-semibold text-[14px]">{t('cart.view')}</span>
               <span className="font-sans text-[11px] text-surface/70">
-                {totalItems} {itemWord}
+                {totalItems === 1 ? t('common.item') : t('common.items', { n: totalItems })}
               </span>
             </span>
             <span className="ml-auto inline-flex items-center gap-1 font-sans font-semibold text-[15px] tabular">

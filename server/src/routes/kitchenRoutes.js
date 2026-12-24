@@ -7,6 +7,9 @@ import {
   getKitchenOrder,
   patchKitchenOrderStatus,
   getKitchenDashboardStats,
+  patchKitchenOrderReject,
+  getKitchenMenu,
+  patchKitchenMenuStock,
 } from '../controllers/kitchenController.js';
 
 const router = Router();
@@ -19,5 +22,8 @@ router.get('/orders/history', getKitchenHistory);
 router.get('/orders', getKitchenOrders);
 router.get('/orders/:orderNumber', getKitchenOrder);
 router.patch('/orders/:orderNumber/status', patchKitchenOrderStatus);
+router.patch('/orders/:orderNumber/reject', patchKitchenOrderReject);
+router.get('/menu', getKitchenMenu);
+router.patch('/menu/:itemId/stock', patchKitchenMenuStock);
 
 export default router;

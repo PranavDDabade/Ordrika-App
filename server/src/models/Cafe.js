@@ -79,6 +79,29 @@ const cafeSchema = new Schema(
       kitchenAutoAccept: { type: Boolean, default: false },
       soundAlerts: { type: Boolean, default: true },
       dailySummary: { type: Boolean, default: true },
+      // When true, guests cannot place orders outside the configured business hours
+    },
+    branding: {
+      logoAssetId: { type: Schema.Types.ObjectId, ref: 'Asset', default: null },
+      // Curated palette id, or 'custom' to use customColors
+      themeId: { type: String, trim: true, default: 'roastery' },
+      customColors: {
+        primary: { type: String, trim: true, default: '' },
+        accent: { type: String, trim: true, default: '' },
+      },
+      defaultLanguage: { type: String, enum: ['en', 'hi', 'mr'], default: 'en' },
+    },
+    loyalty: {
+      enabled: { type: Boolean, default: false },
+      // Points earned per ₹100 of the final bill (1 point = ₹1 when redeemed)
+      pointsPer100Rupees: { type: Number, default: 5, min: 0, max: 100 },
+      minRedeemPoints: { type: Number, default: 50, min: 1 },
+      // Highest share of the bill that points can pay for (percent)
+      maxRedeemPercent: { type: Number, default: 20, min: 1, max: 100 },
+    },
+    notifications: {
+      whatsappEnabled: { type: Boolean, default: false },
+      smsEnabled: { type: Boolean, default: false },
     },
     taxRateBps: {
       type: Number,

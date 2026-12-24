@@ -12,6 +12,8 @@ export default function OrderColumn({
   orders,
   transitioningOrderId,
   onAdvanceOrder,
+  onRejectOrder,
+  onPrintOrder,
 }) {
   const bgClass = VARIANT_CLASSES[column.variant] || VARIANT_CLASSES.plain;
   const isPlainColumn = column.variant === 'plain';
@@ -51,6 +53,8 @@ export default function OrderColumn({
                   onAdvanceOrder(order.id, column.nextStatus);
                 }
               }}
+              onReject={column.nextStatus && onRejectOrder ? () => onRejectOrder(order) : undefined}
+              onPrint={onPrintOrder ? () => onPrintOrder(order) : undefined}
             />
           ))}
         </AnimatePresence>

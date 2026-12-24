@@ -1,13 +1,14 @@
 import { motion } from 'framer-motion';
 import { BellRing, ChefHat, ClipboardCheck, CookingPot, HandPlatter } from 'lucide-react';
 import { EASE_OUT } from './motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 export const ORDER_STAGES = [
-  { key: 'new', label: 'Received', tsKey: 'receivedAt', Icon: ClipboardCheck },
-  { key: 'accepted', label: 'Accepted', tsKey: 'acceptedAt', Icon: ChefHat },
-  { key: 'preparing', label: 'Cooking', tsKey: 'preparingAt', Icon: CookingPot },
-  { key: 'ready', label: 'Ready', tsKey: 'readyAt', Icon: BellRing },
-  { key: 'served', label: 'Served', tsKey: 'servedAt', Icon: HandPlatter },
+  { key: 'new', tsKey: 'receivedAt', Icon: ClipboardCheck },
+  { key: 'accepted', tsKey: 'acceptedAt', Icon: ChefHat },
+  { key: 'preparing', tsKey: 'preparingAt', Icon: CookingPot },
+  { key: 'ready', tsKey: 'readyAt', Icon: BellRing },
+  { key: 'served', tsKey: 'servedAt', Icon: HandPlatter },
 ];
 
 export function stageIndexFor(status) {
@@ -28,6 +29,7 @@ function formatTime(value) {
  * Five-stage tracker with an animated fill line; the current stage breathes.
  */
 export default function OrderProgress({ order }) {
+  const t = useT();
   const current = Math.max(0, stageIndexFor(order?.status));
   const pct = (current / (ORDER_STAGES.length - 1)) * 100;
   const ts = order?.timestampsByStatus || {};
@@ -70,7 +72,7 @@ export default function OrderProgress({ order }) {
                   done || active ? 'text-text font-semibold' : 'text-muted'
                 }`}
               >
-                {stage.label}
+                {t(`stage.${stage.key}`)}
               </span>
               <span className="font-sans text-[10px] leading-[12px] text-muted tabular min-h-[12px]">
                 {formatTime(ts[stage.tsKey] || (idx === 0 ? order?.createdAt : null))}

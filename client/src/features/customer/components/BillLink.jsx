@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { ChevronRight, Receipt } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 /** Whether this cafe lets guests order freely and settle one bill after the meal. */
 export function useIsPayAfterMeal() {
@@ -15,6 +16,7 @@ export function useIsPayAfterMeal() {
 export default function BillLink({ className = '' }) {
   const { qrStatus, orderSessions } = useCustomerSession();
   const payAfterMeal = useIsPayAfterMeal();
+  const t = useT();
 
   const hasBillOrder = orderSessions.some(
     (s) =>
@@ -34,10 +36,10 @@ export default function BillLink({ className = '' }) {
       </span>
       <span className="flex-1 min-w-0 flex flex-col">
         <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-          View table bill
+          {t('billLink.title')}
         </span>
         <span className="font-sans text-[12px] leading-[17px] text-muted">
-          Pay once when you are done
+          {t('billLink.body')}
         </span>
       </span>
       <ChevronRight className="w-4 h-4 text-primary shrink-0" />

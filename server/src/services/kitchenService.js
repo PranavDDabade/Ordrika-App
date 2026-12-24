@@ -1,8 +1,15 @@
 import mongoose from 'mongoose';
+import { Category } from '../models/Category.js';
+import { MenuItem } from '../models/MenuItem.js';
+import { reassignTableAfterOrderClosed } from './orderService.js';
+import { emitMenuUpdated, emitTableStatusUpdated } from '../socket/socketEvents.js';
 import { Order } from '../models/Order.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { STAFF_VISIBLE_PAYMENT_FILTER, validateOrderTransition } from './orderService.js';
 import { emitOrderStatusUpdated } from '../socket/socketEvents.js';
+import { afterOrderStatusChange } from './orderSideEffectsService.js';
+import { formatRejection } from '../utils/formatRejection.js';
+import { refundCancelledOrder } from './refundService.js';
 
 export const KITCHEN_ACTIVE_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready']);
 export const KITCHEN_TARGET_STATUSES = Object.freeze(['accepted', 'preparing', 'ready']);
@@ -75,6 +82,7 @@ export function formatKitchenOrder(order) {
     tableNumber: order.tableNumber,
     status: order.status,
     items: (order.items || []).map((item) => ({
+      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
       name: item.nameSnapshot,
       quantity: item.quantity,
       selectedAddOns: (item.selectedAddOns || []).map((a) => ({
@@ -89,6 +97,7 @@ export function formatKitchenOrder(order) {
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     statusReason: order.statusReason || '',
+    rejection: formatRejection(order),
     receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
     acceptedAt: order.timestampsByStatus?.acceptedAt || null,
     preparingAt: order.timestampsByStatus?.preparingAt || null,
@@ -319,6 +328,7 @@ export async function updateKitchenOrderStatus({
     order: updated,
     previousStatus: existing.status,
   });
+  await afterOrderStatusChange({ order: updated });
 
   return {
     order: formatKitchenOrder(updated),
@@ -403,4 +413,230 @@ export async function getKitchenStats({ cafeId }) {
     totalActiveOrders,
     completedTodayCount,
   };
+}
+
+// ─── Rejection & stock (kitchen) ─────────────────────────────────────────────
+
+export const KITCHEN_REJECTION_REASONS = Object.freeze({
+  out_of_stock: 'Item out of stock',
+  kitchen_busy: 'Kitchen is too busy right now',
+  closing: 'Kitchen is closing',
+  other: 'Kitchen could not prepare this order',
+});
+
+/**
+ * PATCH /api/kitchen/orders/:orderNumber/reject
+ * Rejects a new/accepted/preparing order with a reason. For "out_of_stock", the chosen items
+ * are marked Sold out on the menu straight away so no one else can order them.
+ */
+export async function rejectKitchenOrder({
+  cafeId,
+  cafeName,
+  user,
+  orderNumber,
+  body = {},
+  razorpayGateway = null,
+  razorpayConfig = {},
+}) {
+  const parsedNumber = parseOrderNumber(orderNumber);
+  const reason = String(body.reason || '').trim();
+  if (!Object.hasOwn(KITCHEN_REJECTION_REASONS, reason)) {
+    throw createKitchenError(
+      `reason must be one of: ${Object.keys(KITCHEN_REJECTION_REASONS).join(', ')}.`,
+      400
+    );
+  }
+  const note = typeof body.note === 'string' ? body.note.trim().slice(0, 160) : '';
+  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+
+  const existing = await Order.findOne({
+    cafeId: cafeObjectId,
+    orderNumber: parsedNumber,
+    ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+  });
+  if (!existing) throw createKitchenError('Order not found.', 404);
+  validateOrderTransition(existing.status, 'rejected');
+
+  const orderItemIds = new Set((existing.items || []).map((i) => String(i.menuItemId)));
+  let outOfStockIds = [];
+  if (reason === 'out_of_stock') {
+    const raw = Array.isArray(body.outOfStockItemIds) ? body.outOfStockItemIds.map(String) : [];
+    outOfStockIds = [...new Set(raw)].filter((id) => orderItemIds.has(id));
+    if (outOfStockIds.length === 0) {
+      throw createKitchenError('Pick which item(s) in this order are out of stock.', 400);
+    }
+  }
+
+  const outNames = (existing.items || [])
+    .filter((i) => outOfStockIds.includes(String(i.menuItemId)))
+    .map((i) => i.nameSnapshot);
+  const reasonText =
+    reason === 'out_of_stock'
+      ? `Out of stock: ${[...new Set(outNames)].join(', ')}`
+      : note || KITCHEN_REJECTION_REASONS[reason];
+
+  const now = new Date();
+  const session = await mongoose.startSession();
+  let updated = null;
+  let tableDoc = null;
+  try {
+    await session.withTransaction(async () => {
+      updated = await Order.findOneAndUpdate(
+        { _id: existing._id, cafeId: cafeObjectId, status: existing.status },
+        {
+          $set: {
+            status: 'rejected',
+            statusReason: reasonText.slice(0, 250),
+            'timestampsByStatus.rejectedAt': now,
+            rejection: { reason, outOfStockItems: outOfStockIds },
+          },
+        },
+        { new: true, session }
+      );
+      if (!updated) {
+        throw createKitchenError('Order was updated by someone else. Please refresh and retry.', 409);
+      }
+      tableDoc = await reassignTableAfterOrderClosed(
+        { cafeId: cafeObjectId, tableId: updated.tableId, closedOrderId: updated._id },
+        session
+      );
+      if (outOfStockIds.length) {
+        await MenuItem.updateMany(
+          { _id: { $in: outOfStockIds }, cafeId: cafeObjectId },
+          { $set: { availability: 'Sold out', soldOutReason: 'Marked out of stock by kitchen' } },
+          { session }
+        );
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+
+  await SecurityEvent.create({
+    event: `Kitchen rejected order #${updated.orderNumber}: ${reasonText}`,
+    action: 'kitchen.order.rejected',
+    userId: user._id,
+    userName: user.name,
+    cafeId: cafeObjectId,
+    workspaceName: cafeName || 'Cafe workspace',
+    orderId: updated._id,
+    orderNumber: updated.orderNumber,
+    previousStatus: existing.status,
+    newStatus: 'rejected',
+    occurredAt: now,
+  });
+
+  emitOrderStatusUpdated({ cafeId: cafeObjectId, order: updated, previousStatus: existing.status });
+  if (tableDoc) emitTableStatusUpdated({ cafeId: cafeObjectId, table: tableDoc });
+  for (const id of outOfStockIds) {
+    emitMenuUpdated({ cafeId: cafeObjectId, action: 'availability_updated', item: { _id: id, availability: 'Sold out' } });
+  }
+  await afterOrderStatusChange({ order: updated });
+
+  // A paid online order that will not be made is refunded automatically
+  updated =
+    (await refundCancelledOrder({
+      orderId: updated._id,
+      reason: updated.statusReason,
+      razorpayGateway,
+      razorpayConfig,
+    })) || updated;
+
+  return { order: formatKitchenOrder(updated), previousStatus: existing.status, newStatus: 'rejected' };
+}
+
+function formatKitchenMenuItem(item, categoryMap) {
+  return {
+    id: item._id.toString(),
+    name: item.name,
+    categoryId: item.categoryId.toString(),
+    categoryName: categoryMap.get(item.categoryId.toString())?.name || '',
+    availability: item.availability,
+    stockQuantity: Number.isInteger(item.stockQuantity) ? item.stockQuantity : null,
+    soldOutReason: item.soldOutReason || '',
+    dietType: item.dietType || '',
+  };
+}
+
+/** GET /api/kitchen/menu — every item with its availability and stock, grouped by category order. */
+export async function listKitchenMenu({ cafeId }) {
+  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const [categories, items] = await Promise.all([
+    Category.find({ cafeId: cafeObjectId }).sort({ displayOrder: 1, name: 1 }),
+    MenuItem.find({ cafeId: cafeObjectId }).sort({ name: 1 }),
+  ]);
+  const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
+  const order = new Map(categories.map((c, i) => [c._id.toString(), i]));
+  items.sort((a, b) => (order.get(a.categoryId.toString()) ?? 999) - (order.get(b.categoryId.toString()) ?? 999));
+  return {
+    categories: categories.map((c) => ({ id: c._id.toString(), name: c.name })),
+    items: items.map((i) => formatKitchenMenuItem(i, categoryMap)),
+  };
+}
+
+/**
+ * PATCH /api/kitchen/menu/:itemId/stock
+ * Body: { availability?: 'Available'|'Sold out', stockQuantity?: number|null }
+ * Kitchen staff can switch an item off/on and set how many portions are left.
+ */
+export async function updateKitchenMenuStock({ cafeId, cafeName, user, itemId, body = {} }) {
+  if (!mongoose.Types.ObjectId.isValid(String(itemId || ''))) {
+    throw createKitchenError('Menu item not found.', 404);
+  }
+  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const item = await MenuItem.findOne({ _id: itemId, cafeId: cafeObjectId });
+  if (!item) throw createKitchenError('Menu item not found.', 404);
+
+  if (body.availability === undefined && body.stockQuantity === undefined) {
+    throw createKitchenError('Send availability and/or stockQuantity.', 400);
+  }
+
+  if (body.stockQuantity !== undefined) {
+    const raw = body.stockQuantity;
+    if (raw === null || raw === '') {
+      item.stockQuantity = null;
+    } else {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n < 0 || n > 100000) {
+        throw createKitchenError('stockQuantity must be a whole number between 0 and 100000, or empty.', 400);
+      }
+      item.stockQuantity = n;
+      if (n === 0) {
+        item.availability = 'Sold out';
+        item.soldOutReason = 'Stock ran out';
+      } else if (body.availability === undefined && item.availability === 'Sold out') {
+        item.availability = 'Available';
+      }
+    }
+  }
+
+  if (body.availability !== undefined) {
+    if (!['Available', 'Sold out'].includes(body.availability)) {
+      throw createKitchenError('availability must be "Available" or "Sold out".', 400);
+    }
+    item.availability = body.availability;
+    if (body.availability === 'Sold out') {
+      item.soldOutReason = 'Marked out of stock by kitchen';
+    } else if (item.stockQuantity === 0) {
+      // Turning an item back on with no count left switches stock tracking off
+      item.stockQuantity = null;
+    }
+  }
+  if (item.availability === 'Available') item.soldOutReason = '';
+
+  await item.save();
+
+  await SecurityEvent.create({
+    event: `Kitchen set "${item.name}" to ${item.availability}${Number.isInteger(item.stockQuantity) ? ` (${item.stockQuantity} left)` : ''}`,
+    action: 'kitchen.menu.stock_updated',
+    userId: user._id,
+    userName: user.name,
+    cafeId: cafeObjectId,
+    workspaceName: cafeName || 'Cafe workspace',
+    occurredAt: new Date(),
+  });
+
+  emitMenuUpdated({ cafeId: cafeObjectId, action: 'availability_updated', item });
+  const category = await Category.findById(item.categoryId);
+  return { item: formatKitchenMenuItem(item, new Map(category ? [[category._id.toString(), category]] : [])) };
 }

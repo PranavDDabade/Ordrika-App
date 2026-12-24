@@ -3,6 +3,10 @@ import { Category } from '../../models/Category.js';
 import { Order } from '../../models/Order.js';
 import { Table } from '../../models/Table.js';
 import { User } from '../../models/User.js';
+import { formatBranding } from '../brandingService.js';
+import { getLoyaltyConfig } from '../loyaltyService.js';
+import { isMessagingConfigured } from '../notificationService.js';
+import { LoyaltyAccount } from '../../models/LoyaltyAccount.js';
 import { isValidIanaTimezone, resolveIanaTimezone } from '../../utils/timezone.js';
 import {
   ELIGIBLE_REVENUE_FILTER,
@@ -492,6 +496,80 @@ function formatCafeSettings(cafe) {
     businessHours: cafe.businessHours || { weekday: '', weekend: '' },
     preferences: cafe.preferences || {},
     taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
+    branding: formatBranding(cafe),
+    loyalty: getLoyaltyConfig(cafe),
+    notifications: {
+      whatsappEnabled: Boolean(cafe.notifications?.whatsappEnabled),
+      smsEnabled: Boolean(cafe.notifications?.smsEnabled),
+      whatsappConfigured: isMessagingConfigured('whatsapp'),
+      smsConfigured: isMessagingConfigured('sms'),
+    },
+  };
+}
+
+export async function updateAdminLoyaltySettings({ cafeId, user, body = {} }) {
+  const cafe = await Cafe.findById(toObjectId(cafeId, 'cafeId'));
+  if (!cafe) throw createAdminError('Cafe not found.', 404);
+  if (!cafe.loyalty) cafe.loyalty = {};
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled !== 'boolean') throw createAdminError('enabled must be a boolean.', 400);
+    cafe.loyalty.enabled = body.enabled;
+  }
+  const ranges = {
+    pointsPer100Rupees: [0, 100],
+    minRedeemPoints: [1, 100000],
+    maxRedeemPercent: [1, 100],
+  };
+  for (const [key, [min, max]] of Object.entries(ranges)) {
+    if (body[key] === undefined) continue;
+    const n = Number(body[key]);
+    if (!Number.isInteger(n) || n < min || n > max) {
+      throw createAdminError(`${key} must be a whole number between ${min} and ${max}.`, 400);
+    }
+    cafe.loyalty[key] = n;
+  }
+  cafe.markModified('loyalty');
+  await cafe.save();
+  await recordAdminAudit({ cafeId, workspaceName: cafe.name, user, action: 'admin.settings.loyalty_updated', event: 'Updated loyalty programme' });
+  return { settings: formatCafeSettings(cafe) };
+}
+
+export async function updateAdminNotificationSettings({ cafeId, user, body = {} }) {
+  const cafe = await Cafe.findById(toObjectId(cafeId, 'cafeId'));
+  if (!cafe) throw createAdminError('Cafe not found.', 404);
+  if (!cafe.notifications) cafe.notifications = {};
+  let changed = 0;
+  for (const key of ['whatsappEnabled', 'smsEnabled']) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== 'boolean') throw createAdminError(`${key} must be a boolean.`, 400);
+    cafe.notifications[key] = body[key];
+    changed += 1;
+  }
+  if (!changed) throw createAdminError('Send whatsappEnabled and/or smsEnabled.', 400);
+  cafe.markModified('notifications');
+  await cafe.save();
+  await recordAdminAudit({ cafeId, workspaceName: cafe.name, user, action: 'admin.settings.notifications_updated', event: 'Updated guest message settings' });
+  return { settings: formatCafeSettings(cafe) };
+}
+
+export async function listAdminLoyaltyMembers({ cafeId, query = {} }) {
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
+  const members = await LoyaltyAccount.find({ cafeId: toObjectId(cafeId, 'cafeId') })
+    .sort({ lifetimePoints: -1 })
+    .limit(limit);
+  const total = await LoyaltyAccount.countDocuments({ cafeId: toObjectId(cafeId, 'cafeId') });
+  return {
+    total,
+    members: members.map((m) => ({
+      id: m._id.toString(),
+      // Only the last 4 digits are shown to staff
+      phoneMasked: `•••• ${m.phone.slice(-4)}`,
+      name: m.name || '',
+      pointsBalance: m.pointsBalance,
+      lifetimePoints: m.lifetimePoints,
+      visits: m.visits,
+      lastVisitAt: m.lastVisitAt,
+    })),
   };
 }
 

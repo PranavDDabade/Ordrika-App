@@ -1,7 +1,7 @@
 /**
  * Small illustrated cup with rising steam. Pure SVG + CSS keyframes (respects reduced motion).
  */
-export default function SteamingCup({ size = 56, className = '', cup = '#F1E4D3', steam = '#A47864' }) {
+export default function SteamingCup({ size = 56, className = '', cup = 'rgb(var(--c-secondary))', steam = 'rgb(var(--c-accent))' }) {
   return (
     <svg
       viewBox="0 0 64 64"

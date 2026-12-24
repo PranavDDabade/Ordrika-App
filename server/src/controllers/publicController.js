@@ -29,6 +29,37 @@ import { submitOrderFeedback } from '../services/feedbackService.js';
 import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
 import { Feedback } from '../models/Feedback.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
+import { formatBranding, getPublicAsset } from '../services/brandingService.js';
+import { describeCouponOffer, listPublicOffers, resolveApplicableCoupon } from '../services/couponService.js';
+import {
+  getLoyaltyConfig,
+  maxRedeemablePoints,
+  requestLoyaltyCode,
+  verifyLoyaltyCode,
+} from '../services/loyaltyService.js';
+import { isMessagingConfigured } from '../services/notificationService.js';
+import { getEnv } from '../config/env.js';
+
+/** Which guest features the cafe has switched on (shared by welcome + menu). */
+function formatGuestFeatures(cafe) {
+  const loyalty = getLoyaltyConfig(cafe);
+  const devMode = getEnv().nodeEnv !== 'production';
+  return {
+    branding: formatBranding(cafe),
+    loyalty: loyalty.enabled
+      ? {
+          enabled: true,
+          pointsPer100Rupees: loyalty.pointsPer100Rupees,
+          minRedeemPoints: loyalty.minRedeemPoints,
+          maxRedeemPercent: loyalty.maxRedeemPercent,
+        }
+      : { enabled: false },
+    messaging: {
+      whatsapp: Boolean(cafe.notifications?.whatsappEnabled) && (isMessagingConfigured('whatsapp') || devMode),
+      sms: Boolean(cafe.notifications?.smsEnabled) && (isMessagingConfigured('sms') || devMode),
+    },
+  };
+}
 
 function createHttpError(message, statusCode) {
   const err = new Error(message);
@@ -50,6 +81,10 @@ function formatPublicMenuItem(item, categoryMap) {
     pricePaise: item.pricePaise,
     imageUrl: item.imageUrl || '',
     availability: item.availability,
+    // Only a "few left" hint is shared with guests, not exact stock
+    lowStock: Number.isInteger(item.stockQuantity) && item.stockQuantity > 0 && item.stockQuantity <= 5
+      ? item.stockQuantity
+      : null,
     isPopular: Boolean(item.isPopular),
     dietType: item.dietType || '',
     badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
@@ -102,6 +137,7 @@ export async function getWelcome(req, res, next) {
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
           seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
+          ...formatGuestFeatures(cafe),
         },
         table: {
           number: table.number,
@@ -151,7 +187,9 @@ export async function getPublicMenu(req, res, next) {
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           tableService: cafe.preferences?.tableService !== false,
           estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),
+          ...formatGuestFeatures(cafe),
         },
+        offers: await listPublicOffers(cafe._id),
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
         categories: categories.map((c) => ({
           id: c._id.toString(),
@@ -438,4 +476,80 @@ export function verifyRazorpayPaymentHandler({ razorpayGateway = null, razorpayC
       return next(err);
     }
   };
+}
+
+/**
+ * POST /api/public/:cafeSlug/coupons/validate  { code, subtotalPaise }
+ * Preview only: the order endpoint recalculates the discount from server prices.
+ */
+export async function validateCoupon(req, res, next) {
+  try {
+    const cafe = await resolveCafeBySlug(req.params.cafeSlug);
+    const subtotalPaise = Number(req.body?.subtotalPaise);
+    if (!Number.isInteger(subtotalPaise) || subtotalPaise < 0) {
+      return next(createHttpError('subtotalPaise must be a whole number.', 400));
+    }
+    const { coupon, discountPaise } = await resolveApplicableCoupon({
+      cafeId: cafe._id,
+      code: req.body?.code,
+      subtotalPaise,
+    });
+    return res.status(200).json({
+      ok: true,
+      data: {
+        code: coupon.code,
+        label: describeCouponOffer(coupon),
+        description: coupon.description || '',
+        discountPaise,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /api/public/:cafeSlug/loyalty/request-code  { phone, channel } */
+export async function requestLoyaltyCodeHandler(req, res, next) {
+  try {
+    const cafe = await resolveCafeBySlug(req.params.cafeSlug);
+    const data = await requestLoyaltyCode({ cafe, phone: req.body?.phone, channel: req.body?.channel });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /api/public/:cafeSlug/loyalty/verify  { phone, code, payablePaise? } */
+export async function verifyLoyaltyCodeHandler(req, res, next) {
+  try {
+    const cafe = await resolveCafeBySlug(req.params.cafeSlug);
+    const data = await verifyLoyaltyCode({ cafe, phone: req.body?.phone, code: req.body?.code });
+    const payable = Number(req.body?.payablePaise);
+    if (Number.isInteger(payable) && payable > 0) {
+      data.maxPointsForThisBill = maxRedeemablePoints(payable, cafe, data.pointsBalance);
+    }
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** GET /api/assets/:assetId — uploaded menu photos & logos (public, long-cached). */
+export async function serveAsset(req, res, next) {
+  try {
+    const asset = await getPublicAsset(req.params.assetId);
+    if (!asset) return next(createHttpError('Image not found.', 404));
+    res.set({
+      'Content-Type': asset.contentType,
+      'Content-Length': String(asset.data.length),
+      'Cache-Control': 'public, max-age=31536000, immutable',
+      ETag: `"${asset.sha256}"`,
+      // The customer app may live on another origin than the API
+      'Cross-Origin-Resource-Policy': 'cross-origin',
+    });
+    if (req.headers['if-none-match'] === `"${asset.sha256}"`) return res.status(304).end();
+    return res.status(200).send(asset.data);
+  } catch (err) {
+    return next(err);
+  }
 }

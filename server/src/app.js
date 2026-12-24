@@ -9,6 +9,7 @@ import kitchenRoutes from './routes/kitchenRoutes.js';
 import waiterRoutes from './routes/waiterRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import platformRoutes from './routes/platformRoutes.js';
+import { serveAsset } from './controllers/publicController.js';
 
 export function createApp({
   corsOrigins = [],
@@ -62,6 +63,7 @@ export function createApp({
     });
   });
 
+  app.get('/api/assets/:assetId', serveAsset);
   app.use('/api/auth', authRoutes);
   app.use('/api/kitchen', kitchenRoutes);
   app.use('/api/waiter', waiterRoutes);

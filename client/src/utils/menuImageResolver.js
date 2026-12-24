@@ -1,3 +1,4 @@
+import { resolveServerAssetUrl } from '../services/apiClient.js';
 import avocadoToastImg from '../assets/images/dishes/avocado-toast.webp';
 import icedOatLatteImg from '../assets/images/dishes/iced-oat-latte.webp';
 import harvestBowlImg from '../assets/images/dishes/harvest-bowl.webp';
@@ -35,6 +36,11 @@ export function resolveMenuImage(imageUrl) {
   const normalized = trimmed.replace(/^\/+/, '/');
   if (SEEDED_DISH_IMAGE_MAP[normalized]) {
     return SEEDED_DISH_IMAGE_MAP[normalized];
+  }
+
+  // Photos uploaded by the cafe (stored on the API server)
+  if (/^\/api\/assets\/[0-9a-f]{24}$/i.test(trimmed)) {
+    return resolveServerAssetUrl(trimmed);
   }
 
   if (/^https?:\/\//i.test(trimmed) || /^data:image\//i.test(trimmed)) {

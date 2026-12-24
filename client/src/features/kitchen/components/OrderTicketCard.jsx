@@ -1,13 +1,13 @@
+import { forwardRef } from 'react';
 import { motion } from 'framer-motion';
 import OrderNote from '../../../shared/components/OrderNote.jsx';
+import { Ban, Printer } from 'lucide-react';
 
-export default function OrderTicketCard({
-  order,
-  actionLabel,
-  isReadyColumn,
-  isDisabled,
-  onAction,
-}) {
+// forwardRef: the column's AnimatePresence (popLayout) measures exiting cards through a ref
+const OrderTicketCard = forwardRef(function OrderTicketCard(
+  { order, actionLabel, isReadyColumn, isDisabled, onAction, onReject, onPrint },
+  ref
+) {
   const buttonText = isReadyColumn
     ? 'Waiter notified'
     : isDisabled
@@ -18,6 +18,7 @@ export default function OrderTicketCard({
 
   return (
     <motion.article
+      ref={ref}
       layout
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
@@ -36,13 +37,24 @@ export default function OrderTicketCard({
           </p>
         </div>
 
-        {order.paymentMethod && (
-          <span className="px-2 py-0.5 rounded-sm bg-background font-sans text-[11px] leading-[16px] text-muted shrink-0">
-            {order.paymentMethod === 'razorpay'
-              ? `Paid · Online`
-              : 'Pay at counter'}
-          </span>
-        )}
+        <div className="flex items-center gap-1 shrink-0">
+          {order.paymentMethod && (
+            <span className="px-2 py-0.5 rounded-sm bg-background font-sans text-[11px] leading-[16px] text-muted">
+              {order.paymentMethod === 'razorpay' ? `Paid · Online` : 'Pay at counter'}
+            </span>
+          )}
+          {onPrint && (
+            <button
+              type="button"
+              onClick={onPrint}
+              aria-label={`Print kitchen ticket for order ${order.orderNumber}`}
+              title="Print ticket"
+              className="p-1.5 rounded-sm text-muted hover:text-primary hover:bg-background focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              <Printer className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       <ul className="flex flex-col gap-1">
@@ -87,6 +99,19 @@ export default function OrderTicketCard({
       >
         {buttonText}
       </motion.button>
+      {onReject && (
+        <button
+          type="button"
+          onClick={onReject}
+          disabled={isDisabled}
+          className="-mt-1 self-center inline-flex items-center gap-1.5 px-2 py-1 rounded-sm font-sans text-[12px] font-semibold text-danger hover:bg-danger/10 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-danger"
+        >
+          <Ban className="w-3.5 h-3.5" />
+          Can’t make it · Reject
+        </button>
+      )}
     </motion.article>
   );
-}
+});
+
+export default OrderTicketCard;
