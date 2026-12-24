@@ -4,11 +4,13 @@ import { RefreshCw, X } from 'lucide-react';
 import PageHeader from './PageHeader';
 import {
   getAdminStaff,
+  getAdminTables,
   inviteAdminStaff,
   updateAdminStaffMember,
   updateAdminStaffStatus,
 } from '../../../services/adminService';
 import { useAuth } from '../../../context/AuthContext';
+import StaffRoleBoards from './StaffRoleBoards';
 
 const STATUS_OPTIONS = ['Active', 'On shift', 'Off shift', 'Suspended'];
 
@@ -23,7 +25,7 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
   const currentUserId = user?.id;
 
   const [members, setMembers] = useState([]);
-  const [counts, setCounts] = useState({ managers: 0, kitchen: 0, waiters: 0 });
+  const [tablesByWaiter, setTablesByWaiter] = useState({});
   const [updatedLabel, setUpdatedLabel] = useState('Synced');
 
   const [isLoading, setIsLoading] = useState(true);
@@ -51,9 +53,17 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
     }
     setError('');
     try {
-      const res = await getAdminStaff();
+      const [res, tablesRes] = await Promise.all([
+        getAdminStaff(),
+        getAdminTables({ limit: 100 }).catch(() => ({ tables: [] })),
+      ]);
       setMembers(res.staff);
-      setCounts(res.counts);
+      const assigned = {};
+      for (const table of tablesRes.tables) {
+        const waiterId = table.assignedWaiter?.id;
+        if (waiterId) (assigned[waiterId] ||= []).push(table.number);
+      }
+      setTablesByWaiter(assigned);
       setUpdatedLabel('Synced with backend');
     } catch (err) {
       setError(err?.message || 'Unable to load staff roster.');
@@ -176,26 +186,6 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
     window.setTimeout(() => setCopiedInvite(false), 1500);
   };
 
-  const summaryCards = [
-    {
-      id: 'managers',
-      title: 'Owners & managers',
-      value: counts.managers,
-      subtitle: 'Cafe operations access',
-    },
-    {
-      id: 'kitchen',
-      title: 'Kitchen',
-      value: counts.kitchen,
-      subtitle: 'Orders & prep board',
-    },
-    {
-      id: 'waiters',
-      title: 'Waiters',
-      value: counts.waiters,
-      subtitle: 'Tables & service',
-    },
-  ];
 
   return (
     <>
@@ -209,32 +199,6 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
           setIsInviteOpen(true);
         }}
       />
-
-      <section
-        aria-label="Staff role counts"
-        className="w-full grid grid-cols-1 sm:grid-cols-3 gap-4"
-      >
-        {summaryCards.map((card, index) => (
-          <motion.article
-            key={card.id}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            whileHover={{ y: -2 }}
-            transition={{ duration: 0.2, delay: index * 0.04 }}
-            className="bg-surface rounded-lg p-5 min-h-[128px] flex flex-col items-start gap-1"
-          >
-            <p className="font-heading font-semibold text-[14px] leading-[20px] text-text">
-              {card.title}
-            </p>
-            <p className="font-heading font-bold text-[32px] leading-[40px] text-primary">
-              {card.value}
-            </p>
-            <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-              {card.subtitle}
-            </p>
-          </motion.article>
-        ))}
-      </section>
 
       {(error || actionError) && (
         <div
@@ -255,94 +219,27 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
         </div>
       )}
 
-      <motion.section
-        aria-label="Team members"
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.24, delay: 0.08 }}
-        className="w-full bg-surface rounded-lg overflow-hidden"
-      >
-        <div className="w-full p-5 flex items-start justify-between gap-4">
-          <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-            Team members
-          </h2>
-          <span className="font-sans font-normal text-[12px] leading-[18px] text-muted whitespace-nowrap">
-            {updatedLabel}
-          </span>
-        </div>
+      <div className="w-full flex items-center justify-between gap-4 -mb-2">
+        <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">Team by role</h2>
+        <span className="font-sans font-normal text-[12px] leading-[18px] text-muted whitespace-nowrap">
+          {updatedLabel}
+        </span>
+      </div>
 
-        <div className="w-full overflow-x-auto">
-          <div className="min-w-[680px]">
-            <div className="bg-background p-3 grid grid-cols-5 gap-4">
-              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Name
-              </span>
-              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Email
-              </span>
-              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Role
-              </span>
-              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Status
-              </span>
-              <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Action
-              </span>
-            </div>
-
-            {isLoading ? (
-              <div className="p-8 text-center font-sans text-[14px] text-muted">
-                Loading team members...
-              </div>
-            ) : members.length === 0 ? (
-              <div className="p-8 text-center font-sans text-[14px] text-muted">
-                No staff members found.
-              </div>
-            ) : (
-              members.map((member) => {
-                const manageable = canManageMember(member);
-                const isSelf = member.id === currentUserId;
-                return (
-                  <div
-                    key={member.id}
-                    className="p-4 grid grid-cols-5 gap-4 items-center border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors"
-                  >
-                    <span>
-                      {member.name}
-                      {isSelf ? ' (You)' : ''}
-                    </span>
-                    <span className="truncate">{member.email}</span>
-                    <span>{formatRoleLabel(member.role)}</span>
-                    <span className={member.status === 'Suspended' ? 'text-danger' : ''}>
-                      {member.status}
-                    </span>
-                    <div>
-                      {manageable ? (
-                        <button
-                          type="button"
-                          onClick={() => handleOpenManage(member)}
-                          className="font-sans font-normal text-[14px] leading-[22px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                        >
-                          Manage
-                        </button>
-                      ) : (
-                        <span className="font-sans text-[12px] text-muted">
-                          {member.role === 'owner'
-                            ? 'Owner protected'
-                            : isSelf
-                              ? 'Current session'
-                              : 'Owner only'}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </motion.section>
+      <StaffRoleBoards
+        members={members}
+        tablesByWaiter={tablesByWaiter}
+        isLoading={isLoading}
+        currentUserId={currentUserId}
+        canManage={canManageMember}
+        canInvite={(role) => role !== 'manager' || isOwner}
+        onManage={handleOpenManage}
+        onInvite={(role) => {
+          setActionError('');
+          setInviteDraft((prev) => ({ ...prev, role }));
+          setIsInviteOpen(true);
+        }}
+      />
 
       <section
         aria-label="Role access policy"

@@ -7,7 +7,9 @@ import {
   getOrderRoom,
   getTableRoom,
   getWaiterRoom,
+  getWaiterUserRoom,
 } from './socketRooms.js';
+import { Table } from '../models/Table.js';
 
 let ioInstance = null;
 let customEmitterOverride = null;
@@ -82,6 +84,32 @@ export function serializeOrderStatusPayload(order, previousStatus) {
   };
 }
 
+/**
+ * Waiter events for one table go to the waiter assigned to it, or to every waiter when the
+ * table has nobody assigned. Looked up at send time, so a reassignment applies at once.
+ */
+function emitToTableWaiters(cafeId, tableId, eventName, payload) {
+  const send = (room) => safeEmitToRoom(room, eventName, payload);
+  if (!tableId) {
+    send(getWaiterRoom(cafeId));
+    return;
+  }
+  Table.findOne({ _id: tableId, cafeId })
+    .select('assignedWaiterId')
+    .lean()
+    .then((table) =>
+      send(
+        table?.assignedWaiterId
+          ? getWaiterUserRoom(cafeId, table.assignedWaiterId)
+          : getWaiterRoom(cafeId)
+      )
+    )
+    .catch((err) => {
+      console.error(`[socket] Waiter routing failed for ${eventName}:`, err.message);
+      send(getWaiterRoom(cafeId));
+    });
+}
+
 export function emitOrderCreated({ cafeId, order }) {
   const payload = serializeOrderCreatedPayload(order);
   safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:created', payload);
@@ -109,19 +137,19 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
       ...payload,
       items: serializeOrderItems(order.items),
     };
-    safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:ready_order_created', readyPayload);
-    safeEmitToRoom(getWaiterRoom(cafeId), 'order:waiter_notified', readyPayload);
+    emitToTableWaiters(cafeId, order.tableId, 'waiter:ready_order_created', readyPayload);
+    emitToTableWaiters(cafeId, order.tableId, 'order:waiter_notified', readyPayload);
   }
 
   if (order.status === 'served') {
-    safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:order_served', payload);
+    emitToTableWaiters(cafeId, order.tableId, 'waiter:order_served', payload);
   }
 
   if (order.status === 'completed') {
     safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:completed', payload);
     safeEmitToRoom(getAdminRoom(cafeId), 'order:completed', payload);
     safeEmitToRoom(getKitchenRoom(cafeId), 'order:completed', payload);
-    safeEmitToRoom(getWaiterRoom(cafeId), 'order:completed', payload);
+    emitToTableWaiters(cafeId, order.tableId, 'order:completed', payload);
   }
 
   if (order.status === 'cancelled') {
@@ -130,7 +158,7 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
     if (isKitchenVisiblePayment(order)) {
       safeEmitToRoom(getKitchenRoom(cafeId), 'order:cancelled', payload);
     }
-    safeEmitToRoom(getWaiterRoom(cafeId), 'order:cancelled', payload);
+    emitToTableWaiters(cafeId, order.tableId, 'order:cancelled', payload);
   }
 
   if (order.status === 'rejected') {
@@ -165,7 +193,7 @@ export function emitPaymentCaptured({ cafeId, order, payment, newlyPaid = false 
       safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', orderPayload);
     }
     if (order.status === 'ready') {
-      safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:ready_order_created', orderPayload);
+      emitToTableWaiters(cafeId, order.tableId, 'waiter:ready_order_created', orderPayload);
     }
   }
 }
@@ -206,7 +234,7 @@ export function emitAssistanceCreated({ cafeId, request }) {
     createdAt: request.createdAt ? new Date(request.createdAt).toISOString() : new Date().toISOString(),
   };
 
-  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_created', payload);
+  emitToTableWaiters(cafeId, request.tableId, 'waiter:assistance_created', payload);
   safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_created', payload);
 }
 
@@ -222,7 +250,7 @@ export function emitAssistanceAcknowledged({ cafeId, request }) {
   };
 
   safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_acknowledged', payload);
-  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_acknowledged', payload);
+  emitToTableWaiters(cafeId, request.tableId, 'waiter:assistance_acknowledged', payload);
   safeEmitToRoom(
     getTableRoom(cafeId, request.tableNumber),
     'waiter:assistance_acknowledged',
@@ -239,7 +267,7 @@ export function emitAssistanceResolved({ cafeId, request }) {
     resolvedAt: new Date(request.resolvedAt || Date.now()).toISOString(),
   };
   safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_resolved', payload);
-  safeEmitToRoom(getWaiterRoom(cafeId), 'waiter:assistance_resolved', payload);
+  emitToTableWaiters(cafeId, request.tableId, 'waiter:assistance_resolved', payload);
   safeEmitToRoom(getTableRoom(cafeId, request.tableNumber), 'waiter:assistance_resolved', payload);
 }
 

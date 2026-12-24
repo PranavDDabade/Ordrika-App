@@ -7,7 +7,7 @@ function describePayment(order) {
   return order.paymentMethod === 'razorpay' ? 'online payment pending' : 'pay at counter';
 }
 
-export default function TableStatusCard({ table, index, isClearing = false, onClear }) {
+export default function TableStatusCard({ table, index, isClearing = false, onClear, currentUserId }) {
   const [isConfirming, setIsConfirming] = useState(false);
   const isAvailable = table.status === 'Available';
   const openOrders = table.openOrders || [];
@@ -52,6 +52,15 @@ export default function TableStatusCard({ table, index, isClearing = false, onCl
       >
         {table.status}
       </span>
+      {table.assignedWaiter?.id && String(table.assignedWaiter.id) === String(currentUserId) ? (
+        <span className="font-sans text-[11px] leading-[16px] text-primary font-semibold">
+          Your table
+        </span>
+      ) : !table.assignedWaiter ? (
+        <span className="font-sans text-[11px] leading-[16px] text-muted">
+          Unassigned · any waiter can serve
+        </span>
+      ) : null}
 
       {openOrders.length === 0 ? (
         <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">

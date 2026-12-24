@@ -183,6 +183,7 @@ npm --prefix server run test:platform
 npm --prefix server run test:socket
 npm --prefix server run test:experience
 npm --prefix server run test:features   # uploads, themes, coupons, stock, kitchen rejection, loyalty, messages
+npm --prefix server run test:operations # waiter table scoping, payment options, online table bill
 ```
 
 ---

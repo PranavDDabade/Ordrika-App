@@ -63,7 +63,7 @@ export async function verifyAuthenticatedAccessToken(token) {
 
   let cafe = null;
   if (user.cafeId) {
-    cafe = await Cafe.findById(user.cafeId).select('_id name slug status location publicUrl');
+    cafe = await Cafe.findById(user.cafeId).select('_id name slug status location publicUrl branding');
     if (!cafe) {
       throw createAuthError('Assigned cafe workspace was not found.', 403);
     }

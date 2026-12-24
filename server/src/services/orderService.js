@@ -1,3 +1,4 @@
+import { paymentMethodRefusal } from '../utils/paymentOptions.js';
 import mongoose from 'mongoose';
 import { Category } from '../models/Category.js';
 import { MenuItem } from '../models/MenuItem.js';
@@ -244,6 +245,8 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
       400
     );
   }
+  const paymentRefusal = paymentMethodRefusal(cafe, paymentMethod);
+  if (paymentRefusal) throw createOrderError(paymentRefusal, 409);
 
   const requireDetails =
     Boolean(cafe.preferences?.requireCustomerDetails) || cafe.preferences?.guestCheckout === false;
@@ -768,7 +771,8 @@ const TABLE_BILL_WINDOW_MS = 12 * 60 * 60 * 1000;
  * unpaid and was not cancelled or rejected. Guests at one table share it, so it carries
  * dishes and totals only (no names, emails or tracking tokens).
  */
-export async function getTableBill({ cafe, table }) {
+/** The current visit's orders still waiting on the table bill. */
+export async function findOpenBillOrders({ cafe, table }) {
   // Only the current visit: orders placed before the table was last freed belong to the
   // previous guests, even if staff never marked them paid
   const windowStart = new Date(Date.now() - TABLE_BILL_WINDOW_MS);
@@ -785,7 +789,11 @@ export async function getTableBill({ cafe, table }) {
   })
     .sort({ createdAt: 1, orderNumber: 1 })
     .lean();
+  return orders;
+}
 
+export async function getTableBill({ cafe, table }) {
+  const orders = await findOpenBillOrders({ cafe, table });
   const sum = (field) => orders.reduce((total, order) => total + (order[field] || 0), 0);
 
   return {

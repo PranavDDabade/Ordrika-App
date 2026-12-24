@@ -13,6 +13,7 @@ import CustomerCartPage from './features/customer/pages/CustomerCartPage';
 import CustomerCheckoutPage from './features/customer/pages/CustomerCheckoutPage';
 import CustomerConfirmationPage from './features/customer/pages/CustomerConfirmationPage';
 import CustomerLiveTrackingPage from './features/customer/pages/CustomerLiveTrackingPage';
+import { StaffThemeSync } from './theme/useCafeTheme.js';
 import CustomerBillPage from './features/customer/pages/CustomerBillPage';
 
 // Staff, owner and platform areas load on demand so guests scanning a table QR
@@ -58,6 +59,7 @@ export default function App() {
     <I18nProvider>
     <BrowserRouter>
       <AuthProvider>
+        <StaffThemeSync />
         <CustomerSessionProvider>
           <CustomerCartProvider>
             <Suspense fallback={<RouteFallback />}>

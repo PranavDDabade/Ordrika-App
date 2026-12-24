@@ -9,6 +9,11 @@ export function getWaiterRoom(cafeId) {
   return `cafe:${String(cafeId)}:waiter`;
 }
 
+/** One waiter's own room: events for the tables assigned to them. */
+export function getWaiterUserRoom(cafeId, userId) {
+  return `cafe:${String(cafeId)}:waiter:${String(userId)}`;
+}
+
 export function getAdminRoom(cafeId) {
   return `cafe:${String(cafeId)}:admin`;
 }
@@ -44,7 +49,10 @@ export function getAuthorizedStaffRooms(principal) {
     case 'kitchen':
       return [getKitchenRoom(principal.cafeId)];
     case 'waiter':
-      return [getWaiterRoom(principal.cafeId)];
+      return [
+        getWaiterRoom(principal.cafeId),
+        ...(principal.userId ? [getWaiterUserRoom(principal.cafeId, principal.userId)] : []),
+      ];
     case 'owner':
     case 'manager':
       return [getAdminRoom(principal.cafeId)];

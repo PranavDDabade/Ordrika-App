@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, Check, Receipt, RefreshCw } from 'lucide-react';
+import { BellRing, Check, CreditCard, Loader2, Receipt, RefreshCw } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
-import { getTableBill } from '../../../services/customerService.js';
+import {
+  getTableBill,
+  refreshBillPayment,
+  startBillPayment,
+  verifyBillPayment,
+} from '../../../services/customerService.js';
+import { openRazorpayCheckout } from '../../../services/paymentService.js';
+import { paymentMethodsSetting } from '../utils/paymentOptions.js';
 import { formatPaise } from '../../../utils/currency.js';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
@@ -21,6 +28,7 @@ const BILL_BUTTON_KEYS = {
 
 function BillContent() {
   const {
+    cafe,
     qrCredentials,
     table,
     openOrderSessions,
@@ -34,6 +42,12 @@ function BillContent() {
   const [bill, setBill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  // idle | opening | verifying | paid
+  const [payState, setPayState] = useState('idle');
+  const [payNotice, setPayNotice] = useState('');
+  const methods = paymentMethodsSetting(cafe);
+  const onlineAllowed = methods !== 'counter';
+  const counterAllowed = methods !== 'online';
 
   const loadBill = useCallback(async () => {
     if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) return;
@@ -56,6 +70,61 @@ function BillContent() {
     loadBill();
   }, [loadBill, ordersKey]);
 
+  // A payment made just before the page was closed shows up here when the guest comes back
+  useEffect(() => {
+    if (!onlineAllowed || !qrCredentials?.qrToken) return;
+    refreshBillPayment(qrCredentials)
+      .then((result) => {
+        if (result?.changed) {
+          setBill(result.bill);
+          setPayState('paid');
+        }
+      })
+      .catch(() => {});
+  }, [onlineAllowed, qrCredentials]);
+
+  const payOnline = async () => {
+    if (payState === 'opening' || payState === 'verifying') return;
+    setPayNotice('');
+    setPayState('opening');
+    let checkout;
+    try {
+      checkout = await startBillPayment(qrCredentials);
+    } catch (err) {
+      setPayState('idle');
+      setPayNotice(err?.message || t('billPage.notCompleted'));
+      loadBill();
+      return;
+    }
+    let response;
+    try {
+      response = await openRazorpayCheckout({
+        ...checkout,
+        description: t('common.table', { n: checkout.tableNumber }),
+      });
+    } catch (modalErr) {
+      // The window can be closed after a UPI app has already taken the money
+      const result = await refreshBillPayment(qrCredentials).catch(() => null);
+      if (result?.changed) {
+        setBill(result.bill);
+        setPayState('paid');
+        return;
+      }
+      setPayState('idle');
+      setPayNotice(modalErr?.code === 'MODAL_DISMISSED' ? t('billPage.notCompleted') : modalErr?.message || t('billPage.notCompleted'));
+      return;
+    }
+    setPayState('verifying');
+    try {
+      const result = await verifyBillPayment(qrCredentials, response);
+      if (result?.bill) setBill(result.bill);
+      setPayState('paid');
+    } catch (err) {
+      setPayState('idle');
+      setPayNotice(err?.status === 409 ? t('billPage.stillConfirming') : err?.message || t('billPage.notCompleted'));
+    }
+  };
+
   // Other guests at the table may order too; their orders only show up on a refresh
   useEffect(() => {
     const timer = window.setInterval(loadBill, socketConnectionState === 'connected' ? 30000 : 15000);
@@ -66,25 +135,54 @@ function BillContent() {
   const orders = bill?.orders || [];
   const tableLabel = table?.number ? t('common.table', { n: table.number }) : t('checkout.yourTable');
 
+  const paying = payState === 'opening' || payState === 'verifying';
+  const callButton = (primary) => (
+    <motion.button
+      type="button"
+      whileTap={{ scale: 0.98 }}
+      disabled={billState === 'submitting' || billState === 'pending' || paying}
+      onClick={() => requestAssistance('bill')}
+      className={`w-full rounded-full px-6 flex items-center justify-center gap-2 font-sans font-semibold disabled:opacity-70 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2 ${
+        primary
+          ? 'h-14 bg-primary text-surface shadow-lift text-[15px]'
+          : 'h-12 bg-surface text-primary border border-border text-[14px]'
+      }`}
+    >
+      {billState === 'pending' || billState === 'acknowledged' ? (
+        <Check className="w-4 h-4" />
+      ) : (
+        <BellRing className="w-4 h-4" />
+      )}
+      {counterAllowed
+        ? t(BILL_BUTTON_KEYS[billState] || BILL_BUTTON_KEYS.idle)
+        : billState === 'idle'
+          ? t('billPage.callWaiter')
+          : t(BILL_BUTTON_KEYS[billState])}
+    </motion.button>
+  );
+
   const footer =
     orders.length > 0 ? (
       <div className="flex flex-col gap-2">
-        <motion.button
-          type="button"
-          whileTap={{ scale: 0.98 }}
-          disabled={billState === 'submitting' || billState === 'pending'}
-          onClick={() => requestAssistance('bill')}
-          className="w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-center gap-2 font-sans font-semibold text-[15px] disabled:opacity-70 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
-        >
-          {billState === 'pending' || billState === 'acknowledged' ? (
-            <Check className="w-4 h-4" />
-          ) : (
-            <BellRing className="w-4 h-4" />
-          )}
-          {t(BILL_BUTTON_KEYS[billState] || BILL_BUTTON_KEYS.idle)}
-        </motion.button>
+        {onlineAllowed && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: paying ? 1 : 0.98 }}
+            disabled={paying}
+            onClick={payOnline}
+            className="w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-center gap-2 font-sans font-semibold text-[15px] disabled:opacity-70 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+          >
+            {paying ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+            {payState === 'opening'
+              ? t('billPage.opening')
+              : payState === 'verifying'
+                ? t('billPage.verifying')
+                : t('billPage.payOnline', { amount: formatPaise(bill.totalPaise) })}
+          </motion.button>
+        )}
+        {callButton(!onlineAllowed)}
         <p className="text-center font-sans text-[11px] leading-[16px] text-muted">
-          {t('billPage.orCounter', { table: tableLabel })}
+          {counterAllowed ? t('billPage.orCounter', { table: tableLabel }) : t('billPage.onlineOnly')}
         </p>
       </div>
     ) : null;
@@ -118,6 +216,29 @@ function BillContent() {
             className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
           >
             {error}
+          </motion.p>
+        )}
+        {payNotice && (
+          <motion.p
+            key={`pay-${payNotice}`}
+            role="alert"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
+          >
+            {payNotice}
+          </motion.p>
+        )}
+        {payState === 'paid' && orders.length === 0 && (
+          <motion.p
+            key="paid"
+            role="status"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="rounded-lg bg-secondary px-4 py-3 font-sans font-semibold text-[14px] text-primary flex items-center gap-2"
+          >
+            <Check className="w-4 h-4" /> {t('billPage.paid')}
           </motion.p>
         )}
         {assistanceNotice && billState !== 'idle' && (

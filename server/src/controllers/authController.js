@@ -7,6 +7,7 @@ import { SecurityEvent } from '../models/SecurityEvent.js';
 import { getEnv } from '../config/env.js';
 import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
+import { formatBranding } from '../services/brandingService.js';
 
 function slugifyCafeName(text) {
   return String(text || '')
@@ -40,6 +41,8 @@ function serializeAuthUser(user, cafeDoc = null) {
           slug: resolvedCafe.slug,
           status: resolvedCafe.status,
           location: resolvedCafe.location || '',
+          // Staff screens wear the cafe's colours too
+          branding: formatBranding(resolvedCafe),
         }
       : null,
     status: json.status,
@@ -84,7 +87,7 @@ export async function login(req, res, next) {
 
     const candidates = await User.find(query)
       .select('+passwordHash +activeSessions')
-      .populate('cafeId', '_id name slug status location');
+      .populate('cafeId', '_id name slug status location branding');
 
     if (candidates.length === 0) {
       return next(createHttpError('Invalid email or password.', 401));
@@ -275,7 +278,7 @@ export async function acceptInvite(req, res, next) {
 
     let cafe = null;
     if (user.cafeId) {
-      cafe = await Cafe.findById(user.cafeId).select('_id name slug status location');
+      cafe = await Cafe.findById(user.cafeId).select('_id name slug status location branding');
     }
 
     return res.status(200).json({

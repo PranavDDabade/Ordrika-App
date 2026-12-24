@@ -39,6 +39,7 @@ export async function getWaiterTables(req, res, next) {
   try {
     const data = await listWaiterTables({
       cafeId: req.cafeId,
+      user: req.user,
       query: req.query,
     });
     return res.status(200).json({ ok: true, data });
@@ -51,6 +52,7 @@ export async function getWaiterReadyOrders(req, res, next) {
   try {
     const data = await listWaiterReadyOrders({
       cafeId: req.cafeId,
+      user: req.user,
       query: req.query,
     });
     return res.status(200).json({ ok: true, data });
@@ -63,6 +65,7 @@ export async function getWaiterOrder(req, res, next) {
   try {
     const data = await getWaiterOrderDetails({
       cafeId: req.cafeId,
+      user: req.user,
       orderNumber: req.params.orderNumber,
     });
     return res.status(200).json({ ok: true, data });
@@ -90,6 +93,7 @@ export async function getWaiterAssistance(req, res, next) {
   try {
     const data = await listWaiterAssistance({
       cafeId: req.cafeId,
+      user: req.user,
       query: req.query,
     });
     return res.status(200).json({ ok: true, data });
@@ -116,6 +120,7 @@ export async function getWaiterDashboardStats(req, res, next) {
   try {
     const data = await getWaiterStats({
       cafeId: req.cafeId,
+      user: req.user,
     });
     return res.status(200).json({ ok: true, data });
   } catch (err) {

@@ -75,9 +75,11 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 
 ## Features at a Glance
 
-**Guests (scan the table QR, no app):** menu with search, diet filters and “Only N left” hints · offers strip · cart and checkout (Razorpay or pay at counter) · coupon codes · loyalty points (earn on every served order, spend after a one-time code) · WhatsApp/SMS order updates · live order tracking with a clear reason if the kitchen can’t make something · call waiter / water / bill · split-the-bill calculator · ratings · English, हिन्दी and मराठी.
+**Guests (scan the table QR, no app):** menu with search, diet filters and “Only N left” hints · offers strip · cart and checkout (Razorpay or pay at counter) · coupon codes · loyalty points (earn on every served order, spend after a one-time code) · WhatsApp/SMS order updates · live order tracking with a clear reason if the kitchen can’t make something · call waiter / water / bill · **pay the whole table bill online** from the bill page · split-the-bill calculator · ratings · English, हिन्दी and मराठी.
 
-**Cafe owner:** live orders · menu with **photo upload** and portion counts · categories, tables, QR codes, staff · **Offers & coupons** · reports · Settings → **Brand & theme** (six tested palettes or your own colours, **logo upload** shown on the guest site and dashboard, default guest language) · **Loyalty** · guest message switches · “Orders outside business hours” and “Pay before cooking” switches.
+**Cafe owner:** live orders grouped into **table cards** · menu with **photo upload** and portion counts · categories, tables (assign a waiter to each), QR codes, staff grouped by role (Managers, Kitchen, Waiters) · **Offers & coupons** · reports · Settings → **Brand & theme** (six tested palettes or your own colours, **logo upload** shown on the guest site and dashboard, default guest language) · **Loyalty** · guest message switches · “Orders outside business hours” switch · Settings → **Payments**: pay in advance or at the end, and counter only, online only, or both. The cafe’s theme colours the admin, kitchen and waiter screens too.
+
+**Waiters:** see only the tables assigned to them (plus unassigned tables, so none is left uncovered), with alerts sent only to the assigned waiter.
 
 **Kitchen:** four-column live board · **Stock** tab to switch dishes off or count portions (dishes turn off by themselves at 0) · **reject with a reason** — “item out of stock” marks the dish Sold out for everyone and tells the guest which item ran out · 80 mm **kitchen tickets** (print per order, or auto-print new orders).
 

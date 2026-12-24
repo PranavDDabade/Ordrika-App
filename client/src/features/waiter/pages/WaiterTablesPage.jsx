@@ -108,6 +108,7 @@ export default function WaiterTablesPage() {
                 index={index}
                 isClearing={clearingTableId === table.id}
                 onClear={clearTable}
+                currentUserId={user?.id || user?._id}
               />
             ))}
           </section>
