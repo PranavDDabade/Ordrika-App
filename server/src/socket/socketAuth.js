@@ -4,6 +4,7 @@ import {
 } from '../services/authVerificationService.js';
 import { verifyCustomerOrderTracking } from '../services/orderService.js';
 import { resolveTableByQrToken } from '../services/qrService.js';
+import { getCafeAccess } from '../services/subscription/subscriptionAccessService.js';
 
 /**
  * Authenticates Socket.IO handshakes without trusting client-supplied IDs/roles/rooms
@@ -29,6 +30,8 @@ export async function socketAuthMiddleware(socket, next) {
         role: verified.auth.role,
         cafeId: verified.cafeId,
         sessionId: verified.auth.sessionId,
+        // Live orders are only sent while the subscription is running
+        hasAccess: verified.cafeId ? (await getCafeAccess(verified.cafeId)).hasAccess : true,
       };
       return next();
     }

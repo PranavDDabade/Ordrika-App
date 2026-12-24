@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { protect } from '../middleware/auth.js';
 import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
+import { requireFeature, requireSubscription } from '../middleware/subscription.js';
 import {
   getWaiterTables,
   getWaiterReadyOrders,
@@ -17,7 +18,13 @@ import {
 const router = Router();
 
 // Strictly protect all Waiter routes: authenticated + cafe tenant + waiter role only
-router.use(protect, requireCafeAccess, requireRole('waiter'));
+router.use(
+  protect,
+  requireCafeAccess,
+  requireRole('waiter'),
+  requireSubscription,
+  requireFeature('waiter_dashboard')
+);
 
 router.get('/tables', getWaiterTables);
 router.get('/ready-orders', getWaiterReadyOrders);

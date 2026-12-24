@@ -4,6 +4,7 @@ import {
   getAuthorizedStaffRooms,
   getCustomerMenuRoom,
   getOrderRoom,
+  getSubscriptionRoom,
   getTableRoom,
 } from './socketRooms.js';
 import { setSocketServer } from './socketEvents.js';
@@ -35,6 +36,7 @@ const PRIVILEGED_CLIENT_EVENTS = [
   'payment:refund_updated',
   'waiter:assistance_resolved',
   'platform:cafe_status_updated',
+  'subscription:updated',
 ];
 
 function createSocketRateGuard(maxEvents = 30, windowMs = 10_000) {
@@ -74,8 +76,11 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
 
     // Join strictly server-determined rooms on connection
     if (principal.kind === 'staff') {
-      for (const room of getAuthorizedStaffRooms(principal)) {
-        socket.join(room);
+      if (principal.cafeId) socket.join(getSubscriptionRoom(principal.cafeId));
+      if (principal.hasAccess) {
+        for (const room of getAuthorizedStaffRooms(principal)) {
+          socket.join(room);
+        }
       }
     } else if (principal.kind === 'customer') {
       socket.join(getOrderRoom(principal.cafeId, principal.orderNumber));

@@ -12,6 +12,8 @@ import {
 } from '../../../services/adminService';
 import { formatPaise } from '../../../utils/currency';
 import { useAuth } from '../../../context/AuthContext';
+import { useSubscription } from '../../../context/SubscriptionContext';
+import { hasFeature } from '../../../utils/subscriptionFormat';
 
 function formatYmd(date) {
   const y = date.getFullYear();
@@ -39,6 +41,9 @@ function getPresetRange(presetId) {
 
 export default function AdminReportsSection({ realtimeTick = 0 }) {
   const { token } = useAuth();
+  const { access } = useSubscription();
+  // The server enforces this too; asking only when allowed keeps the other reports working
+  const canSeePopularItems = hasFeature(access, 'analytics', 'advanced');
   const [presetId, setPresetId] = useState('last-30-days');
   const presetRange = useMemo(() => getPresetRange(presetId), [presetId]);
 
@@ -70,7 +75,7 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
         const [ov, ordRep, popRep] = await Promise.all([
           getAdminReportsOverview({ startDate, endDate }),
           getAdminOrdersReport({ startDate, endDate }),
-          getAdminPopularItemsReport({ startDate, endDate, limit: 5 }),
+          canSeePopularItems ? getAdminPopularItemsReport({ startDate, endDate, limit: 5 }) : null,
         ]);
         setOverview(ov);
         setOrdersReport(ordRep);
@@ -81,7 +86,7 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
         setIsLoading(false);
       }
     },
-    [startDate, endDate]
+    [startDate, endDate, canSeePopularItems]
   );
 
   useEffect(() => {

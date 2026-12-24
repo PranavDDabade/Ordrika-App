@@ -148,7 +148,8 @@ export default function SignupPage() {
             Start from a clean workspace
           </p>
           <p className="font-sans text-[12px] leading-[18px] text-secondary/85">
-            No demo clutter — build your exact menu, floor plan, and staff roster.
+            No demo clutter — build your exact menu, floor plan, and staff roster. New cafes start
+            with a free trial, and no payment details are needed.
           </p>
         </div>
       </aside>

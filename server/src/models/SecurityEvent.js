@@ -67,6 +67,8 @@ const securityEventSchema = new Schema(
       trim: true,
       default: '',
     },
+    reason: { type: String, trim: true, default: '', maxlength: 300 },
+    subscriptionId: { type: Schema.Types.ObjectId, ref: 'Subscription', default: null },
   },
   {
     timestamps: true,

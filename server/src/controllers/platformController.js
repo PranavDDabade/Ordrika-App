@@ -53,6 +53,9 @@ export const patchSubscriptionPlan = asyncHandler((req) =>
     body: req.body,
   })
 );
+export const deleteSubscriptionPlan = asyncHandler((req) =>
+  platformService.deleteSubscriptionPlan({ actor: req.user, planId: req.params.planId })
+);
 export const patchSubscriptionPlanStatus = asyncHandler((req) =>
   platformService.updateSubscriptionPlanStatus({
     actor: req.user,
@@ -60,6 +63,32 @@ export const patchSubscriptionPlanStatus = asyncHandler((req) =>
     isActive: req.body?.isActive,
   })
 );
+
+// Subscription overview, payments, audit and settings
+export const getSubscriptionOverview = asyncHandler(() => platformService.getSubscriptionOverview());
+export const getSubscriptionPayments = asyncHandler((req) =>
+  platformService.listSubscriptionPayments({ query: req.query })
+);
+export const getSubscriptionAuditLogs = asyncHandler((req) =>
+  platformService.listSubscriptionAuditLogs({ query: req.query })
+);
+export const getBillingSettings = asyncHandler(() => platformService.readBillingSettings());
+export const patchBillingSettings = asyncHandler((req) =>
+  platformService.updateBillingSettings({ actor: req.user, body: req.body })
+);
+
+// Manual subscription actions; each needs a reason and is written to the audit log
+const subscriptionAction = (run) =>
+  asyncHandler((req) =>
+    run({ subscriptionId: req.params.subscriptionId, actor: req.user, body: req.body || {} })
+  );
+export const postExtendSubscription = subscriptionAction(platformService.extendSubscription);
+export const postActivateSubscription = subscriptionAction(platformService.activateSubscription);
+export const postChangeSubscriptionPlan = subscriptionAction(platformService.changeSubscriptionPlan);
+export const postCancelSubscription = subscriptionAction(platformService.cancelSubscription);
+export const postSuspendSubscription = subscriptionAction(platformService.suspendSubscription);
+export const postReactivateSubscription = subscriptionAction(platformService.reactivateSubscription);
+export const postComplimentarySubscription = subscriptionAction(platformService.grantComplimentary);
 
 // Subscriptions
 export const getSubscriptions = asyncHandler((req) =>

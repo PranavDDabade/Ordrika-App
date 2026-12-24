@@ -71,6 +71,7 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 | Waiter | `/waiter/tables`, `/waiter/ready`, `/waiter/profile` | Assigned Tables, Ready Orders & Profile |
 | Kitchen | `/kitchen/dashboard` | 4-Column Kitchen Order Board, Stock tab, out-of-stock rejection, ticket printing |
 | Admin | `/admin/dashboard`, `/admin/orders`, `/admin/menu`, `/admin/categories`, `/admin/tables`, `/admin/qr-codes`, `/admin/staff`, `/admin/offers`, `/admin/reports`, `/admin/settings` | Cafe Owner Admin Workspace |
+| Admin | `/subscription`, `/subscription/expired`, `/subscription/success`, `/subscription/cancelled` | Plan, trial, payments and renewal (open even after a subscription ends) |
 | Platform | `/platform/overview`, `/platform/cafes`, `/platform/subscriptions`, `/platform/users`, `/platform/revenue` | Platform Admin Workspace |
 
 ## Features at a Glance
@@ -82,6 +83,8 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 **Waiters:** see only the tables assigned to them (plus unassigned tables, so none is left uncovered), with alerts sent only to the assigned waiter.
 
 **Kitchen:** four-column live board · **Stock** tab to switch dishes off or count portions (dishes turn off by themselves at 0) · **reject with a reason** — “item out of stock” marks the dish Sold out for everyone and tells the guest which item ran out · 80 mm **kitchen tickets** (print per order, or auto-print new orders).
+
+**Subscriptions:** 7-day free trial at signup, monthly and yearly plans paid through Razorpay, and plan, payment and cafe management for super admins at `/platform/subscriptions`. See [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md).
 
 Uploaded images are stored in MongoDB (max 1 MB each, resized in the browser first) and served from `/api/assets/:id`.
 

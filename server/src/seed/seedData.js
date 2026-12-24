@@ -15,6 +15,8 @@ import { Invoice } from '../models/Invoice.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { Counter } from '../models/Counter.js';
 import { Coupon } from '../models/Coupon.js';
+import { DEFAULT_PLANS } from '../services/subscription/defaultPlans.js';
+import { addBillingCycle } from '../services/subscription/subscriptionHelpers.js';
 
 // Development-only demo password (overridable via SEED_DEMO_PASSWORD)
 const DEV_DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
@@ -24,32 +26,7 @@ async function seed() {
   await connectDB(env.mongodbUri);
 
   // 1. Subscription plans (integer minor units in *Paise fields matching frontend prices)
-  const planSpecs = [
-    {
-      name: 'Starter',
-      slug: 'starter',
-      monthlyPricePaise: 4900,
-      tagline: 'For a new neighborhood favorite.',
-      features: ['QR ordering', 'Up to 10 tables', 'Essential analytics'],
-      isFeatured: false,
-    },
-    {
-      name: 'Pro',
-      slug: 'pro',
-      monthlyPricePaise: 9900,
-      tagline: 'For a cafe finding its flow.',
-      features: ['Unlimited tables', 'Kitchen & waiter apps', 'Advanced reports'],
-      isFeatured: true,
-    },
-    {
-      name: 'Growth',
-      slug: 'growth',
-      monthlyPricePaise: 14900,
-      tagline: 'For teams ready for what’s next.',
-      features: ['Everything in Pro', 'Multi-location management', 'Priority support'],
-      isFeatured: false,
-    },
-  ];
+  const planSpecs = DEFAULT_PLANS;
 
   const plansBySlug = {};
   for (const spec of planSpecs) {
@@ -103,15 +80,26 @@ async function seed() {
   );
 
   // 3. Cafe Subscription
+  const subscriptionStart = new Date();
   const subscription = await Subscription.findOneAndUpdate(
     { cafeId: cafe._id },
     {
       $set: {
         cafeId: cafe._id,
-        planId: plansBySlug.pro._id,
+        planId: plansBySlug.professional._id,
+        billingCycle: 'monthly',
+        source: 'admin',
+        planSnapshot: {
+          name: plansBySlug.professional.name,
+          slug: plansBySlug.professional.slug,
+          pricePaise: plansBySlug.professional.monthlyPricePaise,
+        },
+        cancelledAt: null,
+        terminatedAt: null,
+        expiredAt: null,
         status: 'Active',
-        startDate: new Date('2026-12-01T00:00:00.000Z'),
-        renewalDate: new Date('2027-01-01T00:00:00.000Z'),
+        startDate: subscriptionStart,
+        renewalDate: addBillingCycle(subscriptionStart, 'monthly'),
         billingDetails: {
           contactEmail: 'hello@willowandoak.co',
           cardLast4: '4242',
@@ -593,22 +581,22 @@ async function seed() {
   const invoiceSpecs = [
     {
       invoiceNumber: 'INV-2026-1248',
-      planNameSnapshot: 'Pro',
-      amountPaise: 9900,
+      planNameSnapshot: 'Professional',
+      amountPaise: 99900,
       status: 'Paid',
       issuedAt: new Date('2026-12-18T00:00:00.000Z'),
     },
     {
       invoiceNumber: 'INV-2026-1247',
-      planNameSnapshot: 'Growth',
-      amountPaise: 14900,
+      planNameSnapshot: 'Enterprise',
+      amountPaise: 199900,
       status: 'Paid',
       issuedAt: new Date('2026-12-18T00:00:00.000Z'),
     },
     {
       invoiceNumber: 'INV-2026-1246',
-      planNameSnapshot: 'Pro',
-      amountPaise: 9900,
+      planNameSnapshot: 'Professional',
+      amountPaise: 99900,
       status: 'Failed',
       issuedAt: new Date('2026-12-17T00:00:00.000Z'),
     },

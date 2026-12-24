@@ -45,6 +45,14 @@ import {
 } from '../services/loyaltyService.js';
 import { isMessagingConfigured } from '../services/notificationService.js';
 import { getEnv } from '../config/env.js';
+import { canTakeGuestOrders } from '../services/subscription/subscriptionAccessService.js';
+
+/** Open state for guests. A cafe whose subscription ended shows its menu but takes no orders. */
+async function getGuestOpenState(cafe) {
+  const state = getCafeOpenState(cafe);
+  if (await canTakeGuestOrders(cafe._id)) return state;
+  return { ...state, isOpen: false, acceptingOrders: false, canOrder: false };
+}
 
 /** Which guest features the cafe has switched on (shared by welcome + menu). */
 function formatGuestFeatures(cafe) {
@@ -125,7 +133,7 @@ export async function getWelcome(req, res, next) {
           slug: cafe.slug,
           location: cafe.location || '',
           address: cafe.address || '',
-          openState: getCafeOpenState(cafe),
+          openState: await getGuestOpenState(cafe),
           welcomeMessage: {
             headline: 'Good food. Great moments.',
             subtitle:
@@ -190,7 +198,7 @@ export async function getPublicMenu(req, res, next) {
         cafe: {
           name: cafe.name,
           slug: cafe.slug,
-          openState: getCafeOpenState(cafe),
+          openState: await getGuestOpenState(cafe),
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           tableService: cafe.preferences?.tableService !== false,
           estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),

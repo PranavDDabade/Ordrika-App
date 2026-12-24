@@ -1,12 +1,25 @@
 import express, { Router } from 'express';
 import { protect } from '../middleware/auth.js';
 import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
+import {
+  enforcePlanLimit,
+  limitBasicReportRange,
+  requireFeature,
+  requireSubscription,
+} from '../middleware/subscription.js';
 import * as adminController from '../controllers/adminController.js';
 
 const router = Router();
 
-// Base protection: authenticated cafe owner or manager only
-router.use(protect, requireCafeAccess, requireRole('owner', 'manager'));
+// Base protection: authenticated cafe owner or manager with a running trial or subscription.
+// Billing pages use /api/subscriptions, which stays open after a subscription ends.
+router.use(protect, requireCafeAccess, requireRole('owner', 'manager'), requireSubscription);
+
+// Areas that depend on the plan
+router.use('/orders', requireFeature('order_management'));
+router.use(['/menu', '/categories'], requireFeature('menu_management'));
+router.use(['/qr-codes', '/tables/:tableId/qr-code'], requireFeature('qr_ordering'));
+router.use('/reports', requireFeature('sales_reports'), limitBasicReportRange);
 
 // Dashboard
 router.get('/dashboard', adminController.getDashboard);
@@ -38,7 +51,7 @@ router.delete('/categories/:categoryId', adminController.deleteCategory);
 
 // Tables & Assignments
 router.get('/tables', adminController.getTables);
-router.post('/tables', adminController.postTable);
+router.post('/tables', enforcePlanLimit('maxTables'), adminController.postTable);
 router.get('/tables/:tableId', adminController.getTable);
 router.patch('/tables/:tableId', adminController.patchTable);
 router.delete('/tables/:tableId', adminController.deleteTable);
@@ -52,7 +65,11 @@ router.post('/tables/:tableId/qr-code/revoke', adminController.postRevokeQrCode)
 
 // Staff
 router.get('/staff', adminController.getStaff);
-router.post('/staff/invitations', adminController.postStaffInvitation);
+router.post(
+  '/staff/invitations',
+  enforcePlanLimit('maxStaff'),
+  adminController.postStaffInvitation
+);
 router.patch('/staff/:userId', adminController.patchStaffMember);
 router.patch('/staff/:userId/status', adminController.patchStaffStatus);
 
@@ -60,7 +77,11 @@ router.patch('/staff/:userId/status', adminController.patchStaffStatus);
 router.get('/reports/overview', adminController.getReportsOverview);
 router.get('/reports/revenue', adminController.getRevenueReport);
 router.get('/reports/orders', adminController.getOrdersReport);
-router.get('/reports/popular-items', adminController.getPopularItemsReport);
+router.get(
+  '/reports/popular-items',
+  requireFeature('analytics', 'advanced'),
+  adminController.getPopularItemsReport
+);
 
 // Settings (profile & tax are strictly owner-only)
 router.get('/settings', adminController.getSettings);

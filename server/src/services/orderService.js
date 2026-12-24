@@ -8,6 +8,7 @@ import { Table } from '../models/Table.js';
 import { AssistanceRequest } from '../models/AssistanceRequest.js';
 import { encryptTrackingToken, decryptTrackingToken } from '../utils/tokenCrypto.js';
 import { getCafeOpenState, resolveCafeBySlug } from './qrService.js';
+import { assertCanTakeGuestOrders } from './subscription/subscriptionAccessService.js';
 import { consumeCouponUse, resolveApplicableCoupon } from './couponService.js';
 import { getLoyaltyConfig, maxRedeemablePoints, verifyLoyaltyToken } from './loyaltyService.js';
 import { normalizePhone } from './notificationService.js';
@@ -424,6 +425,7 @@ export async function createPublicOrder({ cafe, table, payload }) {
     };
   }
 
+  await assertCanTakeGuestOrders(cafe._id);
   const input = validateAndNormalizeOrderInput(cafe, payload);
 
   const unservedCount = await Order.countDocuments({

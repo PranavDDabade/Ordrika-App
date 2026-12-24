@@ -71,7 +71,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 ## Required External Settings & Verification
 
 1. **MongoDB Atlas Network Access:** Ensure Atlas Network Access allows Render connections (e.g. `0.0.0.0/0`).
-2. **Razorpay Webhook (if using online payments):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`.
+2. **Razorpay Webhook (if using online payments):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`. Cafe subscriptions use this webhook too: tick `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid` and `refund.processed` ([details](SUBSCRIPTIONS.md#razorpay-setup)).
 3. **Verify Backend:** Open `https://<your-backend>.onrender.com/api/health` and confirm `"ok": true` and `"dbState": "connected"`.
 4. **Verify Mobile Table QR:** Log into `https://<your-frontend>.onrender.com/admin/qr-codes`, generate/regenerate a table QR, and scan it with your phone camera (no localhost or Wi-Fi IP needed).
 
@@ -79,4 +79,6 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 
 ## Free Tier Notes
 - Render Free Web Services sleep after 15 minutes of inactivity (first request after idle takes ~30–60s).
+- While the server sleeps, subscription reminders wait too. Access still ends on time, because every request checks the end date.
+- **Before the first deploy with subscriptions:** every existing cafe’s 7-day trial starts when the new server first runs, so tell your cafes beforehand or extend them in Platform → Subscriptions.
 - `server/src/middleware/rateLimit.js` stores counters in memory and resets on restart/redeploy.

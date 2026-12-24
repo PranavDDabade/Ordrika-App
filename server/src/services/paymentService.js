@@ -1,4 +1,5 @@
 import { handleBillWebhook } from './billPaymentService.js';
+import { handleSubscriptionWebhook } from './subscription/subscriptionBillingService.js';
 import mongoose from 'mongoose';
 import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
@@ -674,6 +675,12 @@ export async function processRazorpayWebhook({
 
   if (!eventType || !eventId) {
     throw createPaymentError('Webhook payload missing event type or event ID.', 400);
+  }
+
+  // Subscription payments have their own records (and are the only ones that need refund events)
+  if (SUPPORTED_WEBHOOK_EVENTS.has(eventType) || eventType === 'refund.processed') {
+    const subscriptionOutcome = await handleSubscriptionWebhook({ eventId, eventType, payload });
+    if (subscriptionOutcome) return subscriptionOutcome;
   }
 
   if (!SUPPORTED_WEBHOOK_EVENTS.has(eventType)) {

@@ -25,6 +25,7 @@ export const ADMIN_NAV_ITEMS = [
   { id: 'staff', label: 'Staff', path: '/admin/staff', icon: 'people' },
   { id: 'offers', label: 'Offers', path: '/admin/offers', icon: 'offers' },
   { id: 'reports', label: 'Reports', path: '/admin/reports', icon: 'analytics' },
+  { id: 'subscription', label: 'Subscription', path: '/subscription', icon: 'subscription' },
   { id: 'settings', label: 'Settings', path: '/admin/settings', icon: 'settings' },
 ];
 

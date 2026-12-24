@@ -5,6 +5,7 @@ import { connectDB, disconnectDB } from '../config/db.js';
 import { createApp } from '../app.js';
 import { initSocketServer } from '../socket/socketServer.js';
 import { loadAndVerifyTestEnv } from './testEnvGuard.js';
+import { ensureDefaultPlans } from '../services/subscription/defaultPlans.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,6 +15,7 @@ async function startTestServer() {
   const env = loadAndVerifyTestEnv({ serverRoot });
 
   await connectDB(env.mongodbUri);
+  await ensureDefaultPlans();
 
   const app = createApp({
     corsOrigins: env.corsOrigins,
