@@ -4,6 +4,8 @@ import { MotionConfig } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
 import { I18nProvider } from './i18n/I18nProvider';
 import { CustomerSessionProvider } from './context/CustomerSessionContext';
+import { SubscriptionProvider } from './context/SubscriptionContext';
+import CafeRoute from './components/auth/CafeRoute';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import { CustomerCartProvider } from './features/customer/data/CustomerCartContext';
 import CustomerMenuPage from './features/customer/pages/CustomerMenuPage';
@@ -28,6 +30,9 @@ const WaiterReadyOrdersPage = lazy(() => import('./features/waiter/pages/WaiterR
 const WaiterProfilePage = lazy(() => import('./features/waiter/pages/WaiterProfilePage'));
 const KitchenDashboardPage = lazy(() => import('./features/kitchen/pages/KitchenDashboardPage'));
 const AdminDashboardPage = lazy(() => import('./features/admin/pages/AdminDashboardPage'));
+const SubscriptionExpiredPage = lazy(() => import('./features/subscription/pages/SubscriptionExpiredPage'));
+const SubscriptionSuccessPage = lazy(() => import('./features/subscription/pages/SubscriptionSuccessPage'));
+const SubscriptionCancelledPage = lazy(() => import('./features/subscription/pages/SubscriptionCancelledPage'));
 const PlatformOverviewPage = lazy(() => import('./features/platform/pages/PlatformOverviewPage'));
 
 function RouteFallback() {
@@ -59,6 +64,7 @@ export default function App() {
     <I18nProvider>
     <BrowserRouter>
       <AuthProvider>
+        <SubscriptionProvider>
         <StaffThemeSync />
         <CustomerSessionProvider>
           <CustomerCartProvider>
@@ -99,9 +105,9 @@ export default function App() {
               <Route
                 path="/waiter"
                 element={
-                  <ProtectedRoute allowedRoles={['waiter']}>
+                  <CafeRoute allowedRoles={['waiter']} feature="waiter_dashboard" featureLabel="The waiter dashboard">
                     <WaiterLayout />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               >
                 <Route index element={<Navigate to="/waiter/tables" replace />} />
@@ -115,9 +121,9 @@ export default function App() {
               <Route
                 path="/kitchen/dashboard"
                 element={
-                  <ProtectedRoute allowedRoles={['kitchen']}>
+                  <CafeRoute allowedRoles={['kitchen']} feature="kitchen_dashboard" featureLabel="The kitchen dashboard">
                     <KitchenDashboardPage />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
 
@@ -126,80 +132,115 @@ export default function App() {
               <Route
                 path="/admin/dashboard"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="overview" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/orders"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="live-orders" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/menu"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="menu" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/categories"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="categories" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/tables"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="tables" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/qr-codes"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="qr-codes" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/staff"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="staff" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/offers"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="offers" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/reports"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="reports" />
-                  </ProtectedRoute>
+                  </CafeRoute>
                 }
               />
               <Route
                 path="/admin/settings"
                 element={
-                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
                     <AdminDashboardPage section="settings" />
+                  </CafeRoute>
+                }
+              />
+
+              {/* Billing stays open after a subscription ends, so these skip the subscription check */}
+              <Route path="/admin/subscription" element={<Navigate to="/subscription" replace />} />
+              <Route
+                path="/subscription"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <AdminDashboardPage section="subscription" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/subscription/expired"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <SubscriptionExpiredPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/subscription/success"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <SubscriptionSuccessPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/subscription/cancelled"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <SubscriptionCancelledPage />
                   </ProtectedRoute>
                 }
               />
@@ -252,6 +293,7 @@ export default function App() {
             </Suspense>
           </CustomerCartProvider>
         </CustomerSessionProvider>
+        </SubscriptionProvider>
       </AuthProvider>
     </BrowserRouter>
     </I18nProvider>

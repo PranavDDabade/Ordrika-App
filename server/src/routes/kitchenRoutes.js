@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { protect } from '../middleware/auth.js';
 import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
+import { requireFeature, requireSubscription } from '../middleware/subscription.js';
 import {
   getKitchenOrders,
   getKitchenHistory,
@@ -15,7 +16,13 @@ import {
 const router = Router();
 
 // Strictly protect all Kitchen routes: authenticated + cafe tenant + kitchen role only
-router.use(protect, requireCafeAccess, requireRole('kitchen'));
+router.use(
+  protect,
+  requireCafeAccess,
+  requireRole('kitchen'),
+  requireSubscription,
+  requireFeature('kitchen_dashboard')
+);
 
 router.get('/stats', getKitchenDashboardStats);
 router.get('/orders/history', getKitchenHistory);

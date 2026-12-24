@@ -2,14 +2,17 @@ import {
   PLATFORM_ADMIN_ROOM,
   PLATFORM_SUPPORT_ROOM,
   getAdminRoom,
+  getAuthorizedStaffRooms,
   getCustomerMenuRoom,
   getKitchenRoom,
   getOrderRoom,
+  getSubscriptionRoom,
   getTableRoom,
   getWaiterRoom,
   getWaiterUserRoom,
 } from './socketRooms.js';
 import { Table } from '../models/Table.js';
+import { evaluateSubscription } from '../services/subscription/subscriptionAccessService.js';
 
 let ioInstance = null;
 let customEmitterOverride = null;
@@ -338,6 +341,27 @@ export function emitPlatformSubscriptionUpdated({ subscription }) {
 
   safeEmitToRoom(PLATFORM_ADMIN_ROOM, 'platform:subscription_updated', payload);
   safeEmitToRoom(PLATFORM_SUPPORT_ROOM, 'platform:subscription_updated', payload);
+}
+
+/**
+ * Tells a cafe's staff (and platform admins) that the subscription changed, and starts or stops
+ * live order events for staff who are already connected.
+ */
+export async function emitSubscriptionChanged({ subscription }) {
+  const cafeId = String(subscription.cafeId?._id || subscription.cafeId);
+  const { hasAccess, statusCode } = evaluateSubscription(subscription);
+  try {
+    const staff = ioInstance ? await ioInstance.in(getSubscriptionRoom(cafeId)).fetchSockets() : [];
+    for (const socket of staff) {
+      const rooms = getAuthorizedStaffRooms(socket.data.principal);
+      if (hasAccess) socket.join(rooms);
+      else rooms.forEach((room) => socket.leave(room));
+    }
+  } catch (err) {
+    console.error('[socket] Could not update staff rooms:', err.message);
+  }
+  safeEmitToRoom(getSubscriptionRoom(cafeId), 'subscription:updated', { cafeId, hasAccess, statusCode });
+  emitPlatformSubscriptionUpdated({ subscription });
 }
 
 export function emitPlatformSubscriptionPlanUpdated({ plan }) {

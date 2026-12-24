@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE_URL = 'http://localhost:5000/api';
+const DEFAULT_API_BASE_URL = 'http://localhost:50001/api';
 
 function normalizeBaseUrl(rawUrl, fallbackHost) {
   if (typeof rawUrl === 'string' && rawUrl.trim()) {
@@ -39,14 +39,18 @@ export class ApiError extends Error {
 
 let tokenProvider = () => null;
 let unauthorizedHandler = null;
+let subscriptionRequiredHandler = null;
 let handlingUnauthorized = false;
 
-export function configureApiAuth({ getToken, onUnauthorized } = {}) {
+export function configureApiAuth({ getToken, onUnauthorized, onSubscriptionRequired } = {}) {
   if (typeof getToken === 'function') {
     tokenProvider = getToken;
   }
   if (typeof onUnauthorized === 'function' || onUnauthorized === null) {
     unauthorizedHandler = onUnauthorized;
+  }
+  if (typeof onSubscriptionRequired === 'function' || onSubscriptionRequired === null) {
+    subscriptionRequiredHandler = onSubscriptionRequired;
   }
 }
 
@@ -176,6 +180,11 @@ async function request(
           handlingUnauthorized = false;
         }, 0);
       }
+    }
+
+    // The trial or subscription ended while a cafe screen was open
+    if (response.status === 402 && data?.error?.code === 'SUBSCRIPTION_REQUIRED') {
+      subscriptionRequiredHandler?.();
     }
 
     throw new ApiError(message, {

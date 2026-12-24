@@ -26,11 +26,24 @@ const subscriptionPlanSchema = new Schema(
         message: 'monthlyPricePaise must be an integer',
       },
     },
+    // null: the plan is not sold yearly
+    yearlyPricePaise: {
+      type: Number,
+      default: null,
+      min: 0,
+      validate: {
+        validator: (v) => v === null || Number.isInteger(v),
+        message: 'yearlyPricePaise must be an integer or null',
+      },
+    },
     tagline: {
       type: String,
       trim: true,
       default: '',
     },
+    description: { type: String, trim: true, default: '', maxlength: 500 },
+    // What the plan unlocks (see utils/planFeatures.js); `features` is marketing text only
+    entitlements: [{ _id: false, key: String, label: String, level: String }],
     features: {
       type: [String],
       default: [],

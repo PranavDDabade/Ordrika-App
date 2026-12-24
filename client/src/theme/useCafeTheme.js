@@ -5,7 +5,7 @@ import { applyThemeToDocument, resetDocumentTheme, resolveThemeColors } from './
 
 /** Sent by the admin Branding panel after a save, so staff screens recolour at once. */
 export const BRANDING_EVENT = 'cafeflow:branding-updated';
-const STAFF_PATHS = ['/admin', '/kitchen', '/waiter'];
+const STAFF_PATHS = ['/admin', '/subscription', '/kitchen', '/waiter'];
 
 const STORAGE_KEY = 'cafeflow.customer.branding';
 

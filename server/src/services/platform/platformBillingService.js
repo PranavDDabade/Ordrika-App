@@ -5,7 +5,14 @@ import { Invoice } from '../../models/Invoice.js';
 import { Payment } from '../../models/Payment.js';
 import { SecurityEvent } from '../../models/SecurityEvent.js';
 import { Subscription } from '../../models/Subscription.js';
+import { SubscriptionPayment } from '../../models/SubscriptionPayment.js';
 import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
+import { User } from '../../models/User.js';
+import { listEntitlements, normalizeEntitlements } from '../../utils/planFeatures.js';
+import { evaluateSubscription, syncCafeStatus } from '../subscription/subscriptionAccessService.js';
+import { addBillingCycle, cyclePricePaise } from '../subscription/subscriptionHelpers.js';
+import { formatSubscriptionPayment } from '../subscription/subscriptionBillingService.js';
+import { formatSubscription } from './platformSubscriptionService.js';
 import {
   createPlatformError,
   isSensitivePlatformAction,
@@ -19,7 +26,7 @@ import {
 import { aggregateCapturedPayments } from './platformCoreService.js';
 import {
   emitPlatformSubscriptionPlanUpdated,
-  emitPlatformSubscriptionUpdated,
+  emitSubscriptionChanged,
 } from '../../socket/socketEvents.js';
 
 const SUBSCRIPTION_TRANSITIONS = Object.freeze({
@@ -37,33 +44,16 @@ function formatPlan(plan) {
     slug: plan.slug,
     monthlyPricePaise: plan.monthlyPricePaise,
     billingIntervalDays: plan.billingIntervalDays || 30,
+    yearlyPricePaise: plan.yearlyPricePaise ?? null,
     tagline: plan.tagline || '',
+    description: plan.description || '',
+    entitlements: listEntitlements(plan),
     features: Array.isArray(plan.features) ? plan.features : [],
     limits: plan.limits || { maxTables: null, maxStaff: null },
     isFeatured: Boolean(plan.isFeatured),
     isActive: plan.isActive !== false,
     createdAt: plan.createdAt,
     updatedAt: plan.updatedAt,
-  };
-}
-
-function formatSubscription(sub) {
-  const cafe = sub.cafeId && typeof sub.cafeId === 'object' ? sub.cafeId : null;
-  const plan = sub.planId && typeof sub.planId === 'object' ? sub.planId : null;
-  return {
-    id: sub._id.toString(),
-    cafeId: cafe ? cafe._id.toString() : sub.cafeId.toString(),
-    cafeName: cafe?.name || null,
-    cafeSlug: cafe?.slug || null,
-    planId: plan ? plan._id.toString() : sub.planId.toString(),
-    planName: plan?.name || null,
-    planSlug: plan?.slug || null,
-    monthlyPricePaise: plan?.monthlyPricePaise ?? null,
-    status: sub.status,
-    startDate: sub.startDate,
-    renewalDate: sub.renewalDate,
-    createdAt: sub.createdAt,
-    updatedAt: sub.updatedAt,
   };
 }
 
@@ -85,6 +75,34 @@ export async function getSubscriptionPlan({ planId }) {
     throw createPlatformError('Subscription plan not found.', 404);
   }
   return { plan: formatPlan(plan) };
+}
+
+/** Reads the optional plan fields shared by create and update. Missing fields are left out. */
+function readPlanExtras(body) {
+  const extras = {};
+  if (body.yearlyPricePaise !== undefined) {
+    const price = body.yearlyPricePaise === null ? null : Number(body.yearlyPricePaise);
+    if (price !== null && (!Number.isInteger(price) || price < 0)) {
+      throw createPlatformError('yearlyPricePaise must be a non-negative integer or null.', 400);
+    }
+    extras.yearlyPricePaise = price;
+  }
+  if (body.description !== undefined) {
+    extras.description = String(body.description || '').trim().slice(0, 500);
+  }
+  if (body.entitlements !== undefined) extras.entitlements = normalizeEntitlements(body.entitlements);
+  if (body.limits && typeof body.limits === 'object') {
+    extras.limits = {};
+    for (const key of ['maxTables', 'maxStaff']) {
+      const raw = body.limits[key];
+      const value = raw === undefined || raw === null || raw === '' ? null : Number(raw);
+      if (value !== null && (!Number.isInteger(value) || value < 1)) {
+        throw createPlatformError(`limits.${key} must be a positive integer or null.`, 400);
+      }
+      extras.limits[key] = value;
+    }
+  }
+  return extras;
 }
 
 export async function createSubscriptionPlan({ actor, body = {} }) {
@@ -111,20 +129,7 @@ export async function createSubscriptionPlan({ actor, body = {} }) {
     ? body.features.map((f) => String(f || '').trim()).filter(Boolean)
     : [];
 
-  const limits = {};
-  if (body.limits && typeof body.limits === 'object') {
-    for (const k of ['maxTables', 'maxStaff']) {
-      if (body.limits[k] !== undefined && body.limits[k] !== null) {
-        const val = Number(body.limits[k]);
-        if (!Number.isInteger(val) || val < 1) {
-          throw createPlatformError(`limits.${k} must be a positive integer or null.`, 400);
-        }
-        limits[k] = val;
-      } else {
-        limits[k] = null;
-      }
-    }
-  }
+  const extras = readPlanExtras(body);
 
   try {
     const plan = await SubscriptionPlan.create({
@@ -134,7 +139,7 @@ export async function createSubscriptionPlan({ actor, body = {} }) {
       billingIntervalDays,
       tagline: typeof body.tagline === 'string' ? body.tagline.trim() : '',
       features,
-      limits,
+      ...extras,
       isFeatured: Boolean(body.isFeatured),
       isActive: body.isActive !== undefined ? Boolean(body.isActive) : true,
     });
@@ -188,6 +193,8 @@ export async function updateSubscriptionPlan({ actor, planId, body = {} }) {
     plan.features = body.features.map((f) => String(f || '').trim()).filter(Boolean);
   }
   if (body.isFeatured !== undefined) plan.isFeatured = Boolean(body.isFeatured);
+  plan.set(readPlanExtras(body));
+  const changed = plan.modifiedPaths({ directModifiedOnly: true });
 
   try {
     await plan.save();
@@ -201,12 +208,37 @@ export async function updateSubscriptionPlan({ actor, planId, body = {} }) {
   await recordPlatformAudit({
     user: actor,
     action: 'platform.plan.updated',
-    event: `Updated subscription plan "${plan.name}"`,
+    event: `Updated subscription plan "${plan.name}"${changed.length ? ` (${changed.join(', ')})` : ''}`,
   });
 
   emitPlatformSubscriptionPlanUpdated({ plan });
 
   return { plan: formatPlan(plan) };
+}
+
+/** Deletes a plan nobody ever used. Plans with history can only be deactivated. */
+export async function deleteSubscriptionPlan({ actor, planId }) {
+  const id = toObjectId(planId, 'planId');
+  const plan = await SubscriptionPlan.findById(id);
+  if (!plan) throw createPlatformError('Subscription plan not found.', 404);
+  const [subscribed, paid] = await Promise.all([
+    Subscription.exists({ planId: id }),
+    SubscriptionPayment.exists({ planId: id }),
+  ]);
+  if (subscribed || paid) {
+    throw createPlatformError(
+      'This plan has subscribers or payments. Deactivate it instead, so their history stays intact.',
+      409
+    );
+  }
+  await SubscriptionPlan.deleteOne({ _id: id });
+  await recordPlatformAudit({
+    user: actor,
+    action: 'platform.plan.deleted',
+    event: `Deleted subscription plan "${plan.name}"`,
+  });
+  emitPlatformSubscriptionPlanUpdated({ plan });
+  return { deleted: true, planId: id.toString() };
 }
 
 export async function updateSubscriptionPlanStatus({ actor, planId, isActive }) {
@@ -236,28 +268,6 @@ export async function updateSubscriptionPlanStatus({ actor, planId, isActive }) 
 
 // ─── CAFE SUBSCRIPTION MANAGEMENT ─────────────────────────────────────────────
 
-export async function listSubscriptions({ query = {} }) {
-  const { page, limit, skip } = parsePagination(query, 20, 100);
-  const filter = {};
-  if (query.status) {
-    filter.status = String(query.status).trim();
-  }
-  const [subs, total] = await Promise.all([
-    Subscription.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('cafeId', '_id name slug')
-      .populate('planId', '_id name slug monthlyPricePaise'),
-    Subscription.countDocuments(filter),
-  ]);
-
-  return {
-    subscriptions: subs.map(formatSubscription),
-    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
-  };
-}
-
 export async function getSubscriptionDetails({ subscriptionId }) {
   const subId = toObjectId(subscriptionId, 'subscriptionId');
   const sub = await Subscription.findById(subId)
@@ -266,9 +276,14 @@ export async function getSubscriptionDetails({ subscriptionId }) {
   if (!sub) {
     throw createPlatformError('Subscription not found.', 404);
   }
-  const invoices = await Invoice.find({ subscriptionId: sub._id }).sort({ issuedAt: -1 }).limit(10);
+  const [invoices, payments, owner] = await Promise.all([
+    Invoice.find({ subscriptionId: sub._id }).sort({ issuedAt: -1 }).limit(10),
+    SubscriptionPayment.find({ subscriptionId: sub._id }).sort({ createdAt: -1 }).limit(20),
+    User.findOne({ cafeId: sub.cafeId?._id, role: 'owner' }).sort({ createdAt: 1 }).select('name email'),
+  ]);
   return {
-    subscription: formatSubscription(sub),
+    subscription: formatSubscription(sub, { owner, lastPayment: payments[0] }),
+    payments: payments.map(formatSubscriptionPayment),
     invoices: invoices.map((inv) => ({
       id: inv._id.toString(),
       invoiceNumber: inv.invoiceNumber,
@@ -308,9 +323,25 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
     throw createPlatformError('Cannot assign an inactive/archived subscription plan.', 400);
   }
 
+  const billingCycle = ['monthly', 'yearly'].includes(body.billingCycle) ? body.billingCycle : null;
   const intervalDays = plan.billingIntervalDays || 30;
   const startDate = new Date();
-  const renewalDate = new Date(startDate.getTime() + intervalDays * 24 * 60 * 60 * 1000);
+  const renewalDate = billingCycle
+    ? addBillingCycle(startDate, billingCycle)
+    : new Date(startDate.getTime() + intervalDays * 24 * 60 * 60 * 1000);
+  const pricePaise = cyclePricePaise(plan, billingCycle || 'monthly') || 0;
+  const assigned = {
+    planId: plan._id,
+    status: initialStatus,
+    startDate,
+    renewalDate,
+    billingCycle,
+    source: initialStatus === 'Trial' ? 'trial' : 'admin',
+    planSnapshot: { name: plan.name, slug: plan.slug, pricePaise },
+    cancelledAt: null,
+    terminatedAt: null,
+    expiredAt: null,
+  };
 
   const session = await mongoose.startSession();
   let savedSub = null;
@@ -319,7 +350,12 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
   try {
     await session.withTransaction(async () => {
       const existing = await Subscription.findOne({ cafeId: cafe._id }).session(session);
-      if (existing && ['Active', 'Trial', 'Past due'].includes(existing.status)) {
+      // The automatic free trial (no plan attached) may be replaced; anything else running may not
+      const running =
+        existing &&
+        (existing.status === 'Suspended' ||
+          (existing.status !== 'Cancelled' && evaluateSubscription(existing).hasAccess));
+      if (running && existing.planId) {
         throw createPlatformError(
           'Cafe already has an active subscription. Use subscription update or extension instead.',
           409
@@ -327,10 +363,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
       }
 
       if (existing) {
-        existing.planId = plan._id;
-        existing.status = initialStatus;
-        existing.startDate = startDate;
-        existing.renewalDate = renewalDate;
+        existing.set(assigned);
         await existing.save({ session });
         savedSub = existing;
       } else {
@@ -338,10 +371,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
           [
             {
               cafeId: cafe._id,
-              planId: plan._id,
-              status: initialStatus,
-              startDate,
-              renewalDate,
+              ...assigned,
               billingDetails: {
                 contactEmail: cafe.contactEmail,
               },
@@ -357,7 +387,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
       await cafe.save({ session });
 
       // Issue Pending invoice (never Paid) when assigning a billable Active plan
-      if (initialStatus === 'Active' && plan.monthlyPricePaise > 0) {
+      if (initialStatus === 'Active' && pricePaise > 0) {
         const invNum = `INV-${startDate.getUTCFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
         const [inv] = await Invoice.create(
           [
@@ -366,7 +396,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
               cafeId: cafe._id,
               subscriptionId: savedSub._id,
               planNameSnapshot: plan.name,
-              amountPaise: plan.monthlyPricePaise,
+              amountPaise: pricePaise,
               status: 'Pending',
               issuedAt: startDate,
             },
@@ -400,7 +430,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
   await savedSub.populate('cafeId', '_id name slug');
   await savedSub.populate('planId', '_id name slug monthlyPricePaise');
 
-  emitPlatformSubscriptionUpdated({ subscription: savedSub });
+  await emitSubscriptionChanged({ subscription: savedSub });
 
   return {
     subscription: formatSubscription(savedSub),
@@ -431,6 +461,7 @@ export async function updateSubscription({ subscriptionId, actor, body = {} }) {
       throw createPlatformError('Target subscription plan is invalid or inactive.', 400);
     }
     sub.planId = plan._id;
+    sub.planSnapshot = { name: plan.name, slug: plan.slug, pricePaise: sub.planSnapshot?.pricePaise || 0 };
   }
 
   if (body.extendDays !== undefined) {
@@ -440,6 +471,7 @@ export async function updateSubscription({ subscriptionId, actor, body = {} }) {
     }
     const baseMs = Math.max(Date.now(), sub.renewalDate.getTime());
     sub.renewalDate = new Date(baseMs + extendDays * 24 * 60 * 60 * 1000);
+    sub.expiredAt = null;
   }
 
   await sub.save();
@@ -454,7 +486,7 @@ export async function updateSubscription({ subscriptionId, actor, body = {} }) {
     workspaceName: sub.cafeId?.name || 'CafeFlow',
   });
 
-  emitPlatformSubscriptionUpdated({ subscription: sub });
+  await emitSubscriptionChanged({ subscription: sub });
 
   return { subscription: formatSubscription(sub) };
 }
@@ -474,18 +506,35 @@ export async function updateSubscriptionStatus({ subscriptionId, actor, body = {
     );
   }
 
+  if (nextStatus === 'Active' && !sub.planId) {
+    throw createPlatformError('Choose a plan before activating this subscription.', 409);
+  }
+
   const prevStatus = sub.status;
   const session = await mongoose.startSession();
 
   try {
     await session.withTransaction(async () => {
+      const now = new Date();
       sub.status = nextStatus;
+      if (nextStatus === 'Expired') sub.expiredAt = now;
+      if (nextStatus === 'Cancelled') {
+        sub.cancelledAt = now;
+        sub.cancellations.push({
+          at: now,
+          byUserId: actor._id,
+          byRole: actor.role,
+          accessUntil: sub.renewalDate,
+        });
+      }
       await sub.save({ session });
 
       const cafe = await Cafe.findById(sub.cafeId).session(session);
       if (cafe && cafe.status !== 'Suspended' && ['Active', 'Trial', 'Past due'].includes(nextStatus)) {
         cafe.status = nextStatus;
         await cafe.save({ session });
+      } else {
+        await syncCafeStatus({ sub, session, now });
       }
 
       await recordPlatformAudit(
@@ -508,7 +557,7 @@ export async function updateSubscriptionStatus({ subscriptionId, actor, body = {
   await sub.populate('cafeId', '_id name slug');
   await sub.populate('planId', '_id name slug monthlyPricePaise');
 
-  emitPlatformSubscriptionUpdated({ subscription: sub });
+  await emitSubscriptionChanged({ subscription: sub });
 
   return { subscription: formatSubscription(sub) };
 }

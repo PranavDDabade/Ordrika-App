@@ -9,6 +9,7 @@ export const ROLE_DEFAULT_ROUTES = Object.freeze({
 
 export const ROUTE_ROLE_MATRIX = Object.freeze([
   { prefix: '/admin', roles: ['owner', 'manager'] },
+  { prefix: '/subscription', roles: ['owner', 'manager'] },
   { prefix: '/kitchen', roles: ['kitchen'] },
   { prefix: '/waiter', roles: ['waiter'] },
   { prefix: '/platform', roles: ['super_admin', 'support_admin'] },

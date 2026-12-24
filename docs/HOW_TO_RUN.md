@@ -49,6 +49,8 @@ npm --prefix server install
    - `PUBLIC_APP_URL=` (optional) the guest app address used in message links; defaults to the first `CORS_ORIGIN`
    - `TWILIO_ACCOUNT_SID=` / `TWILIO_AUTH_TOKEN=` / `TWILIO_SMS_FROM=` / `TWILIO_WHATSAPP_FROM=` (optional) — WhatsApp/SMS order updates and loyalty codes. Without them, messages are only logged in development, and in development the loyalty code is shown on screen so the flow can be tried
 
+> On its first start against a database, the server creates the three subscription plans and starts a 7-day trial for every cafe that has no subscription. See [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
+
 ### B. Isolated E2E Test Environment (Optional / Recommended for E2E Tests)
 1. **Frontend** — Copy `client/.env.test.example` to `client/.env.test`:
    ```env
@@ -184,6 +186,7 @@ npm --prefix server run test:socket
 npm --prefix server run test:experience
 npm --prefix server run test:features   # uploads, themes, coupons, stock, kitchen rejection, loyalty, messages
 npm --prefix server run test:operations # waiter table scoping, payment options, online table bill
+npm --prefix server run test:subscription # trials, plans, payments, access after expiry
 ```
 
 ---

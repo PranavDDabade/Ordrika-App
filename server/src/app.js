@@ -9,6 +9,7 @@ import kitchenRoutes from './routes/kitchenRoutes.js';
 import waiterRoutes from './routes/waiterRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import platformRoutes from './routes/platformRoutes.js';
+import { createSubscriptionRoutes } from './routes/subscriptionRoutes.js';
 import { serveAsset } from './controllers/publicController.js';
 
 export function createApp({
@@ -69,6 +70,7 @@ export function createApp({
   app.use('/api/waiter', waiterRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/platform', platformRoutes);
+  app.use('/api/subscriptions', createSubscriptionRoutes(rateLimitOverrides.subscriptions));
   app.use(
     '/api/public/:cafeSlug',
     createPublicRoutes(rateLimitOverrides, { razorpayGateway, razorpayConfig })
@@ -96,6 +98,9 @@ export function createApp({
       error: {
         message,
         statusCode,
+        // Machine-readable reason, e.g. SUBSCRIPTION_REQUIRED (Mongo/Node error codes stay private)
+        ...(err.statusCode && typeof err.code === 'string' ? { code: err.code } : {}),
+        ...(err.statusCode && err.details ? { details: err.details } : {}),
       },
     };
     if (nodeEnv !== 'production' && err.stack) {

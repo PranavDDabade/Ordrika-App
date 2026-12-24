@@ -245,3 +245,50 @@ export async function getPlatformAuditLogDetails(eventId) {
   );
   return res?.data?.log || null;
 }
+
+// ─── SUBSCRIPTION MANAGEMENT ──────────────────────────────────────────────────
+
+const EMPTY_PAGE = { page: 1, limit: 20, total: 0, totalPages: 1 };
+
+export async function searchPlatformSubscriptions(filters = {}) {
+  const res = await apiClient.get(`/platform/subscriptions${buildQuery(filters)}`);
+  return { subscriptions: res?.data?.subscriptions || [], pagination: res?.data?.pagination || EMPTY_PAGE };
+}
+
+export async function getSubscriptionsOverview() {
+  const res = await apiClient.get('/platform/subscriptions/overview');
+  return res?.data || null;
+}
+
+export async function getSubscriptionPayments(filters = {}) {
+  const res = await apiClient.get(`/platform/subscriptions/payments${buildQuery(filters)}`);
+  return { payments: res?.data?.payments || [], pagination: res?.data?.pagination || EMPTY_PAGE };
+}
+
+export async function getSubscriptionAuditLogs(filters = {}) {
+  const res = await apiClient.get(`/platform/subscriptions/audit-logs${buildQuery(filters)}`);
+  return { logs: res?.data?.logs || [], pagination: res?.data?.pagination || EMPTY_PAGE };
+}
+
+export async function getBillingSettings() {
+  const res = await apiClient.get('/platform/subscriptions/settings');
+  return res?.data || null;
+}
+
+export async function updateBillingSettings(payload) {
+  const res = await apiClient.patch('/platform/subscriptions/settings', payload);
+  return res?.data || null;
+}
+
+/** action: extend | activate | change-plan | cancel | suspend | reactivate | complimentary */
+export async function runSubscriptionAction(subscriptionId, action, payload) {
+  const res = await apiClient.post(
+    `/platform/subscriptions/${encodeURIComponent(String(subscriptionId))}/${action}`,
+    payload
+  );
+  return res?.data?.subscription || null;
+}
+
+export async function deletePlatformSubscriptionPlan(planId) {
+  await apiClient.delete(`/platform/subscription-plans/${encodeURIComponent(String(planId))}`);
+}

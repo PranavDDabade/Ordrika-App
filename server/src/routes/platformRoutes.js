@@ -23,11 +23,28 @@ router.get('/subscription-plans', platformController.getSubscriptionPlans);
 router.post('/subscription-plans', superAdminOnly, platformController.postSubscriptionPlan);
 router.get('/subscription-plans/:planId', platformController.getSubscriptionPlan);
 router.patch('/subscription-plans/:planId', superAdminOnly, platformController.patchSubscriptionPlan);
+router.delete('/subscription-plans/:planId', superAdminOnly, platformController.deleteSubscriptionPlan);
 router.patch(
   '/subscription-plans/:planId/status',
   superAdminOnly,
   platformController.patchSubscriptionPlanStatus
 );
+
+// Subscription overview, payments, audit and settings (before :subscriptionId!)
+router.get('/subscriptions/overview', superAdminOnly, platformController.getSubscriptionOverview);
+router.get('/subscriptions/payments', superAdminOnly, platformController.getSubscriptionPayments);
+router.get('/subscriptions/audit-logs', superAdminOnly, platformController.getSubscriptionAuditLogs);
+router.get('/subscriptions/settings', superAdminOnly, platformController.getBillingSettings);
+router.patch('/subscriptions/settings', superAdminOnly, platformController.patchBillingSettings);
+
+// Manual subscription actions
+router.post('/subscriptions/:subscriptionId/extend', superAdminOnly, platformController.postExtendSubscription);
+router.post('/subscriptions/:subscriptionId/activate', superAdminOnly, platformController.postActivateSubscription);
+router.post('/subscriptions/:subscriptionId/change-plan', superAdminOnly, platformController.postChangeSubscriptionPlan);
+router.post('/subscriptions/:subscriptionId/cancel', superAdminOnly, platformController.postCancelSubscription);
+router.post('/subscriptions/:subscriptionId/suspend', superAdminOnly, platformController.postSuspendSubscription);
+router.post('/subscriptions/:subscriptionId/reactivate', superAdminOnly, platformController.postReactivateSubscription);
+router.post('/subscriptions/:subscriptionId/complimentary', superAdminOnly, platformController.postComplimentarySubscription);
 
 // Cafe Subscriptions
 router.get('/subscriptions', platformController.getSubscriptions);

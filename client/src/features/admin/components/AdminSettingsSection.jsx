@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RefreshCw, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import PageHeader from './PageHeader';
 import {
   getAdminSettings,
@@ -596,9 +597,14 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
             {profile.name || user?.cafe?.name || 'Cafe workspace'}
           </h2>
           <p className="font-sans text-[14px] leading-[22px] text-muted">
-            Subscription plans and platform invoices are managed centrally by CafeFlow Platform
-            administrators. Contact support if you need to upgrade or change billing details.
+            See your current plan, renew or change it, and check your past payments.
           </p>
+          <Link
+            to="/subscription"
+            className="self-start px-4 py-2.5 rounded-md bg-primary text-surface font-sans font-semibold text-[14px] leading-[20px] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+          >
+            Manage subscription
+          </Link>
         </section>
       )}
 

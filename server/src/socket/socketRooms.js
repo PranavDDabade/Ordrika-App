@@ -18,6 +18,11 @@ export function getAdminRoom(cafeId) {
   return `cafe:${String(cafeId)}:admin`;
 }
 
+/** All staff of a cafe, even without a running subscription: only subscription changes are sent here. */
+export function getSubscriptionRoom(cafeId) {
+  return `cafe:${String(cafeId)}:subscription`;
+}
+
 export function getCustomerMenuRoom(cafeId) {
   return `cafe:${String(cafeId)}:menu`;
 }

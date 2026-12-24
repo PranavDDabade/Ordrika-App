@@ -8,6 +8,7 @@ import { getEnv } from '../config/env.js';
 import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
 import { formatBranding } from '../services/brandingService.js';
+import { createSignupSubscription } from '../services/subscription/subscriptionAccessService.js';
 
 function slugifyCafeName(text) {
   return String(text || '')
@@ -406,6 +407,9 @@ export async function registerCafeOwner(req, res, next) {
           { session: mongoSession }
         );
         createdOwner = ownerDoc;
+
+        // Every new cafe starts with its free trial, saved together with the account
+        await createSignupSubscription({ cafe: cafeDoc, ownerEmail: email, session: mongoSession });
 
         await SecurityEvent.create(
           [

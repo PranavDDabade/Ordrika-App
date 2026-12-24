@@ -4,6 +4,7 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';
 import { initSocketServer } from './socket/socketServer.js';
 import { startOrderSweeper } from './services/orderLifecycleService.js';
+import { startSubscriptionJobs } from './services/subscription/subscriptionJobs.js';
 
 async function startServer() {
   const env = getEnv();
@@ -26,11 +27,14 @@ async function startServer() {
 
   const stopOrderSweeper = startOrderSweeper({ ttlMinutes: env.unpaidOrderTtlMinutes });
 
+  const stopSubscriptionJobs = startSubscriptionJobs();
+
   let shuttingDown = false;
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
     stopOrderSweeper();
+    stopSubscriptionJobs();
     console.log(`[server] Received ${signal}, closing Socket.IO, HTTP server, and MongoDB...`);
 
     io.close(() => {

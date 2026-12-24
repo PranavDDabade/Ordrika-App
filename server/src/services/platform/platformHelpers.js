@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { SecurityEvent } from '../../models/SecurityEvent.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 
-export const SENSITIVE_PLATFORM_ACTION_PREFIXES = ['platform.user.', 'platform.revenue.', 'platform.plan.', 'platform.subscription.', 'platform.cafe.status'];
+export const SENSITIVE_PLATFORM_ACTION_PREFIXES = ['platform.user.', 'platform.revenue.', 'platform.plan.', 'platform.subscription.', 'platform.billing.', 'platform.cafe.status'];
 
 export function createPlatformError(message, statusCode) {
   const err = new Error(message);
@@ -101,6 +101,8 @@ export async function recordPlatformAudit({
   workspaceName = 'CafeFlow',
   previousStatus = '',
   newStatus = '',
+  reason = '',
+  subscriptionId = null,
 }, session = null) {
   const doc = {
     event,
@@ -111,6 +113,8 @@ export async function recordPlatformAudit({
     workspaceName: workspaceName || 'CafeFlow',
     previousStatus,
     newStatus,
+    reason,
+    subscriptionId,
     occurredAt: new Date(),
   };
 
