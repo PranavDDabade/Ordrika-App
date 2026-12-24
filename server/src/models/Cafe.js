@@ -76,6 +76,8 @@ const cafeSchema = new Schema(
       requireCustomerDetails: { type: Boolean, default: false },
       // false: guests order freely and pay once at the end of the meal (counter / waiter)
       payBeforeCooking: { type: Boolean, default: false },
+      // How guests may pay: 'both' (counter or online), 'counter' only, or 'online' only
+      paymentMethods: { type: String, enum: ['both', 'counter', 'online'], default: 'both' },
       kitchenAutoAccept: { type: Boolean, default: false },
       soundAlerts: { type: Boolean, default: true },
       dailySummary: { type: Boolean, default: true },

@@ -30,6 +30,7 @@ import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import OrderActions from '../components/OrderActions.jsx';
 import { CouponBox, LoyaltyBox, isValidMobile } from '../components/CheckoutExtras.jsx';
+import { allowedPaymentMethods, paymentMethodsSetting } from '../utils/paymentOptions.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
 
 function generateIdempotencyKey() {
@@ -91,7 +92,13 @@ function CheckoutContent() {
   const [chosenPaymentMethod, setPaymentMethod] = useState('razorpay');
   // Pay-after-meal cafes: every order goes on the table's bill, settled once at the end
   const payAfterMeal = cafe?.orderingPreferences?.payBeforeCooking !== true;
-  const paymentMethod = payAfterMeal ? 'pay_at_counter' : chosenPaymentMethod;
+  // The owner decides which methods guests may use (Settings → Payments)
+  const allowedMethods = allowedPaymentMethods(cafe);
+  const paymentMethod = payAfterMeal
+    ? 'pay_at_counter'
+    : allowedMethods.includes(chosenPaymentMethod)
+      ? chosenPaymentMethod
+      : allowedMethods[0];
   const [noteText, setNoteText] = useState('');
   const [hasAllergy, setHasAllergy] = useState(false);
   const [phone, setPhone] = useState('');
@@ -426,7 +433,7 @@ function CheckoutContent() {
       title: t('checkout.payCounter'),
       hint: t('checkout.payCounterHint'),
     },
-  ];
+  ].filter((option) => allowedMethods.includes(option.id));
 
   const footer = (
     <div className="flex flex-col gap-2">
@@ -776,7 +783,12 @@ function CheckoutContent() {
                     {t('checkout.payAfterTitle')}
                   </span>
                   <span className="font-sans text-[12px] leading-[18px] text-primary/80">
-                    {t('checkout.payAfterBody')}
+                    {t(
+                      {
+                        online: 'checkout.payAfterBodyOnline',
+                        both: 'checkout.payAfterBodyBoth',
+                      }[paymentMethodsSetting(cafe)] || 'checkout.payAfterBody'
+                    )}
                   </span>
                 </span>
               </section>

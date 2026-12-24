@@ -1,3 +1,4 @@
+import { paymentMethodRefusal } from '../utils/paymentOptions.js';
 import mongoose from 'mongoose';
 import { AssistanceRequest } from '../models/AssistanceRequest.js';
 import { Order } from '../models/Order.js';
@@ -18,6 +19,7 @@ import {
 import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './paymentService.js';
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
+import { assertTableInScope, getWaiterTableIds } from './waiterService.js';
 
 const CLOSED_STATUSES = ['completed', 'cancelled', 'rejected'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -82,6 +84,8 @@ export async function switchOrderToCounter({ gatewayOptions = {}, ...auth }) {
   if (order.paymentMethod === 'pay_at_counter') {
     return { paymentState: 'unpaid', order: formatPublicOrderSummary(order, cafe) };
   }
+  const refusal = paymentMethodRefusal(cafe, 'pay_at_counter');
+  if (refusal) throw createLifecycleError(refusal, 409);
 
   const { state, order: fresh } = await reconcileOrderPayment({ order, ...gatewayOptions });
   if (state === 'paid') {
@@ -172,6 +176,7 @@ export async function completeServedOrder({ cafeId, cafeName, user, orderNumber,
 
   const order = await Order.findOne({ cafeId, orderNumber: parsed });
   if (!order) throw createLifecycleError('Order not found.', 404);
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), order.tableId);
   if (order.status !== 'served') {
     throw createLifecycleError('Only served orders can be completed.', 409);
   }
@@ -219,6 +224,7 @@ export async function clearTable({
   }
   const table = await Table.findOne({ _id: tableId, cafeId });
   if (!table) throw createLifecycleError('Table not found.', 404);
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), table._id);
 
   const openOrders = await Order.find({
     cafeId,
@@ -326,6 +332,7 @@ export async function resolveWaiterAssistance({ cafeId, cafeName, user, requestI
   }
   const existing = await AssistanceRequest.findOne({ _id: requestId, cafeId });
   if (!existing) throw createLifecycleError('Assistance request not found.', 404);
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
 
   const [resolved] = await resolveAssistance({ cafeId, filter: { _id: existing._id } });
   if (resolved) {

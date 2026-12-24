@@ -109,6 +109,20 @@ export async function verifyRazorpayPayment({
   };
 }
 
+/** The cafe's brand colour from the page theme, so the payment window matches it. */
+function currentThemeColor() {
+  try {
+    const rgb = getComputedStyle(document.documentElement).getPropertyValue('--c-primary').trim();
+    const parts = rgb.split(/\s+/).map(Number);
+    if (parts.length === 3 && parts.every((n) => Number.isFinite(n))) {
+      return `#${parts.map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+    }
+  } catch {
+    /* fall through */
+  }
+  return '#173F35';
+}
+
 /**
  * Opens the Razorpay Checkout modal using backend-provided order details.
  */
@@ -119,6 +133,7 @@ export async function openRazorpayCheckout({
   currency,
   cafeName,
   orderNumber,
+  description,
   prefill = {},
 }) {
   const RazorpayCtor = await loadRazorpayCheckoutScript();
@@ -132,14 +147,14 @@ export async function openRazorpayCheckout({
       amount,
       currency: currency || 'INR',
       name: cafeName || 'CafeFlow',
-      description: `Order #${orderNumber}`,
+      description: description || `Order #${orderNumber}`,
       order_id: razorpayOrderId,
       prefill: {
         ...(prefill.name ? { name: prefill.name } : {}),
         ...(prefill.email ? { email: prefill.email } : {}),
       },
       theme: {
-        color: '#173F35',
+        color: currentThemeColor(),
       },
       handler(response) {
         if (settled) return;

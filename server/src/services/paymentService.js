@@ -1,3 +1,4 @@
+import { handleBillWebhook } from './billPaymentService.js';
 import mongoose from 'mongoose';
 import { Order } from '../models/Order.js';
 import { Payment } from '../models/Payment.js';
@@ -704,6 +705,14 @@ export async function processRazorpayWebhook({
 
   const existingPayment = await Payment.findOne({ providerOrderId });
   if (!existingPayment) {
+    // Whole-table bill payments have their own records
+    const billOutcome = await handleBillWebhook({
+      providerOrderId,
+      paymentEntity,
+      razorpayGateway,
+      razorpayConfig,
+    });
+    if (billOutcome) return { ...billOutcome, eventType };
     throw createPaymentError('Associated payment record not found.', 404);
   }
 

@@ -12,6 +12,7 @@ import {
   updateAdminOrderStatus,
 } from '../../../services/adminService';
 import OrderNote from '../../../shared/components/OrderNote.jsx';
+import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
 
 const REFUND_LABELS = {
@@ -38,6 +39,7 @@ function formatPaymentMethodLabel(method) {
 }
 
 const STATUS_TABS = [
+  { id: 'tables', label: 'Active · by table' },
   { id: 'all', label: 'All orders' },
   { id: 'new', label: 'New' },
   { id: 'accepted', label: 'Accepted' },
@@ -54,7 +56,8 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
   const [stats, setStats] = useState({ byStatus: {}, byPaymentStatus: {} });
 
-  const [activeStatus, setActiveStatus] = useState('all');
+  const [activeStatus, setActiveStatus] = useState('tables');
+  const byTable = activeStatus === 'tables';
   const [paymentStatusFilter, setPaymentStatusFilter] = useState('');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -80,13 +83,14 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
       const cleanSearch = searchInput.trim().replace(/^#/, '');
       const [ordersRes, statsRes] = await Promise.all([
         getAdminOrders({
-          status: activeStatus === 'all' ? undefined : activeStatus,
+          status: byTable ? 'active' : activeStatus === 'all' ? undefined : activeStatus,
           paymentStatus: paymentStatusFilter || undefined,
           paymentMethod: paymentMethodFilter || undefined,
           search: cleanSearch || undefined,
-          page,
-          limit: 15,
-          sort: 'newest',
+          // Every open order at once, so each table card is complete
+          page: byTable ? 1 : page,
+          limit: byTable ? 100 : 15,
+          sort: byTable ? 'oldest' : 'newest',
         }),
         getAdminOrderStats(),
       ]);
@@ -98,7 +102,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
     } finally {
       setIsLoading(false);
     }
-  }, [activeStatus, paymentMethodFilter, paymentStatusFilter, searchInput, page]);
+  }, [activeStatus, byTable, paymentMethodFilter, paymentStatusFilter, searchInput, page]);
 
   useEffect(() => {
     loadData();
@@ -123,9 +127,10 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
     () =>
       STATUS_TABS.map((tab) => ({
         ...tab,
-        count: tab.id === 'all' ? totalOrdersAll : byStatus[tab.id] || 0,
+        count:
+          tab.id === 'all' ? totalOrdersAll : tab.id === 'tables' ? activeCount : byStatus[tab.id] || 0,
       })),
-    [byStatus, totalOrdersAll]
+    [byStatus, totalOrdersAll, activeCount]
   );
 
   const handleOpenDetails = async (orderNumber) => {
@@ -361,6 +366,17 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
           </button>
         </div>
 
+        {byTable ? (
+          <TableOrderCards
+            orders={orders}
+            isLoading={isLoading}
+            busyOrderNumber={updatingOrderNum}
+            onView={(order) => handleOpenDetails(order.orderNumber)}
+            onComplete={(order) =>
+              setConfirmState({ orderNumber: order.orderNumber, nextStatus: 'completed', reason: '' })
+            }
+          />
+        ) : (
         <div className="w-full overflow-x-auto">
           <div className="min-w-[780px]">
             <div className="bg-background p-3 grid grid-cols-6 gap-4">
@@ -457,7 +473,9 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
           </div>
         </div>
 
-        {pagination.totalPages > 1 && (
+        )}
+
+        {!byTable && pagination.totalPages > 1 && (
           <div className="px-5 py-3 border-t border-border flex items-center justify-between font-sans text-[12px] text-muted">
             <span>
               Page {pagination.page} of {pagination.totalPages} · {pagination.total} total orders

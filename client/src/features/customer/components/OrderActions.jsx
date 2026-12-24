@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useOrderActions } from '../hooks/useOrderActions.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
+import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import { paymentMethodsSetting } from '../utils/paymentOptions.js';
 
 const BUTTON =
   'w-full h-12 bg-surface border border-border rounded-full px-5 font-sans font-semibold text-[14px] leading-[20px] text-center transition-colors hover:bg-secondary disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha';
@@ -10,6 +12,8 @@ const BUTTON =
 export default function OrderActions({ orderSession, onChanged }) {
   const navigate = useNavigate();
   const t = useT();
+  const { cafe } = useCustomerSession();
+  const counterAllowed = paymentMethodsSetting(cafe) !== 'online';
   const [confirming, setConfirming] = useState('');
   const [notice, setNotice] = useState('');
   const { busyAction, actionError, cancelOrder, editOrder, switchToCounter, refreshPayment } =
@@ -94,9 +98,11 @@ export default function OrderActions({ orderSession, onChanged }) {
               <button type="button" disabled={busy} onClick={handleRefresh} className={BUTTON}>
                 {busyAction === 'refresh' ? t('actions.checking') : t('actions.alreadyPaid')}
               </button>
-              <button type="button" disabled={busy} onClick={handleCounter} className={BUTTON}>
-                {busyAction === 'counter' ? t('actions.switching') : t('actions.payCounterInstead')}
-              </button>
+              {counterAllowed && (
+                <button type="button" disabled={busy} onClick={handleCounter} className={BUTTON}>
+                  {busyAction === 'counter' ? t('actions.switching') : t('actions.payCounterInstead')}
+                </button>
+              )}
             </>
           )}
           <div className="grid grid-cols-2 gap-2">

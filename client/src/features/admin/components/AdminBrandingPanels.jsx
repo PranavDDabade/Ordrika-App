@@ -12,7 +12,8 @@ import { uploadCafeImage } from '../../../utils/imageUpload';
 import { resolveServerAssetUrl } from '../../../services/apiClient';
 import { LANGUAGES } from '../../../i18n/I18nProvider';
 
-export const BRANDING_EVENT = 'cafeflow:branding-updated';
+export { BRANDING_EVENT } from '../../../theme/useCafeTheme.js';
+import { BRANDING_EVENT } from '../../../theme/useCafeTheme.js';
 
 const card = 'bg-surface rounded-lg p-6 flex flex-col gap-4';
 const h2 = 'font-heading font-semibold text-[16px] leading-[24px] text-text';

@@ -193,10 +193,14 @@ export async function listAdminOrders({ cafeId, query = {} }) {
 
   if (query.status !== undefined && String(query.status).trim() !== '') {
     const st = String(query.status).trim().toLowerCase();
-    if (!ORDER_STATUSES.includes(st)) {
+    if (st === 'active') {
+      // Everything still on the floor: the "by table" view of the dashboard
+      filter.status = { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] };
+    } else if (!ORDER_STATUSES.includes(st)) {
       throw createAdminError(`Invalid status filter "${st}".`, 400);
+    } else {
+      filter.status = st;
     }
-    filter.status = st;
   }
 
   if (query.paymentStatus !== undefined && String(query.paymentStatus).trim() !== '') {

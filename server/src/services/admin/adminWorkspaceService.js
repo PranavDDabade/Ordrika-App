@@ -1,3 +1,4 @@
+import { PAYMENT_METHOD_OPTIONS } from '../../utils/paymentOptions.js';
 import { Cafe } from '../../models/Cafe.js';
 import { Category } from '../../models/Category.js';
 import { Order } from '../../models/Order.js';
@@ -692,6 +693,17 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
       cafe.preferences[key] = body[key];
       updatedCount += 1;
     }
+  }
+
+  if (body.paymentMethods !== undefined) {
+    if (!PAYMENT_METHOD_OPTIONS.includes(body.paymentMethods)) {
+      throw createAdminError(
+        `paymentMethods must be one of: ${PAYMENT_METHOD_OPTIONS.join(', ')}.`,
+        400
+      );
+    }
+    cafe.preferences.paymentMethods = body.paymentMethods;
+    updatedCount += 1;
   }
 
   if (updatedCount === 0) {

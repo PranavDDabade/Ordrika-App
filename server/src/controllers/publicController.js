@@ -1,3 +1,9 @@
+import {
+  refreshTableBillPayments,
+  startTableBillPayment,
+  verifyTableBillPayment,
+} from '../services/billPaymentService.js';
+import { getPaymentOptions } from '../utils/paymentOptions.js';
 import mongoose from 'mongoose';
 import { Category } from '../models/Category.js';
 import { MenuItem } from '../models/MenuItem.js';
@@ -134,6 +140,7 @@ export async function getWelcome(req, res, next) {
             guestCheckout: cafe.preferences?.guestCheckout !== false,
             requireCustomerDetails: Boolean(cafe.preferences?.requireCustomerDetails),
             payBeforeCooking: cafe.preferences?.payBeforeCooking === true,
+            paymentMethods: getPaymentOptions(cafe).methods,
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
           seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
@@ -347,6 +354,52 @@ export async function getPublicTableBill(req, res, next) {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
     const bill = await getTableBill({ cafe, table });
     return res.status(200).json({ ok: true, data: { bill } });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/public/:cafeSlug/bill/payment: one online payment for the whole table bill
+ */
+export async function postTableBillPayment(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const checkout = await startTableBillPayment({ cafe, table, ...req.app.locals.gatewayOptions });
+    return res.status(201).json({ ok: true, data: checkout });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/public/:cafeSlug/bill/payment/verify
+ */
+export async function postVerifyTableBillPayment(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const result = await verifyTableBillPayment({
+      cafe,
+      table,
+      payload: req.body,
+      ...req.app.locals.gatewayOptions,
+    });
+    const bill = await getTableBill({ cafe, table });
+    return res.status(200).json({ ok: true, data: { ...result, bill } });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/public/:cafeSlug/bill/payment/refresh: picks up a payment the browser lost
+ */
+export async function postRefreshTableBillPayment(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const changed = await refreshTableBillPayments({ cafe, table, ...req.app.locals.gatewayOptions });
+    const bill = await getTableBill({ cafe, table });
+    return res.status(200).json({ ok: true, data: { changed, bill } });
   } catch (err) {
     return next(err);
   }

@@ -10,6 +10,7 @@ import {
   updateAdminTaxSettings,
 } from '../../../services/adminService';
 import { useAuth } from '../../../context/AuthContext';
+import PaymentOptionsCard from './PaymentOptionsCard';
 import { BrandingPanel, GuestMessagesPanel, LoyaltyPanel } from './AdminBrandingPanels';
 
 const SETTINGS_TABS = [
@@ -63,12 +64,6 @@ const ORDERING_PREFERENCE_DEFS = [
     offText: 'Off · Optional guest name',
   },
   {
-    key: 'payBeforeCooking',
-    title: 'Pay before cooking',
-    onText: 'On · Guests choose a payment method with every order',
-    offText: 'Off · Guests order freely and settle one bill after the meal',
-  },
-  {
     key: 'kitchenAutoAccept',
     title: 'Kitchen auto-accept',
     onText: 'On · Paid/counter orders move straight to accepted',
@@ -102,6 +97,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     guestCheckout: true,
     requireCustomerDetails: false,
     payBeforeCooking: false,
+    paymentMethods: 'both',
     kitchenAutoAccept: false,
     soundAlerts: true,
     dailySummary: true,
@@ -193,6 +189,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         guestCheckout: Boolean(preferences.guestCheckout),
         requireCustomerDetails: Boolean(preferences.requireCustomerDetails),
         payBeforeCooking: Boolean(preferences.payBeforeCooking),
+        paymentMethods: preferences.paymentMethods || 'both',
         kitchenAutoAccept: Boolean(preferences.kitchenAutoAccept),
         soundAlerts: Boolean(preferences.soundAlerts),
         dailySummary: Boolean(preferences.dailySummary),
@@ -222,6 +219,19 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     } catch (err) {
       setPreferences((prev) => ({ ...prev, [key]: !nextValue }));
       setActionError(err?.message || 'Unable to update preference.');
+    }
+  };
+
+  const handleChangePayment = async (change) => {
+    if (isSaving) return;
+    const before = preferences;
+    setPreferences((prev) => ({ ...prev, ...change }));
+    setActionError('');
+    try {
+      applySettingsPayload(await updateAdminPreferences(change));
+    } catch (err) {
+      setPreferences(before);
+      setActionError(err?.message || 'Unable to update payment options.');
     }
   };
 
@@ -497,10 +507,12 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
       ) : activeTab === 'loyalty' ? (
         <LoyaltyPanel loyalty={loyalty} isOwner={isOwner} onSaved={applySettingsPayload} onError={setActionError} />
       ) : activeTab === 'payments' ? (
+        <div className="w-full flex flex-col gap-4">
+        <PaymentOptionsCard preferences={preferences} onChange={handleChangePayment} disabled={isSaving} />
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-4 max-w-[680px]">
           <div className="flex items-center justify-between gap-2">
             <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-              Tax &amp; checkout configuration
+              Tax configuration
             </h2>
             {!isOwner && (
               <span className="font-sans text-[11px] text-muted bg-background px-2 py-0.5 rounded-sm">
@@ -525,16 +537,8 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
             />
           </label>
 
-          <div className="bg-background rounded-md p-4 flex flex-col gap-1">
-            <p className="font-sans font-semibold text-[14px] text-text">
-              Supported checkout methods
-            </p>
-            <p className="font-sans text-[12px] leading-[18px] text-muted">
-              Customer orders support <strong>Pay at counter</strong> and central{' '}
-              <strong>Razorpay</strong> checkout as configured by the CafeFlow platform.
-            </p>
-          </div>
         </section>
+        </div>
       ) : activeTab === 'notifications' ? (
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-4 max-w-[680px]">
           <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">

@@ -17,6 +17,30 @@ const TABLE_STATUSES = ['Available', 'Occupied'];
 const ACKNOWLEDGED_VISIBLE_MS = 2 * 60 * 60 * 1000;
 const ASSISTANCE_STATUSES = ['pending', 'acknowledged', 'resolved'];
 
+/**
+ * The tables a waiter works: the ones assigned to them, plus unassigned tables anyone may
+ * cover, so no table is left without a waiter. Returns null (no limit) for other roles.
+ */
+export async function getWaiterTableIds({ cafeId, user }) {
+  if (!user || user.role !== 'waiter') return null;
+  const tables = await Table.find({
+    cafeId: new mongoose.Types.ObjectId(cafeId),
+    assignedWaiterId: { $in: [user._id, null] },
+  })
+    .select('_id')
+    .lean();
+  return tables.map((table) => table._id);
+}
+
+const inScope = (tableIds, field = 'tableId') => (tableIds ? { [field]: { $in: tableIds } } : {});
+
+/** Refuses actions on tables assigned to another waiter. */
+export function assertTableInScope(tableIds, tableId) {
+  if (tableIds && !tableIds.some((id) => String(id) === String(tableId))) {
+    throw createWaiterError('This table is assigned to another waiter.', 403);
+  }
+}
+
 function createWaiterError(message, statusCode) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -139,9 +163,10 @@ function formatAssistanceRequest(reqDoc) {
 /**
  * GET /api/waiter/tables
  */
-export async function listWaiterTables({ cafeId, query = {} }) {
+export async function listWaiterTables({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  const filter = { cafeId: new mongoose.Types.ObjectId(cafeId) };
+  const tableIds = await getWaiterTableIds({ cafeId, user });
+  const filter = { cafeId: new mongoose.Types.ObjectId(cafeId), ...inScope(tableIds, '_id') };
 
   if (query.area !== undefined && String(query.area).trim() !== '') {
     const area = String(query.area).trim();
@@ -202,12 +227,14 @@ export async function listWaiterTables({ cafeId, query = {} }) {
 /**
  * GET /api/waiter/ready-orders
  */
-export async function listWaiterReadyOrders({ cafeId, query = {} }) {
+export async function listWaiterReadyOrders({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
+  const tableIds = await getWaiterTableIds({ cafeId, user });
   const filter = {
     cafeId: new mongoose.Types.ObjectId(cafeId),
     status: 'ready',
     ...STAFF_VISIBLE_PAYMENT_FILTER,
+    ...inScope(tableIds),
   };
 
   const [orders, total] = await Promise.all([
@@ -233,7 +260,7 @@ export async function listWaiterReadyOrders({ cafeId, query = {} }) {
 /**
  * GET /api/waiter/orders/:orderNumber
  */
-export async function getWaiterOrderDetails({ cafeId, orderNumber }) {
+export async function getWaiterOrderDetails({ cafeId, user, orderNumber }) {
   const parsedNumber = parseOrderNumber(orderNumber);
   const order = await Order.findOne({
     cafeId: new mongoose.Types.ObjectId(cafeId),
@@ -244,6 +271,7 @@ export async function getWaiterOrderDetails({ cafeId, orderNumber }) {
   if (!order) {
     throw createWaiterError('Order not found.', 404);
   }
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), order.tableId);
 
   return { order: formatWaiterOrder(order) };
 }
@@ -268,6 +296,7 @@ export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, bo
   if (!existing) {
     throw createWaiterError('Order not found.', 404);
   }
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
 
   if (existing.paymentMethod === 'razorpay' && existing.paymentStatus !== 'Paid') {
     throw createWaiterError('Cannot serve an unpaid Razorpay order.', 409);
@@ -333,10 +362,11 @@ export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, bo
 /**
  * GET /api/waiter/assistance
  */
-export async function listWaiterAssistance({ cafeId, query = {} }) {
+export async function listWaiterAssistance({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
   const filter = {
     cafeId: new mongoose.Types.ObjectId(cafeId),
+    ...inScope(await getWaiterTableIds({ cafeId, user })),
   };
 
   if (query.status !== undefined && String(query.status).trim() !== '') {
@@ -398,6 +428,7 @@ export async function acknowledgeWaiterAssistance({ cafeId, cafeName, user, requ
   if (!existing) {
     throw createWaiterError('Assistance request not found.', 404);
   }
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
 
   if (existing.status !== 'pending') {
     throw createWaiterError('Assistance request has already been acknowledged or resolved.', 409);
@@ -452,8 +483,11 @@ export async function acknowledgeWaiterAssistance({ cafeId, cafeName, user, requ
  * GET /api/waiter/stats
  * Computes cafe-scoped floor & service stats using the cafe's configured timezone.
  */
-export async function getWaiterStats({ cafeId, now = new Date() }) {
+export async function getWaiterStats({ cafeId, user, now = new Date() }) {
   const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const tableIds = await getWaiterTableIds({ cafeId, user });
+  const tables = inScope(tableIds, '_id');
+  const orders = inScope(tableIds);
   const cafe = await Cafe.findById(cafeObjectId).select('timezone');
   const { timeZone, start, end } = getDayBoundsInTimezone(cafe?.timezone, now);
 
@@ -465,23 +499,26 @@ export async function getWaiterStats({ cafeId, now = new Date() }) {
     ordersServedTodayCount,
     pendingAssistanceCount,
   ] = await Promise.all([
-    Table.countDocuments({ cafeId: cafeObjectId }),
-    Table.countDocuments({ cafeId: cafeObjectId, status: 'Occupied' }),
-    Table.countDocuments({ cafeId: cafeObjectId, status: 'Available' }),
+    Table.countDocuments({ cafeId: cafeObjectId, ...tables }),
+    Table.countDocuments({ cafeId: cafeObjectId, status: 'Occupied', ...tables }),
+    Table.countDocuments({ cafeId: cafeObjectId, status: 'Available', ...tables }),
     Order.countDocuments({
       cafeId: cafeObjectId,
       status: 'ready',
       ...STAFF_VISIBLE_PAYMENT_FILTER,
+      ...orders,
     }),
     Order.countDocuments({
       cafeId: cafeObjectId,
       status: { $in: ['served', 'completed'] },
       'timestampsByStatus.servedAt': { $gte: start, $lte: end },
       ...STAFF_VISIBLE_PAYMENT_FILTER,
+      ...orders,
     }),
     AssistanceRequest.countDocuments({
       cafeId: cafeObjectId,
       status: 'pending',
+      ...orders,
     }),
   ]);
 

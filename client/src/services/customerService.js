@@ -232,6 +232,36 @@ export async function getTableBill({ cafeSlug, qrToken }) {
   return res?.data?.bill || null;
 }
 
+function postBill(path, { cafeSlug, qrToken }, body = {}) {
+  return apiClient.post(`/public/${normalizeSlug(cafeSlug)}/bill/${path}`, body, {
+    auth: false,
+    skipUnauthorizedHandler: true,
+    headers: { 'x-qr-token': String(qrToken || '').trim() },
+  });
+}
+
+/** Starts one online payment for everything the table still owes. */
+export async function startBillPayment(credentials) {
+  const res = await postBill('payment', credentials);
+  return res?.data || null;
+}
+
+/** Confirms the Razorpay result with the server; returns { verified, bill }. */
+export async function verifyBillPayment(credentials, razorpayResponse) {
+  const res = await postBill('payment/verify', credentials, {
+    razorpay_order_id: razorpayResponse.razorpay_order_id,
+    razorpay_payment_id: razorpayResponse.razorpay_payment_id,
+    razorpay_signature: razorpayResponse.razorpay_signature,
+  });
+  return res?.data || null;
+}
+
+/** Asks the server to look for a bill payment the browser never reported. */
+export async function refreshBillPayment(credentials) {
+  const res = await postBill('payment/refresh', credentials);
+  return res?.data || null;
+}
+
 /** Previews a coupon for the current cart subtotal (the order endpoint recalculates it). */
 export async function validateCoupon({ cafeSlug, code, subtotalPaise }) {
   const res = await apiClient.post(

@@ -154,6 +154,12 @@ const orderSchema = new Schema(
       enum: ['none', 'pending', 'processed', 'failed'],
       default: 'none',
     },
+    // Set when the guest paid the whole table bill online (see BillPayment)
+    billPaymentId: {
+      type: Schema.Types.ObjectId,
+      ref: 'BillPayment',
+      default: null,
+    },
     latestPaymentId: {
       type: Schema.Types.ObjectId,
       ref: 'Payment',

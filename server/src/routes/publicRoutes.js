@@ -8,6 +8,9 @@ import {
   trackPublicOrder,
   requestAssistance,
   getPublicTableBill,
+  postTableBillPayment,
+  postVerifyTableBillPayment,
+  postRefreshTableBillPayment,
   createRazorpayOrderHandler,
   verifyRazorpayPaymentHandler,
   cancelOrder,
@@ -93,6 +96,9 @@ export function createPublicRoutes(
   router.get('/orders/:orderNumber', trackingLimiter, trackPublicOrder);
   router.post('/assistance', assistanceLimiter, requestAssistance);
   router.get('/bill', trackingLimiter, getPublicTableBill);
+  router.post('/bill/payment', paymentLimiter, postTableBillPayment);
+  router.post('/bill/payment/verify', paymentLimiter, postVerifyTableBillPayment);
+  router.post('/bill/payment/refresh', paymentLimiter, postRefreshTableBillPayment);
 
   const couponLimiter = createRateLimiter({
     windowMs: 10 * 60 * 1000,
