@@ -2,6 +2,7 @@ import {
   extractBearerToken,
   verifyAuthenticatedAccessToken,
 } from '../services/authVerificationService.js';
+import { runWithRequestCafe } from '../utils/cafeBasics.js';
 
 /**
  * Verifies the Bearer JWT, confirms an active non-revoked session in MongoDB,
@@ -16,8 +17,9 @@ export async function protect(req, _res, next) {
     req.cafe = verified.cafe;
     req.cafeId = verified.cafeId;
     req.auth = verified.auth;
+    req.prefetchedSubscription = verified.subscription;
 
-    return next();
+    return runWithRequestCafe(verified.cafe, next);
   } catch (err) {
     return next(err);
   }

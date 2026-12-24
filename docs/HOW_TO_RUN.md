@@ -187,6 +187,7 @@ npm --prefix server run test:experience
 npm --prefix server run test:features   # uploads, themes, coupons, stock, kitchen rejection, loyalty, messages
 npm --prefix server run test:operations # waiter table scoping, payment options, online table bill
 npm --prefix server run test:subscription # trials, plans, payments, access after expiry
+npm --prefix server run test:performance # fewer database round trips, index use, gzip
 ```
 
 ---

@@ -348,46 +348,34 @@ export async function getKitchenStats({ cafeId }) {
   const endOfToday = new Date();
   endOfToday.setUTCHours(23, 59, 59, 999);
 
-  const [result] = await Order.aggregate([
-    {
-      $match: {
-        cafeId: cafeObjectId,
-        ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+  // Active orders are few and found through the {cafeId, status} index; "completed today"
+  // uses the completedAt index. Neither reads the cafe's whole order history.
+  const completedBase = { cafeId: cafeObjectId, status: 'completed', ...KITCHEN_VISIBLE_PAYMENT_FILTER };
+  const [activeRows, completedWithTime, completedWithoutTime] = await Promise.all([
+    Order.aggregate([
+      {
+        $match: {
+          cafeId: cafeObjectId,
+          status: { $in: KITCHEN_ACTIVE_STATUSES },
+          ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+        },
       },
-    },
-    {
-      $facet: {
-        byActiveStatus: [
-          {
-            $match: {
-              status: { $in: KITCHEN_ACTIVE_STATUSES },
-            },
-          },
-          {
-            $group: {
-              _id: '$status',
-              count: { $sum: 1 },
-            },
-          },
-        ],
-        completedToday: [
-          {
-            $match: {
-              status: 'completed',
-              $or: [
-                { 'timestampsByStatus.completedAt': { $gte: startOfToday, $lte: endOfToday } },
-                {
-                  'timestampsByStatus.completedAt': null,
-                  updatedAt: { $gte: startOfToday, $lte: endOfToday },
-                },
-              ],
-            },
-          },
-          { $count: 'count' },
-        ],
-      },
-    },
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]),
+    // Two simple counts (they never overlap) so each one can use the {cafeId, status,
+    // completedAt} index; a single query with nested $or made MongoDB scan every order.
+    Order.countDocuments({
+      ...completedBase,
+      'timestampsByStatus.completedAt': { $gte: startOfToday, $lte: endOfToday },
+    }),
+    Order.countDocuments({
+      ...completedBase,
+      'timestampsByStatus.completedAt': null,
+      updatedAt: { $gte: startOfToday, $lte: endOfToday },
+    }),
   ]);
+  const completedTodayCount = completedWithTime + completedWithoutTime;
+  const result = { byActiveStatus: activeRows };
 
   const counts = {
     new: 0,
@@ -403,7 +391,6 @@ export async function getKitchenStats({ cafeId }) {
   }
 
   const totalActiveOrders = counts.new + counts.accepted + counts.preparing + counts.ready;
-  const completedTodayCount = result?.completedToday?.[0]?.count || 0;
 
   return {
     newOrdersCount: counts.new,

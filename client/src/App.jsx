@@ -10,13 +10,36 @@ import ProtectedRoute from './components/auth/ProtectedRoute';
 import { CustomerCartProvider } from './features/customer/data/CustomerCartContext';
 import CustomerMenuPage from './features/customer/pages/CustomerMenuPage';
 import CustomerWelcomePage from './features/customer/pages/CustomerWelcomePage';
-import CustomerFoodDetailsPage from './features/customer/pages/CustomerFoodDetailsPage';
-import CustomerCartPage from './features/customer/pages/CustomerCartPage';
-import CustomerCheckoutPage from './features/customer/pages/CustomerCheckoutPage';
-import CustomerConfirmationPage from './features/customer/pages/CustomerConfirmationPage';
-import CustomerLiveTrackingPage from './features/customer/pages/CustomerLiveTrackingPage';
 import { StaffThemeSync } from './theme/useCafeTheme.js';
-import CustomerBillPage from './features/customer/pages/CustomerBillPage';
+
+// The QR landing screens (welcome + menu) ship in the first download. The guest's next steps
+// load on demand and are fetched in the background as soon as the browser is idle, so the
+// first screen appears sooner and moving to the cart still feels instant.
+const loadFoodDetails = () => import('./features/customer/pages/CustomerFoodDetailsPage');
+const loadCart = () => import('./features/customer/pages/CustomerCartPage');
+const loadCheckout = () => import('./features/customer/pages/CustomerCheckoutPage');
+const loadConfirmation = () => import('./features/customer/pages/CustomerConfirmationPage');
+const loadTracking = () => import('./features/customer/pages/CustomerLiveTrackingPage');
+const loadBill = () => import('./features/customer/pages/CustomerBillPage');
+const CustomerFoodDetailsPage = lazy(loadFoodDetails);
+const CustomerCartPage = lazy(loadCart);
+const CustomerCheckoutPage = lazy(loadCheckout);
+const CustomerConfirmationPage = lazy(loadConfirmation);
+const CustomerLiveTrackingPage = lazy(loadTracking);
+const CustomerBillPage = lazy(loadBill);
+
+const isGuestVisit =
+  typeof window !== 'undefined' &&
+  (window.location.pathname.startsWith('/customer') || /[?&](token|qrToken)=/.test(window.location.search));
+
+if (isGuestVisit) {
+  const prefetch = () =>
+    [loadFoodDetails, loadCart, loadCheckout, loadConfirmation, loadTracking, loadBill].forEach((load) =>
+      load().catch(() => {})
+    );
+  const idle = window.requestIdleCallback || ((cb) => window.setTimeout(cb, 1500));
+  window.addEventListener('load', () => idle(prefetch), { once: true });
+}
 
 // Staff, owner and platform areas load on demand so guests scanning a table QR
 // only download the customer ordering experience.

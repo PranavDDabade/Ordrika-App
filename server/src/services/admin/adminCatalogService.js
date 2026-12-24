@@ -20,6 +20,7 @@ import {
   emitTableStatusUpdated,
 } from '../../socket/socketEvents.js';
 import { decryptQrToken, encryptQrToken } from '../../utils/tokenCrypto.js';
+import { getCafeBasics } from '../../utils/cafeBasics.js';
 
 const ITEM_AVAILABILITIES = ['Available', 'Sold out'];
 const CATEGORY_VISIBILITIES = ['Published', 'Hidden'];
@@ -723,7 +724,7 @@ export async function listAdminTables({ cafeId, query = {} }) {
 
 export async function createAdminTable({ cafeId, workspaceName, user, body = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('slug');
+  const cafe = await getCafeBasics(cafeObjectId);
 
   const rawNumber = typeof body.number === 'string' || typeof body.number === 'number'
     ? String(body.number).trim()
@@ -979,7 +980,7 @@ function buildCustomerQrUrl(cafeSlug, tableNumber, rawToken) {
 export async function listAdminQrCodes({ cafeId }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
   const [cafe, tables] = await Promise.all([
-    Cafe.findById(cafeObjectId).select('slug'),
+    getCafeBasics(cafeObjectId),
     Table.find({ cafeId: cafeObjectId })
       .select('+qrTokenHash +qrTokenEncrypted')
       .sort({ number: 1 }),
@@ -1000,7 +1001,7 @@ export async function getTableQrCode({ cafeId, tableId }) {
   const tableObjectId = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    Cafe.findById(cafeObjectId).select('slug'),
+    getCafeBasics(cafeObjectId),
     Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }).select(
       '+qrTokenHash +qrTokenEncrypted'
     ),
@@ -1039,7 +1040,7 @@ export async function regenerateTableQrCode({ cafeId, workspaceName, user, table
   const tableObjectId = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    Cafe.findById(cafeObjectId).select('slug'),
+    getCafeBasics(cafeObjectId),
     Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }),
   ]);
 
@@ -1075,7 +1076,7 @@ export async function revokeTableQrCode({ cafeId, workspaceName, user, tableId }
   const tableObjectId = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    Cafe.findById(cafeObjectId).select('slug'),
+    getCafeBasics(cafeObjectId),
     Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }),
   ]);
 

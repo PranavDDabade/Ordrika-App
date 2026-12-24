@@ -120,10 +120,11 @@ export async function getWelcome(req, res, next) {
       requestedTableNumber: req.query?.table,
     });
 
-    await Table.updateOne(
-      { _id: table._id, cafeId: cafe._id },
-      { $inc: { 'qrConfig.scansToday': 1 } }
-    );
+    // Independent lookups run together: one round trip of waiting instead of two
+    const [openState] = await Promise.all([
+      getGuestOpenState(cafe),
+      Table.updateOne({ _id: table._id, cafeId: cafe._id }, { $inc: { 'qrConfig.scansToday': 1 } }),
+    ]);
 
     return res.status(200).json({
       ok: true,
@@ -133,7 +134,7 @@ export async function getWelcome(req, res, next) {
           slug: cafe.slug,
           location: cafe.location || '',
           address: cafe.address || '',
-          openState: await getGuestOpenState(cafe),
+          openState,
           welcomeMessage: {
             headline: 'Good food. Great moments.',
             subtitle:
@@ -176,21 +177,21 @@ export async function getPublicMenu(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
 
-    const categories = await Category.find({
-      cafeId: cafe._id,
-      visibility: 'Published',
-    }).sort({ displayOrder: 1, name: 1 });
+    // Everything below depends only on the cafe, so it is fetched in parallel: with a remote
+    // database each sequential query adds a full network round trip to the page load.
+    const [categories, allItems, openState, estimatedWaitMinutes, offers] = await Promise.all([
+      Category.find({ cafeId: cafe._id, visibility: 'Published' })
+        .sort({ displayOrder: 1, name: 1 })
+        .lean(),
+      MenuItem.find({ cafeId: cafe._id }).sort({ isPopular: -1, name: 1 }).lean(),
+      getGuestOpenState(cafe),
+      getEstimatedWaitMinutes(cafe._id),
+      listPublicOffers(cafe._id),
+    ]);
 
     const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
-    const categoryIds = categories.map((c) => c._id);
-
-    const menuItems =
-      categoryIds.length > 0
-        ? await MenuItem.find({
-            cafeId: cafe._id,
-            categoryId: { $in: categoryIds },
-          }).sort({ isPopular: -1, name: 1 })
-        : [];
+    // Items of hidden categories stay hidden
+    const menuItems = allItems.filter((item) => categoryMap.has(item.categoryId.toString()));
 
     return res.status(200).json({
       ok: true,
@@ -198,13 +199,13 @@ export async function getPublicMenu(req, res, next) {
         cafe: {
           name: cafe.name,
           slug: cafe.slug,
-          openState: await getGuestOpenState(cafe),
+          openState,
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           tableService: cafe.preferences?.tableService !== false,
-          estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),
+          estimatedWaitMinutes,
           ...formatGuestFeatures(cafe),
         },
-        offers: await listPublicOffers(cafe._id),
+        offers,
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
         categories: categories.map((c) => ({
           id: c._id.toString(),

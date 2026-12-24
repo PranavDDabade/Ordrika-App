@@ -23,6 +23,7 @@ import {
   recordAdminAudit,
   toObjectId,
 } from './adminHelpers.js';
+import { getCafeBasics } from '../../utils/cafeBasics.js';
 
 const ADMIN_TRANSITION_TIMESTAMP_KEYS = Object.freeze({
   accepted: 'acceptedAt',
@@ -83,7 +84,7 @@ export async function computeEligibleRevenueForMatch(cafeObjectId, matchFilter) 
  */
 export async function getAdminDashboard({ cafeId, now = new Date() }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('name timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start: todayStart, end: todayEnd } = getDayBoundsInTimezone(
     cafe?.timezone,
     now
@@ -119,6 +120,8 @@ export async function getAdminDashboard({ cafeId, now = new Date() }) {
       {
         $match: {
           cafeId: cafeObjectId,
+          // Last 30 days: what sells now, and it stays fast as the order history grows
+          createdAt: { $gte: new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000) },
           ...ELIGIBLE_REVENUE_FILTER,
         },
       },
@@ -142,7 +145,9 @@ export async function getAdminDashboard({ cafeId, now = new Date() }) {
 
   // Build hourly revenue chart buckets for today in the cafe's timezone
   const hourlyMap = new Map();
-  for (const ord of todayRevSummary.orders) {
+  // Oldest first, so the chart's hours run left to right whatever order the database used
+  const ordersByTime = [...todayRevSummary.orders].sort((a, b) => a.createdAt - b.createdAt);
+  for (const ord of ordersByTime) {
     const hourStr = new Intl.DateTimeFormat('en-US', {
       timeZone,
       hour: 'numeric',
@@ -186,7 +191,7 @@ export async function getAdminDashboard({ cafeId, now = new Date() }) {
  */
 export async function listAdminOrders({ cafeId, query = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { page, limit, skip } = parsePagination(query, 20, 100);
 
   const filter = { cafeId: cafeObjectId };
@@ -283,23 +288,23 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
 export async function getAdminOrderStats({ cafeId }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
 
-  const [agg] = await Order.aggregate([
-    { $match: { cafeId: cafeObjectId } },
-    {
-      $facet: {
-        byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
-        byPaymentStatus: [{ $group: { _id: '$paymentStatus', count: { $sum: 1 } } }],
-      },
-    },
-  ]);
+  // Two counts that MongoDB answers from indexes alone ({cafeId, status} and
+  // {cafeId, paymentStatus}), without reading every order document
+  const countBy = (field) =>
+    Order.aggregate([
+      { $match: { cafeId: cafeObjectId } },
+      { $project: { _id: 0, [field]: 1 } },
+      { $group: { _id: `$${field}`, count: { $sum: 1 } } },
+    ]).hint({ cafeId: 1, [field]: 1, ...(field === 'status' ? { createdAt: -1 } : {}) });
+  const [statusRows, paymentRows] = await Promise.all([countBy('status'), countBy('paymentStatus')]);
 
   const byStatus = {};
-  for (const row of agg?.byStatus || []) {
+  for (const row of statusRows) {
     byStatus[row._id] = row.count;
   }
 
   const byPaymentStatus = {};
-  for (const row of agg?.byPaymentStatus || []) {
+  for (const row of paymentRows) {
     byPaymentStatus[row._id] = row.count;
   }
 

@@ -1,11 +1,77 @@
+import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { Cafe } from '../models/Cafe.js';
+import { Subscription } from '../models/Subscription.js';
+import { SubscriptionPlan } from '../models/SubscriptionPlan.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 
 function createAuthError(message, statusCode = 401) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+// Cafe fields every staff request may need (timezone too, so services skip a second lookup)
+const CAFE_FIELDS = ['_id', 'name', 'slug', 'status', 'location', 'publicUrl', 'branding', 'timezone'];
+
+/**
+ * Loads the user with their cafe, its subscription and plan in ONE database round trip.
+ * Every staff request starts here, and with a remote database each round trip costs about as
+ * much as the network distance, so four sequential lookups were the slowest part of a request.
+ */
+async function loadUserContext(userId) {
+  if (!mongoose.Types.ObjectId.isValid(String(userId))) return null;
+  const [row] = await User.aggregate([
+    { $match: { _id: new mongoose.Types.ObjectId(String(userId)) } },
+    { $limit: 1 },
+    // Secrets never leave the database here (activeSessions is needed for the session check)
+    { $project: { passwordHash: 0, inviteTokenHash: 0, inviteExpiresAt: 0 } },
+    {
+      $lookup: {
+        from: Cafe.collection.name,
+        localField: 'cafeId',
+        foreignField: '_id',
+        pipeline: [{ $project: Object.fromEntries(CAFE_FIELDS.map((f) => [f, 1])) }],
+        as: 'cafeDocs',
+      },
+    },
+    {
+      $lookup: {
+        from: Subscription.collection.name,
+        localField: 'cafeId',
+        foreignField: 'cafeId',
+        pipeline: [
+          { $limit: 1 },
+          {
+            $lookup: {
+              from: SubscriptionPlan.collection.name,
+              localField: 'planId',
+              foreignField: '_id',
+              as: 'planDocs',
+            },
+          },
+        ],
+        as: 'subscriptionDocs',
+      },
+    },
+  ]);
+  if (!row) return null;
+
+  const { cafeDocs, subscriptionDocs, ...userDoc } = row;
+  const subDoc = subscriptionDocs?.[0] || null;
+  let subscription = null;
+  if (subDoc) {
+    const { planDocs, ...rest } = subDoc;
+    subscription = {
+      subscription: Subscription.hydrate(rest),
+      plan: planDocs?.[0] ? SubscriptionPlan.hydrate(planDocs[0]) : null,
+    };
+  }
+  return {
+    user: User.hydrate(userDoc),
+    cafe: cafeDocs?.[0] ? Cafe.hydrate(cafeDocs[0]) : null,
+    subscription,
+  };
 }
 
 export function extractBearerToken(authHeader) {
@@ -40,7 +106,8 @@ export async function verifyAuthenticatedAccessToken(token) {
     throw createAuthError('Invalid authentication token payload.', 401);
   }
 
-  const user = await User.findById(decoded.userId).select('+activeSessions');
+  const context = await loadUserContext(decoded.userId);
+  const user = context?.user;
   if (!user) {
     throw createAuthError('Authenticated user no longer exists.', 401);
   }
@@ -63,7 +130,7 @@ export async function verifyAuthenticatedAccessToken(token) {
 
   let cafe = null;
   if (user.cafeId) {
-    cafe = await Cafe.findById(user.cafeId).select('_id name slug status location publicUrl branding');
+    cafe = context.cafe;
     if (!cafe) {
       throw createAuthError('Assigned cafe workspace was not found.', 403);
     }
@@ -83,6 +150,8 @@ export async function verifyAuthenticatedAccessToken(token) {
     user,
     cafe,
     cafeId,
+    // Already loaded, so the subscription check needs no extra round trip (null: not loaded)
+    subscription: cafeId ? context.subscription : null,
     auth: {
       userId: user._id.toString(),
       role: user.role,

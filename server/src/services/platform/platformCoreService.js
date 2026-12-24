@@ -108,7 +108,8 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
     Cafe.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
     User.countDocuments(),
     User.countDocuments({ status: { $in: ['Active', 'On shift', 'Off shift'] } }),
-    Order.countDocuments(),
+    // Total from collection metadata: instant, instead of counting every order
+    Order.estimatedDocumentCount(),
     Order.countDocuments({ createdAt: { $gte: todayStart, $lte: todayEnd } }),
     Subscription.aggregate([
       { $group: { _id: '$planId', count: { $sum: 1 } } },
@@ -250,8 +251,10 @@ export async function listPlatformCafes({ query = {} }) {
       { $match: { cafeId: { $in: cafeIds } } },
       { $group: { _id: '$cafeId', count: { $sum: 1 } } },
     ]),
+    // Counted from the {cafeId, ...} index alone, without reading the orders themselves
     Order.aggregate([
       { $match: { cafeId: { $in: cafeIds } } },
+      { $project: { _id: 0, cafeId: 1 } },
       { $group: { _id: '$cafeId', count: { $sum: 1 } } },
     ]),
   ]);

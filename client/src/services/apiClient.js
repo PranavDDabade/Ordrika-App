@@ -1,4 +1,4 @@
-const DEFAULT_API_BASE_URL = 'http://localhost:50001/api';
+const DEFAULT_API_BASE_URL = 'http://localhost:5000/api';
 
 function normalizeBaseUrl(rawUrl, fallbackHost) {
   if (typeof rawUrl === 'string' && rawUrl.trim()) {

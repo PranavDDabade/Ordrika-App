@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import mongoose from 'mongoose';
@@ -29,6 +30,9 @@ export function createApp({
   app.locals.gatewayOptions = { razorpayGateway, razorpayConfig };
 
   app.use(helmet());
+  // gzip JSON responses: order lists and menus shrink to a fraction, which matters most on
+  // phones with slow mobile data. Small responses are left as they are.
+  app.use(compression({ threshold: 1024 }));
   app.use(
     cors({
       origin(origin, callback) {
