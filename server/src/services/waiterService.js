@@ -11,6 +11,7 @@ import {
   emitAssistanceAcknowledged,
   emitOrderStatusUpdated,
 } from '../socket/socketEvents.js';
+import { getCafeBasics } from '../utils/cafeBasics.js';
 
 const TABLE_AREAS = ['Main floor', 'Patio'];
 const TABLE_STATUSES = ['Available', 'Occupied'];
@@ -165,8 +166,13 @@ function formatAssistanceRequest(reqDoc) {
  */
 export async function listWaiterTables({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  const tableIds = await getWaiterTableIds({ cafeId, user });
-  const filter = { cafeId: new mongoose.Types.ObjectId(cafeId), ...inScope(tableIds, '_id') };
+  // Same scope as getWaiterTableIds (own tables + unassigned), applied in the query itself so
+  // no separate lookup has to finish first
+  const scopedToWaiter = user?.role === 'waiter';
+  const filter = {
+    cafeId: new mongoose.Types.ObjectId(cafeId),
+    ...(scopedToWaiter ? { assignedWaiterId: { $in: [user._id, null] } } : {}),
+  };
 
   if (query.area !== undefined && String(query.area).trim() !== '') {
     const area = String(query.area).trim();
@@ -190,7 +196,9 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
     filter.status = status;
   }
 
-  const [tables, total] = await Promise.all([
+  // Open orders are few (only tables seated right now), so the cafe's open orders are read
+  // alongside the tables instead of waiting for the table list first
+  const [tables, total, cafeOpenOrders] = await Promise.all([
     Table.find(filter)
       .sort({ number: 1 })
       .skip(skip)
@@ -198,15 +206,15 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
       .populate('activeOrderId', 'orderNumber status paymentMethod paymentStatus items createdAt')
       .populate('assignedWaiterId', '_id name status'),
     Table.countDocuments(filter),
+    Order.find({
+      cafeId: filter.cafeId,
+      status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
+    })
+      .sort({ createdAt: 1 })
+      .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag'),
   ]);
-
-  const openOrders = await Order.find({
-    cafeId: filter.cafeId,
-    tableId: { $in: tables.map((table) => table._id) },
-    status: { $nin: ['completed', 'cancelled', 'rejected'] },
-  })
-    .sort({ createdAt: 1 })
-    .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag');
+  const shownTableIds = new Set(tables.map((table) => String(table._id)));
+  const openOrders = cafeOpenOrders.filter((order) => shownTableIds.has(String(order.tableId)));
 
   return {
     tables: tables.map((table) =>
@@ -488,7 +496,7 @@ export async function getWaiterStats({ cafeId, user, now = new Date() }) {
   const tableIds = await getWaiterTableIds({ cafeId, user });
   const tables = inScope(tableIds, '_id');
   const orders = inScope(tableIds);
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start, end } = getDayBoundsInTimezone(cafe?.timezone, now);
 
   const [

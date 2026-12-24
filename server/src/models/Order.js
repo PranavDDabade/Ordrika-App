@@ -247,6 +247,15 @@ orderSchema.index({ cafeId: 1, status: 1, createdAt: -1 });
 orderSchema.index({ cafeId: 1, tableId: 1, status: 1 });
 orderSchema.index({ paymentMethod: 1, status: 1, createdAt: 1 });
 orderSchema.index({ cafeId: 1, 'timestampsByStatus.readyAt': -1 });
+// Newest-first order lists, today's revenue and date-range reports
+orderSchema.index({ cafeId: 1, createdAt: -1, orderNumber: -1 });
+// Platform-wide "orders today"
+orderSchema.index({ createdAt: -1 });
+// Order counts by payment status (live orders header), read from the index alone
+orderSchema.index({ cafeId: 1, paymentStatus: 1 });
+// "Served today" (waiter) and "completed today" (kitchen) counters
+orderSchema.index({ cafeId: 1, status: 1, 'timestampsByStatus.servedAt': 1 });
+orderSchema.index({ cafeId: 1, status: 1, 'timestampsByStatus.completedAt': 1 });
 orderSchema.index({ cafeId: 1, idempotencyKey: 1 }, { unique: true });
 orderSchema.index({ trackingTokenHash: 1 }, { unique: true });
 

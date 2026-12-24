@@ -78,8 +78,11 @@ export async function getPublicPlan({ planId }) {
 // ─── OWNER VIEWS ─────────────────────────────────────────────────────────────
 
 /** Small state any staff screen may read. */
-export async function getAccessSummary({ cafeId }) {
-  const [access, settings] = await Promise.all([getCafeAccess(cafeId), getBillingSettings()]);
+export async function getAccessSummary({ cafeId, access: knownAccess = null }) {
+  const [access, settings] = await Promise.all([
+    knownAccess || getCafeAccess(cafeId),
+    getBillingSettings(),
+  ]);
   return {
     hasAccess: access.hasAccess,
     status: access.status,
@@ -96,7 +99,8 @@ export async function getAccessSummary({ cafeId }) {
 }
 
 export async function getMySubscription({ cafeId }) {
-  const [summary, access] = await Promise.all([getAccessSummary({ cafeId }), getCafeAccess(cafeId)]);
+  const access = await getCafeAccess(cafeId);
+  const summary = await getAccessSummary({ cafeId, access });
   const sub = access.subscription;
   const lastPayment = sub.lastPaymentId ? await SubscriptionPayment.findById(sub.lastPaymentId) : null;
   return {

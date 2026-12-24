@@ -24,10 +24,12 @@
     "test:experience": "node tests/experience.test.js",
     "test:features": "node tests/features.test.js",
     "test:operations": "node tests/operations.test.js",
-    "test:subscription": "node tests/subscription.test.js"
+    "test:subscription": "node tests/subscription.test.js",
+    "test:performance": "node tests/performance.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",

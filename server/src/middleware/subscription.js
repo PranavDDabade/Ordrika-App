@@ -13,7 +13,7 @@ import { createSubscriptionError, DAY_MS } from '../services/subscription/subscr
  */
 export async function requireSubscription(req, _res, next) {
   try {
-    const access = await getCafeAccess(req.cafeId);
+    const access = await getCafeAccess(req.cafeId, new Date(), req.prefetchedSubscription);
     if (!access.hasAccess) return next(subscriptionBlockedError(access));
     req.subscriptionAccess = access;
     return next();

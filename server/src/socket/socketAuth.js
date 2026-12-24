@@ -31,7 +31,9 @@ export async function socketAuthMiddleware(socket, next) {
         cafeId: verified.cafeId,
         sessionId: verified.auth.sessionId,
         // Live orders are only sent while the subscription is running
-        hasAccess: verified.cafeId ? (await getCafeAccess(verified.cafeId)).hasAccess : true,
+        hasAccess: verified.cafeId
+          ? (await getCafeAccess(verified.cafeId, new Date(), verified.subscription)).hasAccess
+          : true,
       };
       return next();
     }

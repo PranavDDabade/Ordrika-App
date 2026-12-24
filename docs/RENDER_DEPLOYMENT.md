@@ -77,6 +77,11 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 
 ---
 
+## Speed: Where Things Run Matters Most
+- **Put MongoDB Atlas in the same region as the Render server** (for India: Render *Singapore* + Atlas *AWS Mumbai ap-south-1* or *Singapore*). Every database query crosses that distance. A server in Oregon talking to a database in Mumbai adds roughly a quarter of a second to *each* query.
+- The server builds any new database indexes by itself when it starts, so the first start after an update can take a little longer on a large database.
+- On the free plan the server sleeps when idle (below). The first visitor after a quiet spell waits 30–60 seconds: that is the server waking up, not slow code. A paid instance (Starter) stays awake.
+
 ## Free Tier Notes
 - Render Free Web Services sleep after 15 minutes of inactivity (first request after idle takes ~30–60s).
 - While the server sleeps, subscription reminders wait too. Access still ends on time, because every request checks the end date.

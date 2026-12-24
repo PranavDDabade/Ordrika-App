@@ -17,6 +17,7 @@ import {
   toObjectId,
 } from './adminHelpers.js';
 import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
+import { getCafeBasics } from '../../utils/cafeBasics.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
 const ASSIGNABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -265,7 +266,7 @@ function formatOverviewCsv(overview) {
 
 export async function getAdminReportsOverview({ cafeId, query = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
   const revSummary = await computeEligibleRevenueForMatch(cafeObjectId, {
@@ -358,7 +359,7 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
 
 export async function getAdminRevenueReport({ cafeId, query = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
   const groupBy = query.groupBy === 'hour' ? 'hour' : 'day';
 
@@ -400,7 +401,7 @@ export async function getAdminRevenueReport({ cafeId, query = {} }) {
 
 export async function getAdminOrdersReport({ cafeId, query = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
   const [agg, totalTables, occupiedTables] = await Promise.all([
@@ -439,7 +440,7 @@ export async function getAdminOrdersReport({ cafeId, query = {} }) {
 
 export async function getAdminPopularItemsReport({ cafeId, query = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).select('timezone');
+  const cafe = await getCafeBasics(cafeObjectId);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
   const rawLimit = query.limit === undefined ? 10 : Number(query.limit);

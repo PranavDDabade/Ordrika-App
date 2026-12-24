@@ -1,5 +1,7 @@
 import { Cafe } from '../../models/Cafe.js';
+import mongoose from 'mongoose';
 import { Subscription } from '../../models/Subscription.js';
+import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
 import { getBillingSettings } from '../../models/BillingSettings.js';
 import {
   levelSatisfies,
@@ -115,11 +117,47 @@ export async function getOrCreateSubscription(cafeId) {
   }
 }
 
+/** The cafe's subscription and its plan in one database round trip, or null when it has none. */
+async function loadSubscriptionWithPlan(cafeId) {
+  if (!mongoose.Types.ObjectId.isValid(String(cafeId))) return null;
+  const [row] = await Subscription.aggregate([
+    { $match: { cafeId: new mongoose.Types.ObjectId(String(cafeId)) } },
+    { $limit: 1 },
+    {
+      $lookup: {
+        from: SubscriptionPlan.collection.name,
+        localField: 'planId',
+        foreignField: '_id',
+        as: 'planDocs',
+      },
+    },
+  ]);
+  if (!row) return null;
+  const { planDocs, ...subDoc } = row;
+  return {
+    subscription: Subscription.hydrate(subDoc),
+    plan: planDocs?.[0] ? SubscriptionPlan.hydrate(planDocs[0]) : null,
+  };
+}
+
 /** Everything the access checks need: the state, the feature levels and the plan limits. */
-export async function getCafeAccess(cafeId, now = new Date()) {
-  const sub = await getOrCreateSubscription(cafeId);
-  await sub.populate('planId');
-  const plan = sub.planId || null;
+export async function getCafeAccess(cafeId, now = new Date(), prefetched = null) {
+  let sub;
+  let plan;
+  if (prefetched?.subscription && String(prefetched.subscription.cafeId) === String(cafeId)) {
+    // Loaded together with the signed-in user (see authVerificationService)
+    sub = prefetched.subscription;
+    plan = prefetched.plan || null;
+  } else {
+    const loaded = await loadSubscriptionWithPlan(cafeId);
+    if (loaded) {
+      ({ subscription: sub, plan } = loaded);
+    } else {
+      sub = await getOrCreateSubscription(cafeId);
+      await sub.populate('planId');
+      plan = sub.planId || null;
+    }
+  }
   const state = evaluateSubscription(sub, now);
   // The trial opens everything, whichever plan is attached to it
   const entitlements = state.isTrial ? listFullAccessEntitlements() : listEntitlements(plan);
