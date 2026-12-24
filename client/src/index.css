@@ -3,6 +3,19 @@
 @tailwind utilities;
 
 @layer base {
+  /* Default "Roastery" palette; a cafe's own theme overrides these on the guest site */
+  :root {
+    --c-background: 247 242 236;
+    --c-secondary: 241 228 211;
+    --c-warning: 251 238 219;
+    --c-primary: 59 42 32;
+    --c-text: 42 30 23;
+    --c-accent: 164 120 100;
+    --c-accent-deep: 123 90 75;
+    --c-muted: 117 102 91;
+    --c-border: 233 223 212;
+  }
+
   html,
   body {
     background-color: theme('colors.background');
@@ -62,4 +75,10 @@
   100% {
     background-position: 200% 0;
   }
+}
+
+/* Letter-spacing breaks the headline bar that joins Devanagari letters; keep it for Latin only */
+:lang(hi) [class*='tracking-'],
+:lang(mr) [class*='tracking-'] {
+  letter-spacing: 0;
 }

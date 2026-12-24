@@ -3,14 +3,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Star } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import { submitOrderFeedback } from '../../../services/customerService.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
-const RATING_WORDS = ['', 'Not great', 'Could be better', 'Good', 'Really good', 'Loved it!'];
 
 /**
  * Post-meal rating (1–5 stars + optional note). Shown once an order is served.
  */
 export default function FeedbackCard({ session }) {
   const { updateActiveOrderSnapshot } = useCustomerSession();
+  const t = useT();
   const order = session?.order;
   const [rating, setRating] = useState(0);
   const [hover, setHover] = useState(0);
@@ -54,7 +55,7 @@ export default function FeedbackCard({ session }) {
         return;
       }
       setStatus('idle');
-      setError(err?.message || 'Could not send feedback right now.');
+      setError(err?.message || t('feedback.error'));
     }
   };
 
@@ -78,11 +79,9 @@ export default function FeedbackCard({ session }) {
               <Check className="w-5 h-5" />
             </span>
             <div className="flex flex-col">
-              <p className="font-sans font-semibold text-[14px] text-text">Thanks for the feedback!</p>
+              <p className="font-sans font-semibold text-[14px] text-text">{t('feedback.thanks')}</p>
               <p className="font-sans text-[12px] text-muted">
-                {rating
-                  ? `You rated this order ${rating} out of 5.`
-                  : 'Your rating has been passed on to the cafe team.'}
+                {rating ? t('feedback.rated', { n: rating }) : t('feedback.passedOn')}
               </p>
             </div>
           </motion.div>
@@ -90,10 +89,10 @@ export default function FeedbackCard({ session }) {
           <motion.form key="form" onSubmit={handleSubmit} className="flex flex-col gap-3" exit={{ opacity: 0 }}>
             <div className="flex flex-col gap-0.5">
               <h3 className="font-display font-semibold text-[18px] leading-[24px] text-text">
-                How was everything?
+                {t('feedback.title')}
               </h3>
               <p className="font-sans text-[12px] leading-[18px] text-muted">
-                Your rating goes straight to the cafe team.
+                {t('feedback.subtitle')}
               </p>
             </div>
             <div className="flex items-center gap-3">
@@ -104,7 +103,7 @@ export default function FeedbackCard({ session }) {
                     type="button"
                     role="radio"
                     aria-checked={rating === n}
-                    aria-label={`${n} star${n > 1 ? 's' : ''}`}
+                    aria-label={t('feedback.stars', { n })}
                     whileTap={{ scale: 0.8 }}
                     animate={{ scale: shown >= n ? 1.08 : 1 }}
                     transition={{ type: 'spring', stiffness: 500, damping: 15 }}
@@ -121,7 +120,7 @@ export default function FeedbackCard({ session }) {
                   </motion.button>
                 ))}
               </div>
-              <span className="font-sans text-[13px] font-medium text-mocha-deep">{RATING_WORDS[shown]}</span>
+              <span className="font-sans text-[13px] font-medium text-mocha-deep">{shown ? t(`feedback.r${shown}`) : ''}</span>
             </div>
             <AnimatePresence>
               {rating > 0 && (
@@ -136,7 +135,7 @@ export default function FeedbackCard({ session }) {
                     maxLength={500}
                     value={comment}
                     onChange={(e) => setComment(e.target.value)}
-                    placeholder="Anything we should know? (optional)"
+                    placeholder={t('feedback.placeholder')}
                     className="w-full bg-background rounded-md p-3 font-sans text-[14px] leading-[20px] text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary resize-none"
                   />
                   <motion.button
@@ -145,7 +144,7 @@ export default function FeedbackCard({ session }) {
                     disabled={status === 'submitting'}
                     className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] disabled:opacity-60"
                   >
-                    {status === 'submitting' ? 'Sending…' : 'Send feedback'}
+                    {status === 'submitting' ? t('common.sending') : t('feedback.send')}
                   </motion.button>
                 </motion.div>
               )}

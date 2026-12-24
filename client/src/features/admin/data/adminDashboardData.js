@@ -23,6 +23,7 @@ export const ADMIN_NAV_ITEMS = [
   { id: 'tables', label: 'Tables', path: '/admin/tables', icon: 'tables' },
   { id: 'qr-codes', label: 'QR codes', path: '/admin/qr-codes', icon: 'tables' },
   { id: 'staff', label: 'Staff', path: '/admin/staff', icon: 'people' },
+  { id: 'offers', label: 'Offers', path: '/admin/offers', icon: 'offers' },
   { id: 'reports', label: 'Reports', path: '/admin/reports', icon: 'analytics' },
   { id: 'settings', label: 'Settings', path: '/admin/settings', icon: 'settings' },
 ];

@@ -54,6 +54,16 @@ function normalizeDietType(raw) {
   return value;
 }
 
+/** Stock count: null/'' disables tracking; otherwise integer 0–100000. */
+export function normalizeStockQuantity(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 100000) {
+    throw createAdminError('stockQuantity must be a whole number between 0 and 100000, or empty.', 400);
+  }
+  return n;
+}
+
 function formatMenuItem(item, categoryDoc = null) {
   const cat =
     categoryDoc ||
@@ -74,6 +84,8 @@ function formatMenuItem(item, categoryDoc = null) {
     availability: item.availability,
     isPopular: Boolean(item.isPopular),
     dietType: item.dietType || '',
+    stockQuantity: Number.isInteger(item.stockQuantity) ? item.stockQuantity : null,
+    soldOutReason: item.soldOutReason || '',
     badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
     addOns: (item.addOns || []).map((a) => ({
       id: a.id,
@@ -217,6 +229,7 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
   const existingSlug = await MenuItem.exists({ cafeId: cafeObjectId, slug: baseSlug });
   const finalSlug = existingSlug ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
 
+  const initialStock = normalizeStockQuantity(body.stockQuantity);
   const created = await MenuItem.create({
     cafeId: cafeObjectId,
     categoryId: category._id,
@@ -226,9 +239,10 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
     fullDescription: typeof body.fullDescription === 'string' ? body.fullDescription.trim() : '',
     pricePaise,
     imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '',
-    availability,
+    availability: initialStock === 0 ? 'Sold out' : availability,
     isPopular: Boolean(body.isPopular),
     dietType: normalizeDietType(body.dietType),
+    stockQuantity: initialStock,
     badges: body.badges !== undefined ? validateBadges(body.badges) : [],
     addOns: body.addOns !== undefined ? validateAddOns(body.addOns) : [],
   });
@@ -317,6 +331,17 @@ export async function updateAdminMenuItem({ cafeId, workspaceName, user, itemId,
   if (body.dietType !== undefined) {
     item.dietType = normalizeDietType(body.dietType);
   }
+  if (body.stockQuantity !== undefined) {
+    item.stockQuantity = normalizeStockQuantity(body.stockQuantity);
+    if (item.stockQuantity === 0) {
+      item.availability = 'Sold out';
+    } else if (item.stockQuantity > 0 && body.availability === undefined) {
+      item.availability = 'Available';
+    }
+  }
+  if (item.availability === 'Available') {
+    item.soldOutReason = '';
+  }
   if (body.badges !== undefined) {
     item.badges = validateBadges(body.badges);
   }
@@ -381,7 +406,20 @@ export async function updateAdminMenuAvailability({
 
   const updated = await MenuItem.findOneAndUpdate(
     { _id: itemObjectId, cafeId: cafeObjectId },
-    { $set: { availability } },
+    availability === 'Available'
+      ? [
+          {
+            $set: {
+              availability,
+              soldOutReason: '',
+              // Re-enabling an item with 0 stock switches stock tracking off
+              stockQuantity: {
+                $cond: [{ $eq: ['$stockQuantity', 0] }, null, '$stockQuantity'],
+              },
+            },
+          },
+        ]
+      : { $set: { availability } },
     { new: true }
   ).populate('categoryId', '_id name slug');
 

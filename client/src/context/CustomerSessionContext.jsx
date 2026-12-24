@@ -13,6 +13,8 @@ import {
   writeTableSitting,
 } from '../utils/customerStorage.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
+import { useCafeTheme } from '../theme/useCafeTheme.js';
+import { useI18n } from '../i18n/I18nProvider.jsx';
 
 const CustomerSessionContext = createContext(null);
 
@@ -121,6 +123,7 @@ export function CustomerSessionProvider({ children }) {
   const [menuCategories, setMenuCategories] = useState([]);
   const [menuItems, setMenuItems] = useState([]);
   const [seasonalPromo, setSeasonalPromo] = useState(null);
+  const [offers, setOffers] = useState([]);
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState('');
 
@@ -147,6 +150,7 @@ export function CustomerSessionProvider({ children }) {
       setMenuCategories(data.categories);
       setMenuItems(data.items);
       setSeasonalPromo(data.seasonalPromo);
+      setOffers(data.offers || []);
       if (data.cafe) {
         setCafe((prev) => ({
           ...(prev || {}),
@@ -612,6 +616,15 @@ export function CustomerSessionProvider({ children }) {
     return () => window.clearInterval(timer);
   }, [isCustomerRoute, hasOpenOrders, customerSocket.connectionState, refreshOpenOrders]);
 
+  // Guest pages wear the cafe's own colours; staff screens keep the CafeFlow palette
+  useCafeTheme(cafe?.branding || null, location.pathname.startsWith('/customer'));
+
+  const { setDefaultLang } = useI18n();
+  const cafeDefaultLanguage = cafe?.branding?.defaultLanguage;
+  useEffect(() => {
+    if (cafeDefaultLanguage) setDefaultLang(cafeDefaultLanguage);
+  }, [cafeDefaultLanguage, setDefaultLang]);
+
   const taxRateBps = useMemo(() => {
     const raw = cafe?.orderingPreferences?.taxRateBps ?? cafe?.taxRateBps ?? 0;
     return Number.isInteger(raw) && raw >= 0 ? raw : 0;
@@ -628,6 +641,7 @@ export function CustomerSessionProvider({ children }) {
       menuCategories,
       menuItems,
       seasonalPromo,
+      offers,
       menuLoading,
       menuError,
       activeOrderSession,
@@ -657,6 +671,7 @@ export function CustomerSessionProvider({ children }) {
       menuCategories,
       menuItems,
       seasonalPromo,
+      offers,
       menuLoading,
       menuError,
       activeOrderSession,

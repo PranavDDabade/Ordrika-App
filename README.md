@@ -1,4 +1,4 @@
-git # CafeFlow
+# CafeFlow
 
 Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, and platform admin application built with React, Vite, Tailwind CSS, Node.js, Express, MongoDB, and Socket.IO.
 
@@ -69,15 +69,25 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 | Customer | `/customer/welcome`, `/customer/menu`, `/customer/menu/:itemId` | QR Welcome, Menu & Dish Details |
 | Customer | `/customer/cart`, `/customer/checkout`, `/customer/order-confirmation`, `/customer/order-tracking` | Cart, Checkout & Live Tracking |
 | Waiter | `/waiter/tables`, `/waiter/ready`, `/waiter/profile` | Assigned Tables, Ready Orders & Profile |
-| Kitchen | `/kitchen/dashboard` | 4-Column Kitchen Order Board |
-| Admin | `/admin/dashboard`, `/admin/orders`, `/admin/menu`, `/admin/categories`, `/admin/tables`, `/admin/qr-codes`, `/admin/staff`, `/admin/reports`, `/admin/settings` | Cafe Owner Admin Workspace |
+| Kitchen | `/kitchen/dashboard` | 4-Column Kitchen Order Board, Stock tab, out-of-stock rejection, ticket printing |
+| Admin | `/admin/dashboard`, `/admin/orders`, `/admin/menu`, `/admin/categories`, `/admin/tables`, `/admin/qr-codes`, `/admin/staff`, `/admin/offers`, `/admin/reports`, `/admin/settings` | Cafe Owner Admin Workspace |
 | Platform | `/platform/overview`, `/platform/cafes`, `/platform/subscriptions`, `/platform/users`, `/platform/revenue` | Platform Admin Workspace |
+
+## Features at a Glance
+
+**Guests (scan the table QR, no app):** menu with search, diet filters and “Only N left” hints · offers strip · cart and checkout (Razorpay or pay at counter) · coupon codes · loyalty points (earn on every served order, spend after a one-time code) · WhatsApp/SMS order updates · live order tracking with a clear reason if the kitchen can’t make something · call waiter / water / bill · split-the-bill calculator · ratings · English, हिन्दी and मराठी.
+
+**Cafe owner:** live orders · menu with **photo upload** and portion counts · categories, tables, QR codes, staff · **Offers & coupons** · reports · Settings → **Brand & theme** (six tested palettes or your own colours, **logo upload** shown on the guest site and dashboard, default guest language) · **Loyalty** · guest message switches · “Orders outside business hours” and “Pay before cooking” switches.
+
+**Kitchen:** four-column live board · **Stock** tab to switch dishes off or count portions (dishes turn off by themselves at 0) · **reject with a reason** — “item out of stock” marks the dish Sold out for everyone and tells the guest which item ran out · 80 mm **kitchen tickets** (print per order, or auto-print new orders).
+
+Uploaded images are stored in MongoDB (max 1 MB each, resized in the browser first) and served from `/api/assets/:id`.
 
 ## How Ordering Works
 
 - **Several orders per table.** Guests at one table can each order and can order again. A table holds up to 15 unserved orders.
 - **Online payment.** An unpaid order can be paid again, edited, cancelled or switched to pay at counter. If nothing happens it is cancelled after `UNPAID_ORDER_TTL_MINUTES` (default 20).
-- **Refunds are automatic.** Cancelling or rejecting a paid online order sends the full refund through Razorpay. A payment that arrives after cancellation is refunded too. If a refund fails, retry it from Admin → Live orders.
+- **Refunds are automatic.** Cancelling or rejecting a paid online order (including a kitchen rejection) sends the full refund through Razorpay; any coupon use, loyalty points and counted portions are given back too. A payment that arrives after cancellation is refunded too. If a refund fails, retry it from Admin → Live orders.
 - **Business hours.** Customers cannot order while the cafe is closed, unless Admin → Settings → "Orders outside business hours" is on. Check the cafe's hours and timezone first.
 - **Waiters** can complete a served order, close a call and clear a table after confirming that counter payment was collected.
 

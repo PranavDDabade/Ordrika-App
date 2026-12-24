@@ -9,21 +9,14 @@ import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
-const STATUS_LABELS = {
-  new: 'Received',
-  accepted: 'Accepted',
-  preparing: 'Cooking',
-  ready: 'Ready',
-  served: 'Served',
-  completed: 'Completed',
-};
 
-const BILL_BUTTON_TEXT = {
-  idle: 'Bring the bill',
-  submitting: 'Calling your waiter…',
-  pending: 'Waiter is bringing the bill',
-  acknowledged: 'Waiter is on the way',
+const BILL_BUTTON_KEYS = {
+  idle: 'billPage.bring',
+  submitting: 'billPage.calling',
+  pending: 'billPage.bringing',
+  acknowledged: 'billPage.onTheWay',
 };
 
 function BillContent() {
@@ -37,6 +30,7 @@ function BillContent() {
     requestAssistance,
   } = useCustomerSession();
 
+  const t = useT();
   const [bill, setBill] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -48,7 +42,7 @@ function BillContent() {
       setBill(await getTableBill(qrCredentials));
       setError('');
     } catch (err) {
-      setError(err?.message || 'Could not load your bill right now.');
+      setError(err?.message || t('billPage.loadError'));
     } finally {
       setLoading(false);
     }
@@ -70,7 +64,7 @@ function BillContent() {
 
   const billState = assistanceByType?.bill || 'idle';
   const orders = bill?.orders || [];
-  const tableLabel = table?.number ? `Table ${table.number}` : 'Your table';
+  const tableLabel = table?.number ? t('common.table', { n: table.number }) : t('checkout.yourTable');
 
   const footer =
     orders.length > 0 ? (
@@ -87,27 +81,27 @@ function BillContent() {
           ) : (
             <BellRing className="w-4 h-4" />
           )}
-          {BILL_BUTTON_TEXT[billState] || BILL_BUTTON_TEXT.idle}
+          {t(BILL_BUTTON_KEYS[billState] || BILL_BUTTON_KEYS.idle)}
         </motion.button>
         <p className="text-center font-sans text-[11px] leading-[16px] text-muted">
-          Or pay at the counter. Mention {tableLabel.toLowerCase()}.
+          {t('billPage.orCounter', { table: tableLabel })}
         </p>
       </div>
     ) : null;
 
   return (
-    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />} footer={footer}>
+    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />} footer={footer}>
       <div className="flex items-end justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">Your bill</h1>
+          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">{t('billPage.title')}</h1>
           <p className="font-sans text-[13px] text-muted">
-            {tableLabel} · everything ordered at this table
+            {t('billPage.subtitle', { table: tableLabel })}
           </p>
         </div>
         <button
           type="button"
           onClick={loadBill}
-          aria-label="Refresh bill"
+          aria-label={t('billPage.refresh')}
           className="w-10 h-10 shrink-0 rounded-full bg-surface text-primary shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -154,15 +148,15 @@ function BillContent() {
           <div className="w-20 h-20 rounded-full bg-secondary flex items-center justify-center">
             <Receipt className="w-8 h-8 text-primary" strokeWidth={1.6} />
           </div>
-          <h2 className="font-display font-semibold text-[22px] text-text">Nothing to pay yet</h2>
+          <h2 className="font-display font-semibold text-[22px] text-text">{t('billPage.emptyTitle')}</h2>
           <p className="font-sans text-[14px] text-muted max-w-[260px]">
-            Orders from this table will add up here. You pay once, when you are done.
+            {t('billPage.emptyBody')}
           </p>
           <Link
             to="/customer/menu"
             className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]"
           >
-            Browse the menu
+            {t('common.browseMenu')}
           </Link>
         </div>
       ) : (
@@ -172,7 +166,7 @@ function BillContent() {
             initial="initial"
             animate="animate"
             className="flex flex-col gap-3"
-            aria-label="Orders on this bill"
+            aria-label={t('billPage.ordersAria')}
           >
             {orders.map((order) => (
               <motion.li
@@ -182,10 +176,10 @@ function BillContent() {
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-sans font-semibold text-[14px] text-text tabular">
-                    Order #{order.orderNumber}
+                    {t('common.order', { n: order.orderNumber })}
                   </span>
                   <span className="px-2.5 py-0.5 rounded-full bg-secondary font-sans font-semibold text-[11px] text-primary">
-                    {STATUS_LABELS[order.status] || order.status}
+                    {t(`stage.${order.status}`)}
                   </span>
                 </div>
                 <ul className="flex flex-col gap-1.5">
@@ -218,20 +212,26 @@ function BillContent() {
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35, delay: 0.15, ease: EASE_OUT }}
-            aria-label="Bill total"
+            aria-label={t('bill.total')}
             className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card"
           >
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>Item total</span>
+              <span>{t('bill.itemTotal')}</span>
               <span className="text-text tabular">{formatPaise(bill.subtotalPaise)}</span>
             </div>
+            {bill.discountPaise > 0 && (
+              <div className="flex items-center justify-between font-sans text-[13px] text-success">
+                <span>{t('billPage.discounts')}</span>
+                <span className="tabular">−{formatPaise(bill.discountPaise)}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>Taxes</span>
+              <span>{t('bill.taxes')}</span>
               <span className="text-text tabular">{formatPaise(bill.taxPaise)}</span>
             </div>
             <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
               <span className="font-sans font-semibold text-[15px] text-text">
-                Total · {orders.length} {orders.length === 1 ? 'order' : 'orders'}
+                {orders.length === 1 ? t('billPage.totalOne') : t('billPage.totalMany', { n: orders.length })}
               </span>
               <span className="font-display font-semibold text-[22px] text-text tabular">
                 {formatPaise(bill.totalPaise)}

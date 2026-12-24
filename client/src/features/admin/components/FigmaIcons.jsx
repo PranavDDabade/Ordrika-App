@@ -11,6 +11,8 @@ import personLeftSvg from '../../../assets/icons/person-left.svg';
 import personRightSvg from '../../../assets/icons/person-right.svg';
 import settingsGearSvg from '../../../assets/icons/settings-gear.svg';
 
+import { TicketPercent } from 'lucide-react';
+
 const ACTIVE_TINT_STYLE = {
   filter:
     'brightness(0) saturate(100%) invert(18%) sepia(24%) saturate(1352%) hue-rotate(116deg) brightness(95%) contrast(92%)',
@@ -20,6 +22,14 @@ export function SidebarNavIcon({ name, active = false }) {
   const tintStyle = active ? ACTIVE_TINT_STYLE : undefined;
 
   switch (name) {
+    case 'offers':
+      return (
+        <TicketPercent
+          aria-hidden="true"
+          className={`shrink-0 size-[20px] ${active ? 'text-primary' : 'text-surface'}`}
+          strokeWidth={1.8}
+        />
+      );
     case 'overview':
       return (
         <span className="relative shrink-0 size-[20px] overflow-hidden" aria-hidden="true">

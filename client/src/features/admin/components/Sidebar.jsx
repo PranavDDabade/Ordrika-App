@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
@@ -6,6 +6,41 @@ import { useAuth } from '../../../context/AuthContext';
 import { formatRoleLabel } from '../../../utils/roleRouting';
 import { ADMIN_NAV_ITEMS } from '../data/adminDashboardData';
 import { SidebarNavIcon } from './FigmaIcons';
+import { getAdminSettings } from '../../../services/adminService';
+import { resolveServerAssetUrl } from '../../../services/apiClient';
+import { BRANDING_EVENT } from './AdminBrandingPanels';
+
+/** The cafe's uploaded logo, kept in sync when the owner changes it in Settings. */
+function useCafeLogo() {
+  const [logoUrl, setLogoUrl] = useState(() => {
+    try {
+      return window.sessionStorage.getItem('cafeflow.admin.logo') || '';
+    } catch {
+      return '';
+    }
+  });
+  useEffect(() => {
+    let active = true;
+    const remember = (url) => {
+      setLogoUrl(url || '');
+      try {
+        window.sessionStorage.setItem('cafeflow.admin.logo', url || '');
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    getAdminSettings()
+      .then((s) => active && remember(s?.branding?.logoUrl))
+      .catch(() => {});
+    const onUpdate = (e) => remember(e.detail?.logoUrl);
+    window.addEventListener(BRANDING_EVENT, onUpdate);
+    return () => {
+      active = false;
+      window.removeEventListener(BRANDING_EVENT, onUpdate);
+    };
+  }, []);
+  return logoUrl;
+}
 
 function getInitials(name) {
   if (!name || typeof name !== 'string') return 'AD';
@@ -24,6 +59,7 @@ function SidebarContent({ onNavigate }) {
   const userName = user?.name || 'Cafe Admin';
   const userRoleLabel = formatRoleLabel(user?.role);
   const initials = getInitials(userName);
+  const logoUrl = useCafeLogo();
 
   const handleSignOut = async () => {
     await logout();
@@ -41,13 +77,22 @@ function SidebarContent({ onNavigate }) {
         CafeFlow
       </NavLink>
 
-      <div className="w-full bg-surface rounded-md p-3 flex flex-col items-start gap-1">
-        <p className="font-sans font-semibold text-[14px] leading-[20px] text-primary truncate w-full">
-          {cafeName}
-        </p>
-        <p className="font-sans font-normal text-[12px] leading-[18px] text-muted truncate w-full">
-          {cafeLocation}
-        </p>
+      <div className="w-full bg-surface rounded-md p-3 flex items-center gap-2.5">
+        {logoUrl && (
+          <img
+            src={resolveServerAssetUrl(logoUrl)}
+            alt=""
+            className="w-10 h-10 shrink-0 rounded-sm object-contain"
+          />
+        )}
+        <div className="min-w-0 flex-1 flex flex-col items-start gap-1">
+          <p className="font-sans font-semibold text-[14px] leading-[20px] text-primary truncate w-full">
+            {cafeName}
+          </p>
+          <p className="font-sans font-normal text-[12px] leading-[18px] text-muted truncate w-full">
+            {cafeLocation}
+          </p>
+        </div>
       </div>
 
       <p className="font-sans font-normal text-[12px] leading-[18px] text-secondary whitespace-nowrap">

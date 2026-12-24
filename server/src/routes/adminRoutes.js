@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import { protect } from '../middleware/auth.js';
 import { requireCafeAccess, requireRole } from '../middleware/rbac.js';
 import * as adminController from '../controllers/adminController.js';
@@ -68,5 +68,24 @@ router.patch('/settings/profile', requireRole('owner'), adminController.patchPro
 router.patch('/settings/business-hours', adminController.patchBusinessHours);
 router.patch('/settings/preferences', adminController.patchPreferences);
 router.patch('/settings/tax', requireRole('owner'), adminController.patchTaxSettings);
+router.patch('/settings/branding', requireRole('owner'), adminController.patchBrandingSettings);
+router.patch('/settings/loyalty', requireRole('owner'), adminController.patchLoyaltySettings);
+router.patch('/settings/notifications', requireRole('owner'), adminController.patchNotificationSettings);
+
+// Image uploads (menu photos, logo): raw image bytes, resized in the browser first
+router.post(
+  '/assets',
+  express.raw({ type: ['image/webp', 'image/jpeg', 'image/png'], limit: '1100kb' }),
+  adminController.postAsset
+);
+
+// Coupons
+router.get('/coupons', adminController.getCoupons);
+router.post('/coupons', adminController.postCoupon);
+router.patch('/coupons/:couponId', adminController.patchCoupon);
+router.delete('/coupons/:couponId', adminController.deleteCoupon);
+
+// Loyalty members
+router.get('/loyalty/members', adminController.getLoyaltyMembers);
 
 export default router;

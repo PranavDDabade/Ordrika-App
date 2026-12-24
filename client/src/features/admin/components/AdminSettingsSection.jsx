@@ -10,10 +10,13 @@ import {
   updateAdminTaxSettings,
 } from '../../../services/adminService';
 import { useAuth } from '../../../context/AuthContext';
+import { BrandingPanel, GuestMessagesPanel, LoyaltyPanel } from './AdminBrandingPanels';
 
 const SETTINGS_TABS = [
   { id: 'cafe-profile', label: 'Cafe profile' },
   { id: 'ordering', label: 'Ordering' },
+  { id: 'branding', label: 'Brand & theme' },
+  { id: 'loyalty', label: 'Loyalty' },
   { id: 'payments', label: 'Payments & tax' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'billing', label: 'Billing' },
@@ -103,6 +106,9 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     soundAlerts: true,
     dailySummary: true,
   });
+  const [branding, setBranding] = useState(null);
+  const [loyalty, setLoyalty] = useState(null);
+  const [notifications, setNotifications] = useState(null);
   const [taxRatePercent, setTaxRatePercent] = useState('0.00');
 
   const [isLoading, setIsLoading] = useState(true);
@@ -120,6 +126,9 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     setPreferences((prev) => ({ ...prev, ...(settings.preferences || {}) }));
     const bps = Number(settings.taxRateBps || 0);
     setTaxRatePercent((bps / 100).toFixed(2));
+    if (settings.branding) setBranding(settings.branding);
+    if (settings.loyalty) setLoyalty(settings.loyalty);
+    if (settings.notifications) setNotifications(settings.notifications);
   }, []);
 
   const loadSettings = useCallback(
@@ -477,6 +486,16 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
             </div>
           </motion.section>
         </div>
+      ) : activeTab === 'branding' ? (
+        <BrandingPanel
+          branding={branding}
+          cafeName={profile.name}
+          isOwner={isOwner}
+          onSaved={(next) => next && setBranding(next)}
+          onError={setActionError}
+        />
+      ) : activeTab === 'loyalty' ? (
+        <LoyaltyPanel loyalty={loyalty} isOwner={isOwner} onSaved={applySettingsPayload} onError={setActionError} />
       ) : activeTab === 'payments' ? (
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-4 max-w-[680px]">
           <div className="flex items-center justify-between gap-2">
@@ -555,6 +574,14 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
               {preferences.dailySummary ? 'On' : 'Off'}
             </span>
           </button>
+          <div className="pt-2 border-t border-border">
+            <GuestMessagesPanel
+              notifications={notifications}
+              isOwner={isOwner}
+              onSaved={applySettingsPayload}
+              onError={setActionError}
+            />
+          </div>
         </section>
       ) : (
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-3 max-w-[680px]">

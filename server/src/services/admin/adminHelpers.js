@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { SecurityEvent } from '../../models/SecurityEvent.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
+import { formatRejection } from '../../utils/formatRejection.js';
 
 export const ADMIN_ROLES = Object.freeze(['owner', 'manager']);
 export const ACTIVE_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready', 'served']);
@@ -132,6 +133,13 @@ export function formatAdminOrder(order) {
       lineTotalPaise: item.lineTotalPaise,
     })),
     subtotalPaise: order.subtotalPaise,
+    couponCode: order.couponCode || '',
+    discountPaise: order.discountPaise || 0,
+    loyaltyPointsRedeemed: order.loyaltyPointsRedeemed || 0,
+    loyaltyDiscountPaise: order.loyaltyDiscountPaise || 0,
+    loyaltyPointsEarned: order.loyaltyPointsEarned ?? null,
+    customerPhoneLast4: order.customerDetails?.phone ? order.customerDetails.phone.slice(-4) : '',
+    rejection: formatRejection(order),
     taxPaise: order.taxPaise,
     totalPaise: order.totalPaise,
     paymentMethod: order.paymentMethod,

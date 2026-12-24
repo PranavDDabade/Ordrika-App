@@ -15,6 +15,9 @@ import {
   refreshOrderPayment,
   submitFeedback,
   switchToCounterPayment,
+  validateCoupon,
+  requestLoyaltyCodeHandler,
+  verifyLoyaltyCodeHandler,
 } from '../controllers/publicController.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { extractQrToken } from '../services/qrService.js';
@@ -90,6 +93,22 @@ export function createPublicRoutes(
   router.get('/orders/:orderNumber', trackingLimiter, trackPublicOrder);
   router.post('/assistance', assistanceLimiter, requestAssistance);
   router.get('/bill', trackingLimiter, getPublicTableBill);
+
+  const couponLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 30,
+    message: 'Too many coupon attempts. Please wait a moment.',
+    ...(rateLimitOverrides.coupons || {}),
+  });
+  const loyaltyLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    message: 'Too many loyalty code requests. Please wait before trying again.',
+    ...(rateLimitOverrides.loyalty || {}),
+  });
+  router.post('/coupons/validate', couponLimiter, validateCoupon);
+  router.post('/loyalty/request-code', loyaltyLimiter, requestLoyaltyCodeHandler);
+  router.post('/loyalty/verify', loyaltyLimiter, verifyLoyaltyCodeHandler);
 
   router.post(
     '/orders/:orderNumber/payment/razorpay',

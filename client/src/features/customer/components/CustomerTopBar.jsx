@@ -4,13 +4,17 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BellRing, ChevronLeft, ReceiptText } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import AssistanceSheet from './AssistanceSheet.jsx';
+import CafeLogo from './CafeLogo.jsx';
+import LanguageSwitch from './LanguageSwitch.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 /**
  * Sticky top bar: back link or cafe/table identity, plus quick actions for
  * calling a waiter and jumping to this table's orders. Gains a hairline once scrolled.
  */
-export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions = true }) {
+export default function CustomerTopBar({ backTo, backLabel, showActions = true }) {
   const { cafe, table, openOrderSessions, assistanceByType } = useCustomerSession();
+  const t = useT();
   const [scrolled, setScrolled] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
 
@@ -22,7 +26,7 @@ export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions
   }, []);
 
   const cafeName = cafe?.name || 'CafeFlow';
-  const tableText = table?.number ? `Table ${table.number}` : null;
+  const tableText = table?.number ? t('common.table', { n: table.number }) : null;
   const openCount = openOrderSessions?.length || 0;
   const hasPendingAssistance = Object.values(assistanceByType || {}).some(
     (s) => s === 'pending' || s === 'submitting'
@@ -41,24 +45,28 @@ export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions
             className="group inline-flex items-center gap-1 -ml-2 pl-1 pr-3 py-2 rounded-full font-sans font-medium text-[14px] text-text hover:bg-secondary transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <ChevronLeft className="w-5 h-5 transition-transform group-hover:-translate-x-0.5" />
-            {backLabel}
+            {backLabel || t('common.back')}
           </Link>
         ) : (
-          <div className="min-w-0 flex flex-col">
-            <span className="font-display font-semibold text-[18px] leading-[24px] text-text truncate">
-              {cafeName}
-            </span>
-            {tableText && (
-              <span className="font-sans text-[12px] leading-[16px] text-muted">
-                {tableText}
-                {table?.area ? ` · ${table.area}` : ''}
+          <div className="min-w-0 flex items-center gap-2.5">
+            <CafeLogo cafe={cafe} size={38} />
+            <div className="min-w-0 flex flex-col">
+              <span className="font-display font-semibold text-[18px] leading-[24px] text-text truncate">
+                {cafeName}
               </span>
-            )}
+              {tableText && (
+                <span className="font-sans text-[12px] leading-[16px] text-muted truncate">
+                  {tableText}
+                  {table?.area ? ` · ${table.area}` : ''}
+                </span>
+              )}
+            </div>
           </div>
         )}
 
         {showActions && (
           <div className="flex items-center gap-2 shrink-0">
+            {!backTo && <LanguageSwitch />}
             {backTo && tableText && (
               <span className="hidden min-[360px]:inline-flex px-2.5 py-1 rounded-full bg-secondary font-sans font-medium text-[12px] text-primary">
                 {tableText}
@@ -73,7 +81,7 @@ export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions
                 >
                   <Link
                     to="/customer/order-tracking"
-                    aria-label={`Your orders (${openCount} in progress)`}
+                    aria-label={t('assist.yourOrders', { n: openCount })}
                     className="relative w-10 h-10 rounded-full bg-surface shadow-card flex items-center justify-center text-primary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <ReceiptText className="w-[18px] h-[18px]" />
@@ -88,7 +96,7 @@ export default function CustomerTopBar({ backTo, backLabel = 'Back', showActions
               type="button"
               whileTap={{ scale: 0.9 }}
               onClick={() => setSheetOpen(true)}
-              aria-label="Call a waiter"
+              aria-label={t('assist.callAria')}
               className="relative w-10 h-10 rounded-full bg-primary text-surface shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
             >
               {hasPendingAssistance && (

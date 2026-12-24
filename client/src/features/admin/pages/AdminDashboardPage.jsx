@@ -19,6 +19,7 @@ import AdminQrCodesSection from '../components/AdminQrCodesSection';
 import AdminStaffSection from '../components/AdminStaffSection';
 import AdminReportsSection from '../components/AdminReportsSection';
 import AdminSettingsSection from '../components/AdminSettingsSection';
+import AdminOffersSection from '../components/AdminOffersSection';
 import CommandPaletteModal from '../components/CommandPaletteModal';
 import { ADMIN_NAV_ITEMS } from '../data/adminDashboardData';
 
@@ -265,6 +266,8 @@ export default function AdminDashboardPage({ section = 'overview' }) {
             <AdminQrCodesSection realtimeTick={realtimeTick} />
           ) : section === 'staff' ? (
             <AdminStaffSection realtimeTick={realtimeTick} />
+          ) : section === 'offers' ? (
+            <AdminOffersSection realtimeTick={realtimeTick} />
           ) : section === 'reports' ? (
             <AdminReportsSection realtimeTick={realtimeTick} />
           ) : (

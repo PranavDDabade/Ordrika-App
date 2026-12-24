@@ -11,14 +11,16 @@ import MenuImage from '../../../shared/components/MenuImage.jsx';
 import DietMark from '../components/DietMark.jsx';
 import QuantityStepper from '../components/QuantityStepper.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
-const DIET_TEXT = { veg: 'Vegetarian', egg: 'Contains egg', non_veg: 'Non-vegetarian' };
+const DIET_TEXT_KEYS = { veg: 'diet.vegFull', egg: 'diet.eggFull', non_veg: 'diet.nonVegFull' };
 
 function FoodDetailsContent() {
   const { itemId } = useParams();
   const navigate = useNavigate();
   const { qrCredentials, menuItems } = useCustomerSession();
   const { addItem } = useCustomerCart();
+  const t = useT();
 
   const cachedItem = useMemo(
     () => (menuItems || []).find((entry) => entry.id === itemId || entry.slug === itemId) || null,
@@ -54,7 +56,7 @@ function FoodDetailsContent() {
       })
       .catch((err) => {
         if (active && !cachedItem) {
-          setErrorMessage(err?.message || 'This menu item is currently unavailable.');
+          setErrorMessage(err?.message || t('food.notFound'));
         }
       })
       .finally(() => {
@@ -111,12 +113,12 @@ function FoodDetailsContent() {
     return (
       <div className="min-h-dvh w-full bg-background flex justify-center">
         <div className="w-full max-w-[440px] px-5 py-16 flex flex-col items-center text-center gap-3">
-          <h1 className="font-display font-semibold text-[26px] text-text">Dish unavailable</h1>
+          <h1 className="font-display font-semibold text-[26px] text-text">{t('food.dishUnavailable')}</h1>
           <p className="font-sans text-[14px] leading-[22px] text-muted">
-            {errorMessage || 'This item could not be found on the active menu.'}
+            {errorMessage || t('food.notFound')}
           </p>
           <Link to="/customer/menu" className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]">
-            Back to menu
+            {t('common.backToMenu')}
           </Link>
         </div>
       </div>
@@ -140,7 +142,7 @@ function FoodDetailsContent() {
           <div className="absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-text/40 to-transparent" />
           <Link
             to="/customer/menu"
-            aria-label="Back to menu"
+            aria-label={t('common.backToMenu')}
             className="absolute left-4 top-4 w-10 h-10 rounded-full bg-surface/95 text-text shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             <ChevronLeft className="w-5 h-5" />
@@ -158,7 +160,7 @@ function FoodDetailsContent() {
               {item.dietType && (
                 <span className="inline-flex items-center gap-1.5">
                   <DietMark type={item.dietType} size={13} />
-                  {DIET_TEXT[item.dietType]}
+                  {t(DIET_TEXT_KEYS[item.dietType])}
                 </span>
               )}
               {item.dietType && item.categoryName && <span aria-hidden="true">·</span>}
@@ -177,7 +179,13 @@ function FoodDetailsContent() {
 
           {isSoldOut && (
             <motion.p variants={listItem} className="rounded-md bg-warning px-4 py-3 font-sans text-[13px] font-semibold text-danger">
-              Sold out right now — check back a little later.
+              {t('food.soldOutNote')}
+            </motion.p>
+          )}
+
+          {!isSoldOut && item.lowStock && (
+            <motion.p variants={listItem} className="self-start rounded-full bg-warning px-3 py-1 font-sans text-[12px] font-semibold text-danger">
+              {t('food.fewLeft', { n: item.lowStock })}
             </motion.p>
           )}
 
@@ -197,10 +205,10 @@ function FoodDetailsContent() {
           )}
 
           {item.addOns?.length > 0 && (
-            <motion.section variants={listItem} className="flex flex-col gap-2" aria-label="Make it yours">
+            <motion.section variants={listItem} className="flex flex-col gap-2" aria-label={t('food.makeItYours')}>
               <div className="flex items-baseline justify-between">
-                <h2 className="font-display font-semibold text-[18px] text-text">Make it yours</h2>
-                <span className="font-sans text-[12px] text-muted">Optional</span>
+                <h2 className="font-display font-semibold text-[18px] text-text">{t('food.makeItYours')}</h2>
+                <span className="font-sans text-[12px] text-muted">{t('common.optional')}</span>
               </div>
               <div className="bg-surface rounded-lg shadow-card divide-y divide-border overflow-hidden">
                 {item.addOns.map((addOn) => {
@@ -234,7 +242,7 @@ function FoodDetailsContent() {
 
           <motion.div variants={listItem} className="flex flex-col gap-2">
             <label htmlFor="special-instructions" className="font-display font-semibold text-[18px] text-text">
-              Note for the kitchen
+              {t('food.kitchenNote')}
             </label>
             <textarea
               id="special-instructions"
@@ -243,7 +251,7 @@ function FoodDetailsContent() {
               disabled={isSoldOut}
               value={specialInstructions}
               onChange={(e) => setSpecialInstructions(e.target.value)}
-              placeholder="e.g. No chilli, extra hot, allergy info…"
+              placeholder={t('food.kitchenNotePlaceholder')}
               className="w-full bg-surface rounded-lg shadow-card p-4 font-sans text-[14px] leading-[21px] text-text placeholder:text-muted resize-none focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
             />
             <span className="self-end font-sans text-[11px] text-muted tabular">{specialInstructions.length}/250</span>
@@ -265,8 +273,7 @@ function FoodDetailsContent() {
               disabled={isSoldOut}
               onClick={handleAddToCart}
               whileTap={{ scale: 0.98 }}
-              animate={addedFeedback ? { backgroundColor: '#2F7D32' } : { backgroundColor: '#3B2A20' }}
-              className="flex-1 h-12 rounded-full text-surface font-sans font-semibold text-[14px] px-5 flex items-center justify-between gap-3 shadow-lift disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
+              className={`flex-1 h-12 rounded-full transition-colors duration-300 ${addedFeedback ? 'bg-success' : 'bg-primary'} text-surface font-sans font-semibold text-[14px] px-5 flex items-center justify-between gap-3 shadow-lift disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2`}
             >
               <AnimatePresence mode="wait" initial={false}>
                 <motion.span
@@ -277,7 +284,7 @@ function FoodDetailsContent() {
                   className="inline-flex items-center gap-1.5"
                 >
                   {addedFeedback && <Check className="w-4 h-4" strokeWidth={3} />}
-                  {isSoldOut ? 'Sold out' : addedFeedback ? 'Added!' : 'Add to cart'}
+                  {isSoldOut ? t('food.soldOut') : addedFeedback ? t('food.added') : t('food.addToCart')}
                 </motion.span>
               </AnimatePresence>
               <span className="tabular">{formatPaise(totalLinePaise)}</span>

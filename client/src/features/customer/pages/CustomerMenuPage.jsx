@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
-import { AlertCircle, ChevronRight, SearchX, X } from 'lucide-react';
+import { AlertCircle, ChevronRight, SearchX, TicketPercent, X } from 'lucide-react';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import MenuSearch from '../components/MenuSearch.jsx';
 import CategoryBadges from '../components/CategoryBadges.jsx';
@@ -15,24 +15,25 @@ import { stageIndexFor, ORDER_STAGES } from '../components/OrderProgress.jsx';
 import { pageVariants } from '../components/motion.js';
 import { isOrderTerminal, useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import { useCustomerCart } from '../data/CustomerCartContext';
+import { useT } from '../../../i18n/I18nProvider.jsx';
+import { formatPaise } from '../../../utils/currency.js';
 
 const POPULAR_TAB_ID = '__popular__';
 const ALL_TAB_ID = '__all__';
 
-function greetingForNow() {
+function greetingKey() {
   const h = new Date().getHours();
-  if (h < 12) return 'Good morning';
-  if (h < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (h < 12) return 'menu.morning';
+  if (h < 17) return 'menu.afternoon';
+  return 'menu.evening';
 }
 
-function orderStatusLabel(order) {
-  if (!order) return 'Received';
-  if (order.status === 'rejected') return 'Rejected';
-  if (order.status === 'cancelled') return 'Cancelled';
-  if (order.status === 'completed') return 'Completed';
-  if (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid') return 'Awaiting payment';
-  return ORDER_STAGES[Math.max(0, stageIndexFor(order.status))]?.label || 'Received';
+function orderStatusLabel(order, t) {
+  if (!order) return t('stage.new');
+  if (['rejected', 'cancelled', 'completed'].includes(order.status)) return t(`stage.${order.status}`);
+  if (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid') return t('status.awaitingPayment');
+  const stage = ORDER_STAGES[Math.max(0, stageIndexFor(order.status))];
+  return t(`stage.${stage?.key || 'new'}`);
 }
 
 function MenuContent() {
@@ -48,7 +49,9 @@ function MenuContent() {
     orderSessions,
     focusOrder,
     clearOrderSession,
+    offers,
   } = useCustomerSession();
+  const t = useT();
 
   const { cartItems, quantityByItemId, totalItems, totalPaise, cartReviewNotice, addItem, decrementLine, dismissCartReviewNotice } =
     useCustomerCart();
@@ -60,11 +63,11 @@ function MenuContent() {
   const hasDietInfo = useMemo(() => menuItems.some((item) => item.dietType), [menuItems]);
 
   const categoryTabs = useMemo(() => {
-    const tabs = [{ id: ALL_TAB_ID, name: 'All' }];
-    if (hasPopular) tabs.push({ id: POPULAR_TAB_ID, name: 'Popular' });
+    const tabs = [{ id: ALL_TAB_ID, name: t('menu.all') }];
+    if (hasPopular) tabs.push({ id: POPULAR_TAB_ID, name: t('menu.popular') });
     for (const cat of menuCategories) tabs.push({ id: cat.id, name: cat.name });
     return tabs;
-  }, [hasPopular, menuCategories]);
+  }, [hasPopular, menuCategories, t]);
 
   const [activeCategory, setActiveCategory] = useState(ALL_TAB_ID);
 
@@ -110,7 +113,7 @@ function MenuContent() {
   const isClosed = cafe?.openState?.canOrder === false;
   const waitMinutes = isClosed ? null : cafe?.estimatedWaitMinutes;
   const visibleOrders = orderSessions.slice(0, 3);
-  const activeTabName = categoryTabs.find((t) => t.id === activeCategory)?.name || 'All';
+  const activeTabName = categoryTabs.find((tab) => tab.id === activeCategory)?.name || t('menu.all');
 
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
@@ -124,9 +127,9 @@ function MenuContent() {
           className="flex-1 px-5 pb-4 flex flex-col gap-4"
         >
           <div className="flex flex-col gap-0.5 pt-1">
-            <p className="font-sans text-[13px] text-muted">{greetingForNow()} 👋</p>
+            <p className="font-sans text-[13px] text-muted">{t(greetingKey())} 👋</p>
             <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">
-              What sounds good?
+              {t('menu.headline')}
             </h1>
           </div>
 
@@ -163,13 +166,13 @@ function MenuContent() {
                       className="flex-1 min-w-0 flex flex-col focus:outline-none"
                     >
                       <span className={`font-sans font-semibold text-[13px] ${declined ? 'text-danger' : 'text-primary'}`}>
-                        Order #{session.orderNumber} · {orderStatusLabel(order)}
+                        {t('common.order', { n: session.orderNumber })} · {orderStatusLabel(order, t)}
                       </span>
                       {declined && order?.statusReason ? (
                         <span className="font-sans text-[12px] text-muted truncate">{order.statusReason}</span>
                       ) : (
                         <span className="font-sans text-[12px] text-muted">
-                          {declined ? 'Tap for details' : done ? 'Tap to view receipt' : 'Tap to track live'}
+                          {declined ? t('menu.tapDetails') : done ? t('menu.tapReceipt') : t('menu.tapTrack')}
                         </span>
                       )}
                     </Link>
@@ -196,14 +199,44 @@ function MenuContent() {
           {isClosed && (
             <div className="w-full rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text">
               {cafe.openState.acceptingOrders === false
-                ? 'Ordering is paused by the cafe for a moment.'
-                : 'The cafe is closed right now. You can browse the menu, but orders are not accepted.'}
+                ? t('menu.pausedOrdering')
+                : t('menu.closedBrowse')}
+            </div>
+          )}
+
+          {offers?.length > 0 && (
+            <div className="-mx-5 px-5 overflow-x-auto scrollbar-none" aria-label={t('menu.offers')}>
+              <div className="flex gap-2.5 w-max">
+                {offers.map((offer, idx) => (
+                  <motion.div
+                    key={offer.code}
+                    initial={{ opacity: 0, x: 16 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    transition={{ delay: 0.05 * idx }}
+                    className="w-[230px] rounded-lg bg-surface shadow-card px-3.5 py-3 flex items-start gap-3 border border-dashed border-mocha/50"
+                  >
+                    <span className="w-9 h-9 shrink-0 rounded-full bg-secondary text-primary flex items-center justify-center">
+                      <TicketPercent className="w-[18px] h-[18px]" />
+                    </span>
+                    <div className="min-w-0 flex flex-col">
+                      <span className="font-sans font-semibold text-[14px] leading-[19px] text-text">{offer.label}</span>
+                      <span className="font-sans text-[12px] leading-[17px] text-muted truncate">
+                        {offer.description ||
+                          (offer.minOrderPaise > 0 ? t('menu.offerMin', { amount: formatPaise(offer.minOrderPaise) }) : '')}
+                      </span>
+                      <span className="mt-1 self-start px-2 py-0.5 rounded-sm bg-background font-sans font-semibold text-[11px] tracking-[0.06em] text-mocha-deep">
+                        {t('menu.useCode', { code: offer.code })}
+                      </span>
+                    </div>
+                  </motion.div>
+                ))}
+              </div>
             </div>
           )}
 
           {waitMinutes > 0 && (
             <p className="font-sans text-[12px] leading-[18px] text-muted -mt-1">
-              Orders are usually ready in about {waitMinutes} min right now.
+              {t('wait.usual', { n: waitMinutes })}
             </p>
           )}
 
@@ -211,9 +244,9 @@ function MenuContent() {
             <div className="w-full rounded-lg bg-warning px-4 py-3 flex items-start gap-2 font-sans text-[13px] leading-[19px] text-text">
               <span className="flex-1">{cartReviewNotice}</span>
               <Link to="/customer/cart" className="font-semibold text-primary underline shrink-0">
-                Review
+                {t('menu.review')}
               </Link>
-              <button type="button" onClick={dismissCartReviewNotice} aria-label="Dismiss notice" className="text-muted">
+              <button type="button" onClick={dismissCartReviewNotice} aria-label={t('common.dismiss')} className="text-muted">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -243,7 +276,7 @@ function MenuContent() {
                         <motion.span layoutId="diet-pill" className="absolute inset-0 rounded-full bg-secondary" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />
                       )}
                       {f.id !== 'all' && <DietMark type={f.id} size={12} className="relative" />}
-                      <span className="relative">{f.label}</span>
+                      <span className="relative">{t(f.labelKey)}</span>
                     </button>
                   );
                 })}
@@ -255,11 +288,11 @@ function MenuContent() {
 
           <div className="flex items-baseline justify-between pt-1">
             <h2 className="font-display font-semibold text-[20px] leading-[26px] text-text">
-              {searchQuery ? 'Search results' : activeTabName === 'All' ? 'Made for your table' : activeTabName}
+              {searchQuery ? t('menu.searchResults') : activeCategory === ALL_TAB_ID ? t('menu.madeForTable') : activeTabName}
             </h2>
             {!menuLoading && (
               <span className="font-sans text-[12px] text-muted tabular">
-                {filteredItems.length} {filteredItems.length === 1 ? 'dish' : 'dishes'}
+                {filteredItems.length === 1 ? t('menu.dish') : t('menu.dishes', { n: filteredItems.length })}
               </span>
             )}
           </div>
@@ -280,14 +313,14 @@ function MenuContent() {
               </div>
             ) : menuError && menuItems.length === 0 ? (
               <div className="w-full bg-warning rounded-lg p-5 flex flex-col items-start gap-2">
-                <p className="font-sans font-semibold text-[15px] text-text">We couldn’t load the menu</p>
+                <p className="font-sans font-semibold text-[15px] text-text">{t('menu.loadFailed')}</p>
                 <p className="font-sans text-[13px] leading-[20px] text-muted">{menuError}</p>
                 <button
                   type="button"
                   onClick={() => refreshMenu()}
                   className="mt-1 h-10 px-5 rounded-full bg-primary text-surface font-sans font-semibold text-[13px]"
                 >
-                  Try again
+                  {t('common.tryAgain')}
                 </button>
               </div>
             ) : (
@@ -312,10 +345,10 @@ function MenuContent() {
                     className="w-full bg-surface rounded-lg p-8 text-center flex flex-col items-center gap-2 shadow-card"
                   >
                     <SearchX className="w-8 h-8 text-mocha" />
-                    <p className="font-sans font-semibold text-[15px] text-text">Nothing matches that</p>
-                    <p className="font-sans text-[13px] text-muted">{searchQuery.trim()
-                        ? 'We searched the whole menu. Try another word or diet filter.'
-                        : 'Try another category or diet filter.'}</p>
+                    <p className="font-sans font-semibold text-[15px] text-text">{t('menu.noMatch')}</p>
+                    <p className="font-sans text-[13px] text-muted">
+                      {searchQuery.trim() ? t('menu.noMatchSearch') : t('menu.noMatchHint')}
+                    </p>
                   </motion.div>
                 )}
               </AnimatePresence>

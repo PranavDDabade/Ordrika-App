@@ -17,6 +17,16 @@ export const API_BASE_URL = normalizeBaseUrl(
   import.meta.env?.VITE_API_HOST
 );
 
+/** Origin of the API server (API_BASE_URL without the trailing /api). */
+export const API_ORIGIN = API_BASE_URL.replace(/\/api$/, '');
+
+/** Turns a server path such as /api/assets/<id> into an absolute URL. */
+export function resolveServerAssetUrl(path) {
+  if (!path || typeof path !== 'string') return '';
+  if (/^https?:\/\//i.test(path) || path.startsWith('data:') || path.startsWith('blob:')) return path;
+  return path.startsWith('/api/') ? `${API_ORIGIN}${path}` : path;
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, data = null, isNetworkError = false } = {}) {
     super(message);
@@ -106,8 +116,9 @@ async function request(
     ...headers,
   };
 
+  const isBinary = typeof Blob !== 'undefined' && body instanceof Blob;
   if (body !== undefined && !(body instanceof FormData)) {
-    requestHeaders['Content-Type'] = 'application/json';
+    requestHeaders['Content-Type'] = isBinary ? body.type || 'application/octet-stream' : 'application/json';
   }
 
   const activeToken = token !== undefined ? token : auth ? tokenProvider() : null;
@@ -123,7 +134,7 @@ async function request(
       body:
         body === undefined
           ? undefined
-          : body instanceof FormData
+          : body instanceof FormData || isBinary
             ? body
             : JSON.stringify(body),
       signal,

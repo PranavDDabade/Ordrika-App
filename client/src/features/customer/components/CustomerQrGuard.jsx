@@ -5,9 +5,11 @@ import { QrCode, ReceiptText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerShell from './CustomerShell.jsx';
 import SteamingCup from './SteamingCup.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 export default function CustomerQrGuard({ children }) {
   const { qrStatus, qrError, revalidateQrSession, orderSessions } = useCustomerSession();
+  const t = useT();
   const [isSlow, setIsSlow] = useState(false);
 
   // A sleeping server can take a while to wake up, so say so instead of looking stuck
@@ -31,12 +33,10 @@ export default function CustomerQrGuard({ children }) {
           </div>
           <div className="flex flex-col gap-1">
             <h1 className="font-display font-semibold text-[26px] leading-[32px] text-text">
-              Setting your table…
+              {t('qr.loadingTitle')}
             </h1>
             <p className="font-sans text-[14px] leading-[22px] text-muted">
-              {isSlow
-                ? 'The menu is starting up. This can take up to a minute the first time…'
-                : 'Fetching today’s menu, fresh from the kitchen.'}
+              {isSlow ? t('qr.loadingSlow') : t('qr.loadingBody')}
             </p>
           </div>
           <div className="w-full flex flex-col gap-3 mt-4" aria-hidden="true">
@@ -61,21 +61,21 @@ export default function CustomerQrGuard({ children }) {
 
   const title =
     qrStatus === 'missing'
-      ? 'Scan your table QR'
+      ? t('qr.scanTitle')
       : isOffline
-        ? 'Connection unavailable'
+        ? t('qr.offline')
         : qrStatus === 'suspended'
-          ? 'Cafe unavailable'
+          ? t('qr.suspended')
           : qrStatus === 'revoked'
-            ? 'QR code updated'
+            ? t('qr.revoked')
             : qrStatus === 'table_mismatch'
-              ? 'Table mismatch'
-              : 'Invalid QR code';
+              ? t('qr.mismatch')
+              : t('qr.invalid');
 
   const message =
     qrStatus === 'missing'
-      ? 'Point your phone camera at the QR code on your table to see the menu and order.'
-      : qrError || 'Please scan the QR code on your table to start ordering.';
+      ? t('qr.scanBody')
+      : qrError || t('qr.fallback');
 
   const Icon = isOffline ? RefreshCw : isSuspendedOrRevoked ? ShieldAlert : QrCode;
 
@@ -115,7 +115,7 @@ export default function CustomerQrGuard({ children }) {
             className="h-12 px-6 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
           >
             <RefreshCw className="w-4 h-4" />
-            Try again
+            {t('common.tryAgain')}
           </motion.button>
         )}
         {orderSessions.length > 0 && (
@@ -124,7 +124,7 @@ export default function CustomerQrGuard({ children }) {
             className="h-12 px-6 rounded-full bg-secondary text-primary font-sans font-semibold text-[14px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
           >
             <ReceiptText className="w-4 h-4" />
-            Track your recent order
+            {t('qr.trackRecent')}
           </Link>
         )}
       </div>

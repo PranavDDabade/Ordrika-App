@@ -89,6 +89,16 @@ export function validateEnv() {
   const razorpayConfigured = !isPlaceholder(razorpayKeyId) && !isPlaceholder(razorpayKeySecret);
   const razorpayWebhookConfigured = !isPlaceholder(razorpayWebhookSecret);
 
+  // Optional: WhatsApp / SMS order updates and loyalty codes via Twilio
+  const twilioAccountSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const twilioAuthToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const twilioSmsFrom = (process.env.TWILIO_SMS_FROM || '').trim();
+  const twilioWhatsappFrom = (process.env.TWILIO_WHATSAPP_FROM || '').trim();
+  const twilioConfigured = !isPlaceholder(twilioAccountSid) && !isPlaceholder(twilioAuthToken);
+
+  // Public URL of the customer app, used in links inside WhatsApp/SMS messages
+  const publicAppUrl = (process.env.PUBLIC_APP_URL || corsOrigins[0] || '').trim().replace(/\/+$/, '');
+
   return {
     nodeEnv,
     port,
@@ -104,6 +114,12 @@ export function validateEnv() {
     unpaidOrderTtlMinutes,
     razorpayConfigured,
     razorpayWebhookConfigured,
+    twilioAccountSid: twilioConfigured ? twilioAccountSid : '',
+    twilioAuthToken: twilioConfigured ? twilioAuthToken : '',
+    twilioSmsFrom,
+    twilioWhatsappFrom,
+    twilioConfigured,
+    publicAppUrl,
   };
 }
 

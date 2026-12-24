@@ -367,3 +367,48 @@ export async function updateAdminTaxSettings(taxRateBps) {
   const res = await apiClient.patch('/admin/settings/tax', { taxRateBps });
   return res?.data?.settings || null;
 }
+
+// ─── BRANDING, LOYALTY, GUEST MESSAGES ────────────────────────────────────────
+
+/** body: { themeId?, customColors?: { primary, accent }, logoAssetId?, defaultLanguage? } → branding */
+export async function updateAdminBranding(body) {
+  const res = await apiClient.patch('/admin/settings/branding', body);
+  return res?.data?.branding || null;
+}
+
+export async function updateAdminLoyaltySettings(body) {
+  const res = await apiClient.patch('/admin/settings/loyalty', body);
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminNotificationSettings(body) {
+  const res = await apiClient.patch('/admin/settings/notifications', body);
+  return res?.data?.settings || null;
+}
+
+export async function getAdminLoyaltyMembers({ limit } = {}) {
+  const res = await apiClient.get(`/admin/loyalty/members${buildQuery({ limit })}`);
+  return res?.data || { total: 0, members: [] };
+}
+
+// ─── COUPONS ──────────────────────────────────────────────────────────────────
+
+export async function getAdminCoupons() {
+  const res = await apiClient.get('/admin/coupons');
+  return res?.data?.coupons || [];
+}
+
+export async function createAdminCoupon(payload) {
+  const res = await apiClient.post('/admin/coupons', payload);
+  return res?.data?.coupon || null;
+}
+
+export async function updateAdminCoupon(couponId, payload) {
+  const res = await apiClient.patch(`/admin/coupons/${encodeURIComponent(couponId)}`, payload);
+  return res?.data?.coupon || null;
+}
+
+export async function deleteAdminCoupon(couponId) {
+  const res = await apiClient.delete(`/admin/coupons/${encodeURIComponent(couponId)}`);
+  return res?.data || null;
+}

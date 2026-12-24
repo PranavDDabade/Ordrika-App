@@ -33,9 +33,11 @@ const MINUTE = 60 * 1000;
 
 // ---- Fake Razorpay -------------------------------------------------------
 const rzp = { payments: new Map(), refunds: [], offline: false, refundMode: 'processed', seq: 1 };
+// Unique per run, so ids never collide with payments an earlier run left in the database
+const RUN = Date.now().toString(36);
 const gateway = {
   async createOrder({ amount, currency }) {
-    return { id: `order_x${rzp.seq++}`, amount, currency };
+    return { id: `order_x${RUN}_${rzp.seq++}`, amount, currency };
   },
   async fetchPayment(id) {
     if (rzp.offline) throw new Error('offline');
@@ -65,7 +67,7 @@ const gateway = {
 const gatewayOptions = { razorpayGateway: gateway, razorpayConfig: CONFIG };
 
 function payAtRazorpay(razorpayOrderId, status = 'captured', amount = 10000) {
-  const id = `pay_x${rzp.seq++}`;
+  const id = `pay_x${RUN}_${rzp.seq++}`;
   rzp.payments.set(id, {
     id,
     order_id: razorpayOrderId,
@@ -85,6 +87,7 @@ let cafe;
 let item;
 let waiterToken;
 let ownerToken;
+let kitchenToken;
 let tableSeq = 0;
 
 async function api(path, { method = 'GET', body, token } = {}) {
@@ -226,10 +229,59 @@ before(async () => {
   };
   waiterToken = await login('waiter');
   ownerToken = await login('owner');
+  kitchenToken = await login('kitchen');
+});
+
+test('kitchen rejecting a paid order as out of stock refunds it and sells the dish out', async () => {
+  const order = await placeOnline();
+  const paymentId = payAtRazorpay(order.rzpOrderId);
+  const verify = await order.act('/payment/verify', verifyBody(order.rzpOrderId, paymentId));
+  assert.equal(verify.status, 200, JSON.stringify(verify.body));
+  const refundsBefore = rzp.refunds.length;
+
+  const rejected = await api(`/api/kitchen/orders/${order.number}/reject`, {
+    method: 'PATCH',
+    token: kitchenToken,
+    body: { reason: 'out_of_stock', outOfStockItemIds: [String(item._id)] },
+  });
+  assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  assert.equal(rzp.refunds.length, refundsBefore + 1, 'the online payment is refunded');
+  assert.equal((await order.db()).paymentStatus, 'Refunded');
+  assert.deepEqual((await order.track()).body.data.order.rejection.outOfStockItems, ['Toast']);
+  assert.equal((await MenuItem.findById(item._id)).availability, 'Sold out');
+
+  await MenuItem.updateOne({ _id: item._id }, { $set: { availability: 'Available', soldOutReason: '' } });
+});
+
+test('a customer cancel gives counted portions back', async () => {
+  await MenuItem.updateOne({ _id: item._id }, { $set: { stockQuantity: 3 } });
+  const { qrToken } = await newTable();
+  const order = await place(qrToken);
+  assert.equal((await MenuItem.findById(item._id)).stockQuantity, 2);
+
+  const cancelled = await order.act('/cancel');
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body));
+  assert.equal((await MenuItem.findById(item._id)).stockQuantity, 3);
+
+  await MenuItem.updateOne({ _id: item._id }, { $set: { stockQuantity: null } });
 });
 
 after(async () => {
   if (server) await new Promise((resolve) => server.close(resolve));
+  // Remove this run's data: other suites (platform revenue) add up every payment in the database
+  if (cafe) {
+    const cafeId = cafe._id;
+    await Promise.all([
+      Payment.deleteMany({ cafeId }),
+      Order.deleteMany({ cafeId }),
+      AssistanceRequest.deleteMany({ cafeId }),
+      Table.deleteMany({ cafeId }),
+      MenuItem.deleteMany({ cafeId }),
+      Category.deleteMany({ cafeId }),
+      User.deleteMany({ cafeId }),
+    ]);
+    await Cafe.deleteOne({ _id: cafeId });
+  }
   await disconnectDB();
 });
 

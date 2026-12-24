@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock3,
   CreditCard,
   Lock,
+  MessageCircle,
   Receipt,
   RefreshCw,
+  Smartphone,
   Store,
 } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
@@ -26,6 +29,8 @@ import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import OrderActions from '../components/OrderActions.jsx';
+import { CouponBox, LoyaltyBox, isValidMobile } from '../components/CheckoutExtras.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -56,7 +61,9 @@ function CheckoutContent() {
     orderSessions,
     setActiveOrderSession,
     updateActiveOrderSnapshot,
+    offers,
   } = useCustomerSession();
+  const t = useT();
 
   const {
     cartItems,
@@ -87,6 +94,32 @@ function CheckoutContent() {
   const paymentMethod = payAfterMeal ? 'pay_at_counter' : chosenPaymentMethod;
   const [noteText, setNoteText] = useState('');
   const [hasAllergy, setHasAllergy] = useState(false);
+  const [phone, setPhone] = useState('');
+  const [notifyChannel, setNotifyChannel] = useState('');
+  const [coupon, setCoupon] = useState(null);
+  const [redemption, setRedemption] = useState(null);
+
+  const messaging = cafe?.messaging || {};
+  const messagingChannels = ['whatsapp', 'sms'].filter((c) => messaging[c]);
+  const loyalty = cafe?.loyalty?.enabled ? cafe.loyalty : null;
+
+  // Estimated bill: coupon first, then points (1 point = ₹1), tax on what is left — same order as the server
+  const couponDiscountPaise = Math.min(coupon?.discountPaise || 0, subtotalPaise);
+  const afterCouponPaise = subtotalPaise - couponDiscountPaise;
+  const maxPointsNow = loyalty ? Math.floor((afterCouponPaise * (loyalty.maxRedeemPercent || 0)) / 100 / 100) : 0;
+  const redeemPoints = redemption ? Math.min(redemption.points, maxPointsNow) : 0;
+  const pointsDiscountPaise = redeemPoints * 100;
+  const taxablePaise = afterCouponPaise - pointsDiscountPaise;
+  const estTaxPaise = coupon || redeemPoints ? Math.round((taxablePaise * taxRateBps) / 10000) : taxPaise;
+  const estTotalPaise = coupon || redeemPoints ? taxablePaise + estTaxPaise : totalPaise;
+  const earnPoints = loyalty ? Math.floor((estTotalPaise / 100) * ((loyalty.pointsPer100Rupees || 0) / 100)) : 0;
+
+  useEffect(() => {
+    // A coupon added after points were chosen can lower the cap — drop points that no longer fit
+    if (redemption && loyalty && redemption.points > maxPointsNow) {
+      setRedemption(maxPointsNow >= (loyalty.minRedeemPoints || 1) ? { ...redemption, points: maxPointsNow } : null);
+    }
+  }, [maxPointsNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
@@ -113,12 +146,12 @@ function CheckoutContent() {
   );
   const isOrderingClosed = cafe?.openState?.canOrder === false;
 
-  const tableUpper = table?.number ? `TABLE ${table.number}` : 'TABLE';
-  const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'Your table');
+  const tableLabel =
+    table?.label || (table?.number ? t('common.table', { n: table.number }) : t('checkout.yourTable'));
 
   /** Asks the server what really happened when the browser did not get a clear answer. */
   const settleUnclearPayment = async (orderCtx, fallbackMessage) => {
-    setPaymentNotice('Checking your payment…');
+    setPaymentNotice(t('pay.checking'));
     const result = await customerService.refreshOrderPayment(orderCtx).catch(() => null);
     setPaymentNotice('');
     if (result?.order) updateActiveOrderSnapshot(result.order);
@@ -126,7 +159,7 @@ function CheckoutContent() {
       navigate('/customer/order-confirmation', { replace: true });
     } else if (result?.paymentState === 'processing') {
       setErrorMessage(
-        'Your payment is still being confirmed. Please do not pay again. Tap "I have already paid" in a minute.'
+        t('pay.stillConfirmingTap')
       );
     } else {
       setErrorMessage(fallbackMessage);
@@ -135,7 +168,7 @@ function CheckoutContent() {
 
   const runRazorpayFlow = async (orderCtx) => {
     setErrorMessage('');
-    setPaymentNotice('Initializing secure Razorpay checkout…');
+    setPaymentNotice(t('pay.starting'));
 
     let checkoutPayload;
     try {
@@ -153,12 +186,12 @@ function CheckoutContent() {
       setPaymentNotice('');
       setErrorMessage(
         err?.message ||
-          'Unable to start Razorpay payment right now. Your order was saved — please retry payment or track your order.'
+          t('pay.startFailed')
       );
       return;
     }
 
-    setPaymentNotice('Complete your payment in the Razorpay window…');
+    setPaymentNotice(t('pay.complete'));
 
     let rzpResponse;
     try {
@@ -174,13 +207,13 @@ function CheckoutContent() {
       await settleUnclearPayment(
         orderCtx,
         modalErr?.code === 'MODAL_DISMISSED'
-          ? `Order #${orderCtx.orderNumber} is saved but not paid. Pay now, or choose another option below.`
-          : modalErr?.message || 'The payment did not go through. You can try again below.'
+          ? t('pay.savedNotPaid', { n: orderCtx.orderNumber })
+          : modalErr?.message || t('pay.didNotGoThrough')
       );
       return;
     }
 
-    setPaymentNotice('Verifying payment with CafeFlow…');
+    setPaymentNotice(t('pay.verifying'));
     try {
       await paymentService.verifyRazorpayPayment({
         cafeSlug: orderCtx.cafeSlug,
@@ -212,7 +245,7 @@ function CheckoutContent() {
       await settleUnclearPayment(
         orderCtx,
         verifyErr?.message ||
-          'We could not confirm your payment yet. Please do not pay again. Check again in a minute.'
+          t('pay.notConfirmed')
       );
     }
   };
@@ -235,12 +268,12 @@ function CheckoutContent() {
     }
 
     if (cartItems.length === 0) {
-      setErrorMessage('Your cart is empty. Add items before checking out.');
+      setErrorMessage(t('checkout.errEmpty'));
       return;
     }
 
     if (hasUnavailableItems) {
-      setErrorMessage('Some items in your cart are unavailable. Please review your cart first.');
+      setErrorMessage(t('checkout.errUnavailable'));
       return;
     }
 
@@ -255,25 +288,31 @@ function CheckoutContent() {
 
     if (requireCustomerDetails) {
       if (!trimmedName) {
-        rejectDetails('Please enter your name to place this order.');
+        rejectDetails(t('checkout.errName'));
         return;
       }
       if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        rejectDetails('Please enter a valid email address.');
+        rejectDetails(t('checkout.errEmail'));
         return;
       }
     } else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      rejectDetails('Please enter a valid email address or leave it blank.');
+      rejectDetails(t('checkout.errEmailOptional'));
+      return;
+    }
+
+    const trimmedPhone = phone.trim();
+    if ((trimmedPhone || notifyChannel) && !isValidMobile(trimmedPhone)) {
+      setErrorMessage(t('checkout.errPhone'));
       return;
     }
 
     if (isOrderingClosed) {
-      setErrorMessage('The cafe is not taking orders right now.');
+      setErrorMessage(t('checkout.closedCartSaved'));
       return;
     }
 
     if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) {
-      setErrorMessage('Missing table QR session. Please scan your table QR code again.');
+      setErrorMessage(t('checkout.errQr'));
       return;
     }
 
@@ -295,6 +334,11 @@ function CheckoutContent() {
         customerEmail: trimmedEmail || undefined,
         hasAllergy,
         noteText: noteText.trim() || undefined,
+        customerPhone: trimmedPhone || undefined,
+        notifyChannel: trimmedPhone && notifyChannel ? notifyChannel : undefined,
+        couponCode: coupon?.code || undefined,
+        loyaltyPoints: redeemPoints || undefined,
+        loyaltyToken: redeemPoints ? redemption.token : undefined,
         items: cartItems.map((entry) => ({
           menuItemId: entry.itemId,
           quantity: entry.quantity,
@@ -329,7 +373,7 @@ function CheckoutContent() {
 
       await runRazorpayFlow(createdSession);
     } catch (err) {
-      setErrorMessage(err?.message || 'Unable to submit your order right now. Please try again.');
+      setErrorMessage(err?.message || t('checkout.submitFailed'));
     } finally {
       setIsSubmitting(false);
     }
@@ -337,24 +381,32 @@ function CheckoutContent() {
 
   if (!pendingOrder && cartItems.length === 0) {
     return (
-      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />}>
+      <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />}>
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-16">
-          <h1 className="font-display font-semibold text-[26px] text-text">Nothing to check out</h1>
-          <p className="font-sans text-[14px] text-muted">Add a few items from the menu first.</p>
+          <h1 className="font-display font-semibold text-[26px] text-text">{t('checkout.nothing')}</h1>
+          <p className="font-sans text-[14px] text-muted">{t('checkout.nothingHint')}</p>
           <Link
             to="/customer/menu"
             className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]"
           >
-            Browse the menu
+            {t('common.browseMenu')}
           </Link>
         </div>
       </CustomerShell>
     );
   }
 
-  const displayedTotalPaise = pendingOrder ? pendingOrder.order?.totalPaise || 0 : totalPaise;
+  const displayedTotalPaise = pendingOrder ? pendingOrder.order?.totalPaise || 0 : estTotalPaise;
   const displayedSubtotalPaise = pendingOrder ? pendingOrder.order?.subtotalPaise || 0 : subtotalPaise;
-  const displayedTaxPaise = pendingOrder ? pendingOrder.order?.taxPaise || 0 : taxPaise;
+  const displayedTaxPaise = pendingOrder ? pendingOrder.order?.taxPaise || 0 : estTaxPaise;
+  const displayedCoupon = pendingOrder
+    ? pendingOrder.order?.couponCode
+      ? { code: pendingOrder.order.couponCode, discountPaise: pendingOrder.order.discountPaise || 0 }
+      : null
+    : coupon && couponDiscountPaise > 0
+      ? { code: coupon.code, discountPaise: couponDiscountPaise }
+      : null;
+  const displayedPoints = pendingOrder ? pendingOrder.order?.loyaltyPointsRedeemed || 0 : redeemPoints;
 
   const inputClass =
     'w-full bg-transparent font-sans text-[15px] leading-[22px] text-text placeholder:text-muted/70 focus:outline-none';
@@ -365,14 +417,14 @@ function CheckoutContent() {
     {
       id: 'razorpay',
       Icon: CreditCard,
-      title: 'Pay online',
-      hint: 'UPI, cards, netbanking & wallets via Razorpay',
+      title: t('checkout.payOnline'),
+      hint: t('checkout.payOnlineHint'),
     },
     {
       id: 'pay_at_counter',
       Icon: Store,
-      title: 'Pay at counter',
-      hint: 'Settle up when you’re done',
+      title: t('checkout.payCounter'),
+      hint: t('checkout.payCounterHint'),
     },
   ];
 
@@ -388,23 +440,28 @@ function CheckoutContent() {
         {isSubmitting ? (
           <>
             <RefreshCw className="w-4 h-4 animate-spin" />
-            Processing…
+            {t('checkout.processing')}
           </>
         ) : pendingOrder ? (
-          `Pay now · ${formatPaise(displayedTotalPaise)}`
+          t('checkout.retryPay', { amount: formatPaise(displayedTotalPaise) })
+        ) : isOrderingClosed ? (
+          <>
+            <Clock3 className="w-4 h-4" />
+            {t('welcome.closed')}
+          </>
         ) : payAfterMeal ? (
-          `Send to kitchen · ${formatPaise(displayedTotalPaise)}`
+          t('checkout.sendToKitchen', { amount: formatPaise(displayedTotalPaise) })
         ) : paymentMethod === 'pay_at_counter' ? (
-          `Place order · ${formatPaise(displayedTotalPaise)}`
+          t('checkout.placeOrder', { amount: formatPaise(displayedTotalPaise) })
         ) : (
           <>
             <Lock className="w-4 h-4" />
-            {`Pay ${formatPaise(displayedTotalPaise)}`}
+            {t('checkout.pay', { amount: formatPaise(displayedTotalPaise) })}
           </>
         )}
       </motion.button>
       <p className="text-center font-sans text-[11px] text-muted">
-        Final totals are confirmed by the cafe. By ordering you agree to the cafe’s terms.
+        {t('checkout.terms')}
       </p>
     </div>
   );
@@ -414,7 +471,7 @@ function CheckoutContent() {
       header={
         <CustomerTopBar
           backTo={pendingOrder ? '/customer/order-tracking' : '/customer/cart'}
-          backLabel={pendingOrder ? 'Tracking' : 'Cart'}
+          backLabel={pendingOrder ? t('common.tracking') : t('common.cart')}
         />
       }
       footer={footer}
@@ -422,12 +479,19 @@ function CheckoutContent() {
       <form id="checkout-form" onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
         <div className="flex flex-col gap-0.5">
           <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">
-            {pendingOrder ? `Pay for #${pendingOrder.orderNumber}` : 'Checkout'}
+            {pendingOrder ? t('checkout.payFor', { n: pendingOrder.orderNumber }) : t('checkout.title')}
           </h1>
           <p className="font-sans text-[13px] text-muted">
-            {pendingOrder
-              ? `${tableLabel} · Order #${pendingOrder.orderNumber}`
-              : `${tableLabel} · ${totalItems} ${totalItems === 1 ? 'item' : 'items'}`}
+            {[
+              tableLabel,
+              pendingOrder
+                ? t('common.order', { n: pendingOrder.orderNumber })
+                : totalItems === 1
+                  ? t('common.item')
+                  : t('common.items', { n: totalItems }),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
           </p>
         </div>
 
@@ -440,7 +504,7 @@ function CheckoutContent() {
               exit={{ opacity: 0, height: 0 }}
               className="rounded-lg bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
             >
-              The cafe is not taking orders right now. Your cart is saved.
+              {t('checkout.closedCartSaved')}
             </motion.p>
           )}
           {cartReviewNotice && !pendingOrder && (
@@ -468,7 +532,7 @@ function CheckoutContent() {
                 <p className="font-sans text-[13px] leading-[19px] text-danger">{errorMessage}</p>
                 {pendingOrder && (
                   <Link to="/customer/order-tracking" className="font-sans font-semibold text-[12px] text-primary underline w-fit">
-                    Go to live order tracking
+                    {t('checkout.goTracking')}
                   </Link>
                 )}
               </div>
@@ -492,10 +556,10 @@ function CheckoutContent() {
           <section className="rounded-lg bg-secondary p-4 flex flex-col gap-1.5">
             <div className="flex items-center gap-2 text-primary font-sans font-semibold text-[15px]">
               <CheckCircle2 className="w-4 h-4" />
-              <span>Order #{pendingOrder.orderNumber} saved</span>
+              <span>{t('checkout.saved', { n: pendingOrder.orderNumber })}</span>
             </div>
             <p className="font-sans text-[13px] leading-[19px] text-primary/90">
-              Complete the payment to send this order to the kitchen.
+              {t('checkout.completePayment')}
             </p>
           </section>
         ) : null}
@@ -509,11 +573,11 @@ function CheckoutContent() {
 
         {!pendingOrder && (
           <>
-            <section className="flex flex-col gap-2.5" aria-label="Your details">
+            <section className="flex flex-col gap-2.5" aria-label={t('checkout.details')}>
               <div className="flex items-baseline justify-between">
-                <h2 className="font-display font-semibold text-[18px] text-text">Your details</h2>
+                <h2 className="font-display font-semibold text-[18px] text-text">{t('checkout.details')}</h2>
                 {!requireCustomerDetails && isEditingDetails && (
-                  <span className="font-sans text-[12px] text-muted">Optional</span>
+                  <span className="font-sans text-[12px] text-muted">{t('common.optional')}</span>
                 )}
               </div>
               {!isEditingDetails ? (
@@ -550,21 +614,21 @@ function CheckoutContent() {
               ) : (
                 <>
               <label className={fieldClass}>
-                <span className="font-sans text-[12px] text-muted">Name{requireCustomerDetails ? ' *' : ''}</span>
+                <span className="font-sans text-[12px] text-muted">{t('checkout.name')}{requireCustomerDetails ? ' *' : ''}</span>
                 <input
                   type="text"
                   autoComplete="name"
                   required={requireCustomerDetails}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Guest"
+                  placeholder={t('checkout.guest')}
                   disabled={isSubmitting}
                   className={inputClass}
                 />
               </label>
               <label className={fieldClass}>
                 <span className="font-sans text-[12px] text-muted">
-                  Email{requireCustomerDetails ? ' *' : ''}
+                  {t('checkout.email')}{requireCustomerDetails ? ' *' : ''}
                 </span>
                 <input
                   type="email"
@@ -579,9 +643,59 @@ function CheckoutContent() {
                 />
               </label>
               <p className="font-sans text-[11px] leading-[16px] text-muted px-1">
-                Saved on this phone so you don’t have to type it again next time.
+                {t('checkout.savedOnPhone')}
               </p>
                 </>
+              )}
+              {(loyalty || messagingChannels.length > 0) && (
+                <label className={fieldClass}>
+                  <span className="font-sans text-[12px] text-muted">
+                    {t('checkout.mobile')} · {t('checkout.mobileHint')}
+                  </span>
+                  <input
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="98765 43210"
+                    disabled={isSubmitting}
+                    className={inputClass}
+                  />
+                </label>
+              )}
+              {messagingChannels.length > 0 && (
+                <div className="flex flex-col gap-2" role="radiogroup" aria-label={t('checkout.updates')}>
+                  <span className="font-sans text-[12px] text-muted px-1">{t('checkout.updates')}</span>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: '', label: t('checkout.updatesOff'), Icon: null },
+                      ...messagingChannels.map((c) => ({
+                        id: c,
+                        label: c === 'whatsapp' ? 'WhatsApp' : 'SMS',
+                        Icon: c === 'whatsapp' ? MessageCircle : Smartphone,
+                      })),
+                    ].map(({ id, label, Icon }) => {
+                      const active = notifyChannel === id;
+                      return (
+                        <button
+                          key={id || 'none'}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          disabled={isSubmitting}
+                          onClick={() => setNotifyChannel(id)}
+                          className={`h-10 px-4 rounded-full inline-flex items-center gap-1.5 font-sans font-semibold text-[13px] transition-colors ${
+                            active ? 'bg-primary text-surface' : 'bg-surface text-text shadow-card hover:bg-secondary'
+                          }`}
+                        >
+                          {Icon && <Icon className="w-4 h-4" />}
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
               <motion.label
                 whileTap={{ scale: 0.99 }}
@@ -598,17 +712,16 @@ function CheckoutContent() {
                 />
                 <span className="flex flex-col gap-0.5">
                   <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
-                    Someone has a food allergy
+                    {t('checkout.allergyTitle')}
                   </span>
                   <span className="font-sans text-[12px] leading-[18px] text-muted">
-                    We will highlight it for the kitchen. For a severe allergy, please also tell a
-                    staff member.
+                    {t('checkout.allergyBody')}
                   </span>
                 </span>
               </motion.label>
               <label className={fieldClass}>
                 <span className="font-sans text-[12px] text-muted">
-                  {hasAllergy ? 'Allergy details' : 'Note for the whole order'}
+                  {hasAllergy ? t('checkout.allergyDetails') : t('checkout.orderNote')}
                 </span>
                 <input
                   type="text"
@@ -616,7 +729,7 @@ function CheckoutContent() {
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}
                   placeholder={
-                    hasAllergy ? 'What are you allergic to?' : 'Celebration, timing, anything else…'
+                    hasAllergy ? t('checkout.allergyPlaceholder') : t('checkout.orderNotePlaceholder')
                   }
                   disabled={isSubmitting}
                   className={inputClass}
@@ -624,9 +737,35 @@ function CheckoutContent() {
               </label>
             </section>
 
+            <CouponBox
+              cafeSlug={qrCredentials?.cafeSlug}
+              subtotalPaise={subtotalPaise}
+              applied={coupon}
+              onApply={setCoupon}
+              onRemove={() => setCoupon(null)}
+              disabled={isSubmitting}
+              offers={offers || []}
+            />
+
+            {loyalty && (
+              <LoyaltyBox
+                cafeSlug={qrCredentials?.cafeSlug}
+                loyalty={loyalty}
+                phone={phone}
+                onPhoneChange={setPhone}
+                payablePaise={afterCouponPaise}
+                earnPoints={earnPoints}
+                redemption={redeemPoints ? { ...redemption, points: redeemPoints } : null}
+                onRedeem={setRedemption}
+                onClearRedeem={() => setRedemption(null)}
+                messaging={messaging}
+                disabled={isSubmitting}
+              />
+            )}
+
             {payAfterMeal ? (
               <section
-                aria-label="Payment"
+                aria-label={t('checkout.payment')}
                 className="w-full rounded-lg bg-secondary p-4 flex items-start gap-3"
               >
                 <span className="w-10 h-10 shrink-0 rounded-full bg-primary text-surface flex items-center justify-center">
@@ -634,17 +773,16 @@ function CheckoutContent() {
                 </span>
                 <span className="flex flex-col gap-0.5">
                   <span className="font-sans font-semibold text-[14px] leading-[20px] text-primary">
-                    Pay once, after your meal
+                    {t('checkout.payAfterTitle')}
                   </span>
                   <span className="font-sans text-[12px] leading-[18px] text-primary/80">
-                    Order as many times as you like. Everything goes on one bill for your table,
-                    which you settle at the counter or with your waiter.
+                    {t('checkout.payAfterBody')}
                   </span>
                 </span>
               </section>
             ) : (
-            <section className="flex flex-col gap-2.5" aria-label="Payment method" role="radiogroup">
-              <h2 className="font-display font-semibold text-[18px] text-text">Payment</h2>
+            <section className="flex flex-col gap-2.5" aria-label={t('checkout.payment')} role="radiogroup">
+              <h2 className="font-display font-semibold text-[18px] text-text">{t('checkout.payment')}</h2>
               {paymentOptions.map(({ id, Icon, title, hint }) => {
                 const active = paymentMethod === id;
                 return (
@@ -696,18 +834,30 @@ function CheckoutContent() {
           </>
         )}
 
-        <section aria-label="Bill summary" className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
+        <section aria-label={t('bill.totalToPay')} className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
           <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-            <span>Item total</span>
+            <span>{t('bill.itemTotal')}</span>
             <span className="text-text tabular">{formatPaise(displayedSubtotalPaise)}</span>
           </div>
+          {displayedCoupon && (
+            <div className="flex items-center justify-between font-sans text-[13px] text-success">
+              <span>{t('bill.coupon', { code: displayedCoupon.code })}</span>
+              <span className="tabular">−{formatPaise(displayedCoupon.discountPaise)}</span>
+            </div>
+          )}
+          {displayedPoints > 0 && (
+            <div className="flex items-center justify-between font-sans text-[13px] text-success">
+              <span>{t('bill.points', { n: displayedPoints })}</span>
+              <span className="tabular">−{formatPaise(displayedPoints * 100)}</span>
+            </div>
+          )}
           <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-            <span>{taxRateBps > 0 ? `Taxes (${formatTaxRateLabel(taxRateBps)})` : 'Taxes'}</span>
+            <span>{taxRateBps > 0 ? t('bill.taxesRate', { rate: formatTaxRateLabel(taxRateBps) }) : t('bill.taxes')}</span>
             <span className="text-text tabular">{formatPaise(displayedTaxPaise)}</span>
           </div>
           <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
             <span className="font-sans font-semibold text-[15px] text-text">
-              {payAfterMeal && !pendingOrder ? 'Added to your bill' : 'Total to pay'}
+              {payAfterMeal && !pendingOrder ? t('bill.addedToBill') : t('bill.totalToPay')}
             </span>
             <span className="font-display font-semibold text-[20px] text-text tabular">
               {formatPaise(displayedTotalPaise)}

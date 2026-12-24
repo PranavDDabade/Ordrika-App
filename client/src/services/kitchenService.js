@@ -49,9 +49,14 @@ export function normalizeKitchenOrder(order) {
       id: `${order.orderNumber}-${idx}`,
       quantity: item.quantity,
       name: item.name,
+      menuItemId: item.menuItemId || null,
       selectedAddOns: Array.isArray(item.selectedAddOns) ? item.selectedAddOns : [],
       specialInstructions: item.specialInstructions || '',
     })),
+    createdAt: order.createdAt || order.receivedAt || null,
+    customerName: order.customerName || order.customerDetails?.name || '',
+    rejection: order.rejection || null,
+    statusReason: order.statusReason || '',
     noteTag: order.noteTag || (order.noteText ? 'NOTE' : null),
     noteText: order.noteText || order.customerNote || '',
     paymentMethod: order.paymentMethod,
@@ -123,4 +128,33 @@ export async function updateKitchenOrderStatus(orderNumber, status) {
     previousStatus: res?.data?.previousStatus || null,
     newStatus: res?.data?.newStatus || status,
   };
+}
+
+// ─── Rejection & stock ────────────────────────────────────────────────────────
+
+export const KITCHEN_REJECTION_OPTIONS = Object.freeze([
+  { id: 'out_of_stock', label: 'Item out of stock', hint: 'Marks the chosen items Sold out on the menu' },
+  { id: 'kitchen_busy', label: 'Kitchen too busy', hint: 'Guest is asked to try again a little later' },
+  { id: 'closing', label: 'Kitchen closing', hint: 'Last orders have passed' },
+  { id: 'other', label: 'Other reason', hint: 'Add a short note for the guest' },
+]);
+
+/** body: { reason, outOfStockItemIds?: string[], note?: string } */
+export async function rejectKitchenOrder(orderNumber, body) {
+  const res = await apiClient.patch(
+    `/kitchen/orders/${encodeURIComponent(String(orderNumber || '').trim())}/reject`,
+    body
+  );
+  return normalizeKitchenOrder(res?.data?.order);
+}
+
+export async function getKitchenMenu() {
+  const res = await apiClient.get('/kitchen/menu');
+  return res?.data || { categories: [], items: [] };
+}
+
+/** body: { availability?: 'Available'|'Sold out', stockQuantity?: number|null } */
+export async function updateKitchenMenuStock(itemId, body) {
+  const res = await apiClient.patch(`/kitchen/menu/${encodeURIComponent(itemId)}/stock`, body);
+  return res?.data?.item || null;
 }

@@ -14,6 +14,7 @@ import { Subscription } from '../models/Subscription.js';
 import { Invoice } from '../models/Invoice.js';
 import { SecurityEvent } from '../models/SecurityEvent.js';
 import { Counter } from '../models/Counter.js';
+import { Coupon } from '../models/Coupon.js';
 
 // Development-only demo password (overridable via SEED_DEMO_PASSWORD)
 const DEV_DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
@@ -93,6 +94,9 @@ async function seed() {
           title: 'Your morning, made better.',
           subtitle: 'Coffee + any toast · save 15%',
         },
+        // Demo extras: loyalty on, WhatsApp updates on (logged to the console until Twilio is set up)
+        loyalty: { enabled: true, pointsPer100Rupees: 50, minRedeemPoints: 5, maxRedeemPercent: 50 },
+        notifications: { whatsappEnabled: true, smsEnabled: false },
       },
     },
     { new: true, upsert: true, runValidators: true }
@@ -211,6 +215,8 @@ async function seed() {
       dietType: 'veg',
       badges: [{ label: 'Dairy-free', tone: 'secondary' }],
       addOns: [],
+      // Demo: a counted item so guests see "Only 4 left" and the kitchen Stock tab has data
+      stockQuantity: 4,
     },
     {
       slug: 'green-goddess-bowl',
@@ -249,6 +255,8 @@ async function seed() {
       { cafeId: cafe._id, slug: spec.slug },
       {
         $set: {
+          stockQuantity: null,
+          soldOutReason: '',
           ...rest,
           cafeId: cafe._id,
           categoryId: categoriesBySlug[categorySlug]._id,
@@ -258,6 +266,26 @@ async function seed() {
     );
     itemsBySlug[spec.slug] = item;
   }
+
+  // 5b. Demo coupon shown to guests on the menu
+  await Coupon.findOneAndUpdate(
+    { cafeId: cafe._id, code: 'WELCOME10' },
+    {
+      $set: {
+        cafeId: cafe._id,
+        code: 'WELCOME10',
+        description: 'First visit treat',
+        type: 'percent',
+        value: 1000,
+        maxDiscountPaise: 500,
+        minOrderPaise: 1500,
+        active: true,
+        showToGuests: true,
+      },
+      $setOnInsert: { usedCount: 0 },
+    },
+    { upsert: true, runValidators: true }
+  );
 
   // 6. Demo Users (development-only synthetic credentials)
   const devPasswordHash = await User.hashPassword(DEV_DEMO_PASSWORD);

@@ -6,9 +6,15 @@ import { Counter } from '../models/Counter.js';
 import { Table } from '../models/Table.js';
 import { AssistanceRequest } from '../models/AssistanceRequest.js';
 import { encryptTrackingToken, decryptTrackingToken } from '../utils/tokenCrypto.js';
-import { mentionsAllergy } from '../utils/allergy.js';
 import { getCafeOpenState, resolveCafeBySlug } from './qrService.js';
-import { emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
+import { consumeCouponUse, resolveApplicableCoupon } from './couponService.js';
+import { getLoyaltyConfig, maxRedeemablePoints, verifyLoyaltyToken } from './loyaltyService.js';
+import { normalizePhone } from './notificationService.js';
+import { LoyaltyAccount } from '../models/LoyaltyAccount.js';
+import { notifyOrderReceived } from './orderSideEffectsService.js';
+import { mentionsAllergy } from '../utils/allergy.js';
+import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
+import { formatRejection } from '../utils/formatRejection.js';
 
 export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', 'razorpay']);
 
@@ -36,7 +42,8 @@ export const TERMINAL_ORDER_STATUSES = Object.freeze(['completed', 'cancelled', 
 export const ALLOWED_ORDER_TRANSITIONS = Object.freeze({
   new: ['accepted', 'rejected', 'cancelled'],
   accepted: ['preparing', 'rejected', 'cancelled'],
-  preparing: ['ready', 'cancelled'],
+  // Kitchen may still reject while cooking (e.g. an ingredient turns out to be finished)
+  preparing: ['ready', 'rejected', 'cancelled'],
   ready: ['served'],
   served: ['completed'],
   completed: [],
@@ -187,6 +194,11 @@ export function formatPublicOrderSummary(order, cafe) {
       lineTotalPaise: item.lineTotalPaise,
     })),
     subtotalPaise: order.subtotalPaise,
+    couponCode: order.couponCode || '',
+    discountPaise: order.discountPaise || 0,
+    loyaltyPointsRedeemed: order.loyaltyPointsRedeemed || 0,
+    loyaltyDiscountPaise: order.loyaltyDiscountPaise || 0,
+    loyaltyPointsEarned: order.loyaltyPointsEarned ?? null,
     taxPaise: order.taxPaise,
     totalPaise: order.totalPaise,
     paymentMethod: order.paymentMethod,
@@ -194,6 +206,8 @@ export function formatPublicOrderSummary(order, cafe) {
     refundStatus: order.refundStatus || 'none',
     status: order.status,
     statusReason: order.statusReason || '',
+    rejection: formatRejection(order),
+    notifyChannel: order.notifyChannel || null,
     timestampsByStatus: {
       receivedAt: order.timestampsByStatus?.receivedAt || null,
       acceptedAt: order.timestampsByStatus?.acceptedAt || null,
@@ -280,6 +294,31 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   });
 
   const hasAllergy = payload.hasAllergy === true || payload.noteTag === 'ALLERGY';
+  const rawPhone = payload.customerPhone;
+  const customerPhone =
+    rawPhone === undefined || rawPhone === null || String(rawPhone).trim() === ''
+      ? ''
+      : normalizePhone(rawPhone);
+  if (rawPhone && String(rawPhone).trim() && !customerPhone) {
+    throw createOrderError('Enter a valid mobile number (10 digits, or with country code).', 400);
+  }
+  let notifyChannel = null;
+  if (payload.notifyChannel !== undefined && payload.notifyChannel !== null && payload.notifyChannel !== '') {
+    if (!['whatsapp', 'sms'].includes(payload.notifyChannel)) {
+      throw createOrderError('notifyChannel must be "whatsapp" or "sms".', 400);
+    }
+    if (!customerPhone) {
+      throw createOrderError('Add a mobile number to get order updates.', 400);
+    }
+    notifyChannel = payload.notifyChannel;
+  }
+
+  const couponCode = typeof payload.couponCode === 'string' ? payload.couponCode.trim().toUpperCase() : '';
+  const loyaltyPoints =
+    payload.loyaltyPoints === undefined || payload.loyaltyPoints === null ? 0 : Number(payload.loyaltyPoints);
+  if (!Number.isInteger(loyaltyPoints) || loyaltyPoints < 0) {
+    throw createOrderError('loyaltyPoints must be a whole number.', 400);
+  }
   const noteText =
     typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '';
 
@@ -289,7 +328,12 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     customerDetails: {
       name: (rawName || 'Guest').slice(0, 120),
       email: rawEmail.slice(0, 160),
+      phone: customerPhone,
     },
+    notifyChannel,
+    couponCode,
+    loyaltyPoints,
+    loyaltyToken: typeof payload.loyaltyToken === 'string' ? payload.loyaltyToken : '',
     items: normalizedItems,
     hasAllergy,
     noteText,
@@ -456,9 +500,60 @@ export async function createPublicOrder({ cafe, table, payload }) {
   });
 
   const subtotalPaise = itemSnapshots.reduce((sum, item) => sum + item.lineTotalPaise, 0);
+
+  // Coupon (validated again inside the transaction when its use is counted)
+  let coupon = null;
+  let discountPaise = 0;
+  if (input.couponCode) {
+    const resolved = await resolveApplicableCoupon({ cafeId: cafe._id, code: input.couponCode, subtotalPaise });
+    coupon = resolved.coupon;
+    discountPaise = resolved.discountPaise;
+  }
+  const afterCouponPaise = subtotalPaise - discountPaise;
+
+  // Loyalty points (1 point = ₹1), proven by a short-lived token from the OTP check
+  let loyaltyPhone = '';
+  let loyaltyPointsRedeemed = 0;
+  if (input.loyaltyPoints > 0) {
+    const config = getLoyaltyConfig(cafe);
+    if (!config.enabled) throw createOrderError('This cafe does not run a loyalty programme.', 400);
+    loyaltyPhone = verifyLoyaltyToken(input.loyaltyToken, cafe);
+    const account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: loyaltyPhone });
+    const balance = account?.pointsBalance || 0;
+    if (input.loyaltyPoints < config.minRedeemPoints) {
+      throw createOrderError(`Use at least ${config.minRedeemPoints} points at a time.`, 400);
+    }
+    const maxPoints = maxRedeemablePoints(afterCouponPaise, cafe, balance);
+    if (input.loyaltyPoints > maxPoints) {
+      throw createOrderError(`You can use up to ${maxPoints} points on this order.`, 400);
+    }
+    loyaltyPointsRedeemed = input.loyaltyPoints;
+    if (!input.customerDetails.phone) input.customerDetails.phone = loyaltyPhone;
+  }
+  const loyaltyDiscountPaise = loyaltyPointsRedeemed * 100;
+
+  const taxablePaise = afterCouponPaise - loyaltyDiscountPaise;
   const taxRateBps = Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0;
-  const taxPaise = Math.round((subtotalPaise * taxRateBps) / 10000);
-  const totalPaise = subtotalPaise + taxPaise;
+  const taxPaise = Math.round((taxablePaise * taxRateBps) / 10000);
+  const totalPaise = taxablePaise + taxPaise;
+
+  // Units per tracked menu item, taken from stock inside the transaction
+  const qtyByItemId = new Map();
+  for (const snap of itemSnapshots) {
+    const id = snap.menuItemId.toString();
+    qtyByItemId.set(id, (qtyByItemId.get(id) || 0) + snap.quantity);
+  }
+  for (const [id, qty] of qtyByItemId) {
+    const item = itemMap.get(id);
+    if (Number.isInteger(item.stockQuantity) && item.stockQuantity < qty) {
+      throw createOrderError(
+        item.stockQuantity === 0
+          ? `"${item.name}" just sold out.`
+          : `Only ${item.stockQuantity} × "${item.name}" left. Please reduce the quantity.`,
+        409
+      );
+    }
+  }
 
   const { noteTag: derivedNoteTag, noteText: derivedNoteText } = deriveKitchenNote(
     input,
@@ -486,9 +581,46 @@ export async function createPublicOrder({ cafe, table, payload }) {
   const session = await mongoose.startSession();
   let createdOrder = null;
   let updatedTableDoc = null;
+  let soldOutItemIds = [];
 
   try {
     await session.withTransaction(async () => {
+      soldOutItemIds = [];
+      // Take stock for tracked items; auto-mark Sold out when the last unit goes
+      for (const [id, qty] of qtyByItemId) {
+        const item = itemMap.get(id);
+        if (!Number.isInteger(item.stockQuantity)) continue;
+        const taken = await MenuItem.findOneAndUpdate(
+          { _id: item._id, cafeId: cafe._id, stockQuantity: { $gte: qty } },
+          { $inc: { stockQuantity: -qty } },
+          { new: true, session }
+        );
+        if (!taken) {
+          throw createOrderError(`Not enough "${item.name}" left. Please reduce the quantity.`, 409);
+        }
+        if (taken.stockQuantity === 0) {
+          await MenuItem.updateOne(
+            { _id: item._id, stockQuantity: 0 },
+            { $set: { availability: 'Sold out', soldOutReason: 'Stock ran out' } },
+            { session }
+          );
+          soldOutItemIds.push(item._id);
+        }
+      }
+
+      if (coupon) {
+        await consumeCouponUse(coupon, session);
+      }
+
+      if (loyaltyPointsRedeemed > 0) {
+        const spent = await LoyaltyAccount.findOneAndUpdate(
+          { cafeId: cafe._id, phone: loyaltyPhone, pointsBalance: { $gte: loyaltyPointsRedeemed } },
+          { $inc: { pointsBalance: -loyaltyPointsRedeemed } },
+          { new: true, session }
+        );
+        if (!spent) throw createOrderError('Not enough loyalty points.', 409);
+      }
+
       const counterDoc = await Counter.findOneAndUpdate(
         { cafeId: cafe._id, name: 'orderNumber' },
         { $inc: { seq: 1 } },
@@ -505,8 +637,13 @@ export async function createPublicOrder({ cafe, table, payload }) {
             customerDetails: input.customerDetails,
             items: itemSnapshots,
             subtotalPaise,
+            couponCode: coupon ? coupon.code : '',
+            discountPaise,
+            loyaltyPointsRedeemed,
+            loyaltyDiscountPaise,
             taxPaise,
             totalPaise,
+            notifyChannel: input.notifyChannel,
             paymentMethod: input.paymentMethod,
             // Payment is always Pending on order creation; never trust unverified submissions as Paid
             paymentStatus: 'Pending',
@@ -575,6 +712,12 @@ export async function createPublicOrder({ cafe, table, payload }) {
   emitOrderCreated({ cafeId: cafe._id, order: createdOrder });
   if (updatedTableDoc) {
     emitTableStatusUpdated({ cafeId: cafe._id, table: updatedTableDoc });
+  }
+  for (const itemId of soldOutItemIds) {
+    emitMenuUpdated({ cafeId: cafe._id, action: 'availability_updated', item: { _id: itemId, availability: 'Sold out' } });
+  }
+  if (createdOrder.paymentMethod === 'pay_at_counter') {
+    void notifyOrderReceived({ order: createdOrder, cafe });
   }
 
   return {
@@ -658,10 +801,13 @@ export async function getTableBill({ cafe, table }) {
         lineTotalPaise: item.lineTotalPaise,
       })),
       subtotalPaise: order.subtotalPaise,
+      // Coupon and loyalty-points savings, so subtotal - discount + tax = total
+      discountPaise: (order.discountPaise || 0) + (order.loyaltyDiscountPaise || 0),
       taxPaise: order.taxPaise,
       totalPaise: order.totalPaise,
     })),
     subtotalPaise: sum('subtotalPaise'),
+    discountPaise: sum('discountPaise') + sum('loyaltyDiscountPaise'),
     taxPaise: sum('taxPaise'),
     totalPaise: sum('totalPaise'),
   };

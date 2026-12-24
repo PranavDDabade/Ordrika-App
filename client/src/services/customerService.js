@@ -20,6 +20,7 @@ export function normalizePublicMenuItem(item) {
     imageUrl: item.imageUrl || '',
     image: resolveMenuImage(item.imageUrl),
     availability: item.availability || 'Available',
+    lowStock: Number.isInteger(item.lowStock) ? item.lowStock : null,
     isPopular: Boolean(item.isPopular),
     dietType: item.dietType || '',
     badges: Array.isArray(item.badges) ? item.badges : [],
@@ -62,6 +63,7 @@ export async function getPublicMenu({ cafeSlug }) {
   const data = res?.data || {};
   return {
     cafe: data.cafe || null,
+    offers: Array.isArray(data.offers) ? data.offers : [],
     seasonalPromo: data.seasonalPromo || null,
     categories: Array.isArray(data.categories) ? data.categories : [],
     items: Array.isArray(data.items)
@@ -99,6 +101,11 @@ export async function createPublicOrder({
   hasAllergy = false,
   noteText,
   items,
+  customerPhone,
+  notifyChannel,
+  couponCode,
+  loyaltyPoints,
+  loyaltyToken,
 }) {
   const slug = normalizeSlug(cafeSlug);
   const payload = {
@@ -122,6 +129,14 @@ export async function createPublicOrder({
   }
   if (hasAllergy) {
     payload.hasAllergy = true;
+  }
+
+  if (customerPhone && String(customerPhone).trim()) payload.customerPhone = String(customerPhone).trim();
+  if (notifyChannel === 'whatsapp' || notifyChannel === 'sms') payload.notifyChannel = notifyChannel;
+  if (couponCode && String(couponCode).trim()) payload.couponCode = String(couponCode).trim();
+  if (Number.isInteger(loyaltyPoints) && loyaltyPoints > 0 && loyaltyToken) {
+    payload.loyaltyPoints = loyaltyPoints;
+    payload.loyaltyToken = loyaltyToken;
   }
 
   const res = await apiClient.post(`/public/${slug}/orders`, payload, {
@@ -215,4 +230,33 @@ export async function getTableBill({ cafeSlug, qrToken }) {
     },
   });
   return res?.data?.bill || null;
+}
+
+/** Previews a coupon for the current cart subtotal (the order endpoint recalculates it). */
+export async function validateCoupon({ cafeSlug, code, subtotalPaise }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/coupons/validate`,
+    { code, subtotalPaise },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return res?.data || null;
+}
+
+/** Sends a one-time code to the guest's phone so they can spend loyalty points. */
+export async function requestLoyaltyCode({ cafeSlug, phone, channel }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/loyalty/request-code`,
+    { phone, channel },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return res?.data || null;
+}
+
+export async function verifyLoyaltyCode({ cafeSlug, phone, code, payablePaise }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/loyalty/verify`,
+    { phone, code, payablePaise },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return res?.data || null;
 }

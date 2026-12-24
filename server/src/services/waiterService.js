@@ -1,3 +1,4 @@
+import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import mongoose from 'mongoose';
 import { Cafe } from '../models/Cafe.js';
 import { Table } from '../models/Table.js';
@@ -320,6 +321,7 @@ export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, bo
     order: updated,
     previousStatus: 'ready',
   });
+  await afterOrderStatusChange({ order: updated });
 
   return {
     order: formatWaiterOrder(updated),

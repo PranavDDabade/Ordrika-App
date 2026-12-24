@@ -11,6 +11,7 @@ import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import QuantityStepper from '../components/QuantityStepper.jsx';
 import DietMark from '../components/DietMark.jsx';
 import { listItem } from '../components/motion.js';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 function CartContent() {
   const navigate = useNavigate();
@@ -31,8 +32,9 @@ function CartContent() {
     dismissCartReviewNotice,
   } = useCustomerCart();
 
-  const itemWord = totalItems === 1 ? 'item' : 'items';
-  const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'Your table');
+  const t = useT();
+  const itemsText = totalItems === 1 ? t('common.item') : t('common.items', { n: totalItems });
+  const tableLabel = table?.number ? t('common.table', { n: table.number }) : '';
   const isEmpty = cartItems.length === 0;
   const blocked = isEmpty || hasUnavailableItems;
 
@@ -45,7 +47,7 @@ function CartContent() {
       className="group w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-between font-sans font-semibold text-[15px] disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
     >
       <span className="inline-flex items-center gap-2">
-        Checkout
+        {t('cart.checkout')}
         <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-1" />
       </span>
       <span className="tabular">{formatPaise(totalPaise)}</span>
@@ -53,12 +55,12 @@ function CartContent() {
   ) : null;
 
   return (
-    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel="Menu" />} footer={footer}>
+    <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />} footer={footer}>
       <div className="flex items-end justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">Your cart</h1>
+          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">{t('cart.title')}</h1>
           <p className="font-sans text-[13px] text-muted">
-            {tableLabel} · {totalItems} {itemWord}
+            {[tableLabel, itemsText].filter(Boolean).join(' · ')}
           </p>
         </div>
         {!isEmpty && (
@@ -68,14 +70,14 @@ function CartContent() {
             className="mb-1 inline-flex items-center gap-1 px-3 py-1.5 rounded-full font-sans text-[12px] font-medium text-muted hover:bg-secondary hover:text-text transition-colors"
           >
             <Trash2 className="w-3.5 h-3.5" />
-            Clear
+            {t('cart.clear')}
           </button>
         )}
       </div>
 
       {openOrderSessions.length > 0 && !isEmpty && (
         <p className="rounded-lg bg-secondary px-4 py-3 font-sans text-[13px] leading-[19px] text-primary">
-          This will be sent as a new round — your earlier order keeps cooking.
+          {t('cart.newRound')}
         </p>
       )}
 
@@ -89,7 +91,7 @@ function CartContent() {
           >
             <div className="rounded-lg bg-warning px-4 py-3 flex items-start gap-2 font-sans text-[13px] leading-[19px] text-text">
               <span className="flex-1">{cartReviewNotice}</span>
-              <button type="button" onClick={dismissCartReviewNotice} aria-label="Dismiss notice" className="text-muted hover:text-text">
+              <button type="button" onClick={dismissCartReviewNotice} aria-label={t('common.dismiss')} className="text-muted hover:text-text">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -112,16 +114,16 @@ function CartContent() {
           >
             <ShoppingBag className="w-9 h-9" strokeWidth={1.6} />
           </motion.div>
-          <h2 className="font-display font-semibold text-[22px] text-text">Your cart is empty</h2>
+          <h2 className="font-display font-semibold text-[22px] text-text">{t('cart.empty')}</h2>
           <p className="font-sans text-[14px] text-muted max-w-[260px]">
-            Pick a few favourites from the menu and they’ll show up here.
+            {t('cart.emptyHint')}
           </p>
           <button
             type="button"
             onClick={() => navigate('/customer/menu')}
             className="mt-2 h-12 px-6 rounded-full bg-primary text-surface font-sans font-semibold text-[14px]"
           >
-            Browse the menu
+            {t('common.browseMenu')}
           </button>
         </motion.section>
       ) : (
@@ -156,13 +158,13 @@ function CartContent() {
                       </p>
                     )}
                     {!isAvailable && (
-                      <p className="font-sans font-semibold text-[12px] text-danger">Sold out — remove to continue</p>
+                      <p className="font-sans font-semibold text-[12px] text-danger">{t('cart.soldOutRemove')}</p>
                     )}
                     <div className="mt-auto flex items-center justify-between gap-2 pt-1">
                       <div className="flex flex-col">
                         <span className="font-sans font-semibold text-[14px] text-text tabular">{formatPaise(lineTotalPaise)}</span>
                         {quantity > 1 && (
-                          <span className="font-sans text-[11px] text-muted tabular">{formatPaise(unitPricePaise)} each</span>
+                          <span className="font-sans text-[11px] text-muted tabular">{t('common.each', { price: formatPaise(unitPricePaise) })}</span>
                         )}
                       </div>
                       {isAvailable ? (
@@ -181,7 +183,7 @@ function CartContent() {
                           className="h-8 px-3 rounded-full bg-warning text-danger font-sans font-semibold text-[12px] inline-flex items-center gap-1"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          Remove
+                          {t('common.remove')}
                         </button>
                       )}
                     </div>
@@ -196,20 +198,20 @@ function CartContent() {
             className="self-start inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-dashed border-mocha/60 font-sans font-semibold text-[13px] text-mocha-deep hover:bg-secondary transition-colors"
           >
             <Plus className="w-4 h-4" />
-            Add more items
+            {t('cart.addMore')}
           </Link>
 
           <motion.section layout aria-label="Bill summary" className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>Item total</span>
+              <span>{t('bill.itemTotal')}</span>
               <span className="text-text tabular">{formatPaise(subtotalPaise)}</span>
             </div>
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>{taxRateBps > 0 ? `Taxes (${formatTaxRateLabel(taxRateBps)})` : 'Taxes'}</span>
+              <span>{taxRateBps > 0 ? t('bill.taxesRate', { rate: formatTaxRateLabel(taxRateBps) }) : t('bill.taxes')}</span>
               <span className="text-text tabular">{formatPaise(taxPaise)}</span>
             </div>
             <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
-              <span className="font-sans font-semibold text-[15px] text-text">To pay</span>
+              <span className="font-sans font-semibold text-[15px] text-text">{t('bill.toPay')}</span>
               <span className="font-display font-semibold text-[20px] text-text tabular">{formatPaise(totalPaise)}</span>
             </div>
           </motion.section>

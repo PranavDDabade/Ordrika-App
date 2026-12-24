@@ -1,9 +1,11 @@
 import { motion } from 'framer-motion';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import SteamingCup from './SteamingCup.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 export default function SeasonalPromoCard({ promo }) {
   const { seasonalPromo } = useCustomerSession();
+  const t = useT();
   const activePromo = promo || seasonalPromo;
 
   if (!activePromo?.title) {
@@ -28,7 +30,7 @@ export default function SeasonalPromoCard({ promo }) {
       />
       <div className="relative flex-1 min-w-0 flex flex-col gap-1">
         <span className="font-sans font-semibold text-[11px] uppercase tracking-[0.14em] text-secondary/80">
-          Today’s special
+          {t('promo.special')}
         </span>
         <h3 className="font-display font-semibold text-[20px] leading-[26px] text-surface">
           {activePromo.title}

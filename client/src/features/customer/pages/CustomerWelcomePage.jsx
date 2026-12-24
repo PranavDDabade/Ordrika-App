@@ -6,18 +6,21 @@ import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+import CafeLogo from '../components/CafeLogo.jsx';
+import LanguageSwitch from '../components/LanguageSwitch.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 
 function WelcomeContent() {
   const navigate = useNavigate();
   const { cafe, table } = useCustomerSession();
   const [wifiCopied, setWifiCopied] = useState(false);
+  const t = useT();
 
-  const tableLabel = table?.label || (table?.number ? `Table ${table.number}` : 'your table');
+  const tableLabel = table?.number ? t('common.table', { n: table.number }) : t('common.yourTable');
   const openState = cafe?.openState || {};
   const isOpen = openState.isOpen !== false;
-  const statusLabel = isOpen
-    ? openState.openUntilLabel || openState.businessHours?.weekday || 'Open now'
-    : 'Currently closed';
+  const statusLabel = isOpen ? openState.openUntilLabel || t('welcome.openNow') : t('welcome.closed');
+  const hours = openState.businessHours || {};
   const wifiName = cafe?.wifi?.enabled ? cafe.wifi.networkName : null;
 
   const handleCopyWifi = () => {
@@ -44,6 +47,10 @@ function WelcomeContent() {
           <div className="absolute inset-0 bg-gradient-to-b from-primary/30 via-primary/10 to-primary" />
         </motion.div>
 
+        <div className="absolute right-4 top-4 z-10">
+          <LanguageSwitch tone="dark" />
+        </div>
+
         <motion.div
           variants={listContainer}
           initial="initial"
@@ -55,22 +62,24 @@ function WelcomeContent() {
             className="self-start inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface/15 backdrop-blur-md font-sans font-medium text-[12px] text-surface"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-secondary" aria-hidden="true" />
-            You’re at {tableLabel}
+            {t('welcome.youreAt', { table: tableLabel })}
             {table?.area ? ` · ${table.area}` : ''}
           </motion.span>
 
-          <motion.div variants={listItem} className="flex flex-col gap-1">
-            <p className="font-sans font-semibold text-[12px] uppercase tracking-[0.16em] text-secondary/80">
-              Welcome to
-            </p>
-            <h1 className="font-display font-semibold text-[40px] leading-[44px] text-surface">
-              {cafe?.name || 'CafeFlow'}
-            </h1>
+          <motion.div variants={listItem} className="flex items-end gap-3">
+            {cafe?.branding?.logoUrl && <CafeLogo cafe={cafe} size={64} className="shadow-lift" />}
+            <div className="min-w-0 flex flex-col gap-1">
+              <p className="font-sans font-semibold text-[12px] uppercase tracking-[0.16em] text-secondary/80">
+                {t('welcome.welcomeTo')}
+              </p>
+              <h1 className="font-display font-semibold text-[40px] leading-[44px] text-surface">
+                {cafe?.name || 'CafeFlow'}
+              </h1>
+            </div>
           </motion.div>
 
           <motion.p variants={listItem} className="font-sans text-[15px] leading-[23px] text-secondary">
-            {cafe?.welcomeMessage?.subtitle ||
-              'Seasonal plates, thoughtfully brewed coffee, and something sweet. Made fresh, just for you.'}
+            {t('welcome.defaultSubtitle')}
           </motion.p>
 
           <motion.div variants={listItem} className="flex flex-wrap items-center gap-2">
@@ -90,17 +99,23 @@ function WelcomeContent() {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface/10 text-surface font-sans text-[12px] font-medium hover:bg-surface/20 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
               >
                 {wifiCopied ? <Check className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5" />}
-                {wifiCopied ? 'Copied' : wifiName}
+                {wifiCopied ? t('welcome.copied') : wifiName}
               </button>
             )}
           </motion.div>
+
+          {(hours.weekday || hours.weekend) && (
+            <motion.p variants={listItem} className="font-sans text-[12px] text-secondary/80">
+              {t('welcome.hours', { weekday: hours.weekday || '—', weekend: hours.weekend || '—' })}
+            </motion.p>
+          )}
 
           {!isOpen && (
             <motion.p
               variants={listItem}
               className="rounded-md bg-warning px-3 py-2.5 font-sans text-[13px] leading-[19px] text-text"
             >
-              The cafe isn’t taking orders right now, but you can still browse the menu.
+              {t('welcome.closedNote')}
             </motion.p>
           )}
 
@@ -111,12 +126,12 @@ function WelcomeContent() {
             whileTap={{ scale: 0.98 }}
             className="group mt-2 mb-2 h-14 w-full rounded-full bg-secondary text-primary font-sans font-semibold text-[15px] inline-flex items-center justify-center gap-2 shadow-lift focus:outline-none focus-visible:ring-2 focus-visible:ring-surface focus-visible:ring-offset-2 focus-visible:ring-offset-primary"
           >
-            Explore the menu
+            {t('welcome.explore')}
             <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
           </motion.button>
 
           <motion.p variants={listItem} className="text-center font-sans text-[12px] text-secondary/70 pb-2">
-            No app. No waiting. Scan, order, enjoy.
+            {t('welcome.tagline')}
           </motion.p>
         </motion.div>
       </div>

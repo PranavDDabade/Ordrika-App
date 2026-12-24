@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from '
 import { lazy, Suspense } from 'react';
 import { MotionConfig } from 'framer-motion';
 import { AuthProvider } from './context/AuthContext';
+import { I18nProvider } from './i18n/I18nProvider';
 import { CustomerSessionProvider } from './context/CustomerSessionContext';
 import ProtectedRoute from './components/auth/ProtectedRoute';
 import { CustomerCartProvider } from './features/customer/data/CustomerCartContext';
@@ -54,6 +55,7 @@ function RootRoute() {
 export default function App() {
   return (
     <MotionConfig reducedMotion="user">
+    <I18nProvider>
     <BrowserRouter>
       <AuthProvider>
         <CustomerSessionProvider>
@@ -176,6 +178,14 @@ export default function App() {
                 }
               />
               <Route
+                path="/admin/offers"
+                element={
+                  <ProtectedRoute allowedRoles={['owner', 'manager']}>
+                    <AdminDashboardPage section="offers" />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/admin/reports"
                 element={
                   <ProtectedRoute allowedRoles={['owner', 'manager']}>
@@ -242,6 +252,7 @@ export default function App() {
         </CustomerSessionProvider>
       </AuthProvider>
     </BrowserRouter>
+    </I18nProvider>
     </MotionConfig>
   );
 }
