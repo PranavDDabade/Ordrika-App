@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Copy, Hourglass, Loader2, QrCode, Smartphone } from 'lucide-react';
+import { Check, Copy, Download, Hourglass, Loader2, QrCode, Smartphone } from 'lucide-react';
+import { resolveServerAssetUrl } from '../../../services/apiClient.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 import { generateQrDataUrl } from '../../../utils/qrGenerator.js';
@@ -20,33 +21,39 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
   const [reference, setReference] = useState('');
   const [showQr, setShowQr] = useState(false);
   const [qrUrl, setQrUrl] = useState('');
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const link = buildUpiLink({ vpa: upi.vpa, payeeName: upi.payeeName, amountPaise, note });
+  // UPI apps often refuse a QR or link with a filled-in amount to a personal UPI ID ("limit
+  // exceeded"), so the QR leaves the amount out and the guest types it: that always goes through.
+  const plainLink = buildUpiLink({ vpa: upi.vpa, payeeName: upi.payeeName, note });
+  const cafeQrUrl = upi.qrUrl ? resolveServerAssetUrl(upi.qrUrl) : '';
   const status = claim?.status || 'none';
+  const amountText = formatPaise(amountPaise);
 
   useEffect(() => {
-    if (!showQr) return undefined;
+    if (!showQr || cafeQrUrl) return undefined;
     let alive = true;
-    generateQrDataUrl(link, { width: 320, colorDark: '#111111' })
+    generateQrDataUrl(plainLink, { width: 320, colorDark: '#111111' })
       .then((url) => alive && setQrUrl(url))
       .catch(() => alive && setQrUrl(''));
     return () => {
       alive = false;
     };
-  }, [showQr, link]);
+  }, [showQr, plainLink, cafeQrUrl]);
 
-  const copyVpa = async () => {
+  const copy = async (what, text) => {
     try {
-      await navigator.clipboard.writeText(upi.vpa);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
+      await navigator.clipboard.writeText(text);
+      setCopied(what);
+      window.setTimeout(() => setCopied(''), 1500);
     } catch {
-      /* clipboard not available: the ID is shown on screen anyway */
+      /* clipboard not available: the ID and amount are shown on screen anyway */
     }
   };
+  const qrSrc = cafeQrUrl || qrUrl;
 
   const submit = async (event) => {
     event.preventDefault();
@@ -105,11 +112,11 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
         </div>
         <button
           type="button"
-          onClick={copyVpa}
+          onClick={() => copy('vpa', upi.vpa)}
           className="shrink-0 h-9 px-3 rounded-full border border-border font-sans text-[12px] font-semibold text-primary inline-flex items-center gap-1.5 hover:bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         >
-          {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-          {copied ? t('upi.copied') : t('upi.copy')}
+          {copied === 'vpa' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+          {copied === 'vpa' ? t('upi.copied') : t('upi.copy')}
         </button>
       </div>
 
@@ -128,30 +135,72 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
         {t('upi.open', { amount: formatPaise(amountPaise) })}
       </motion.a>
 
-      <div className="flex flex-col items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setShowQr((v) => !v)}
-          aria-expanded={showQr}
-          className="inline-flex items-center gap-1.5 font-sans text-[12px] font-semibold text-primary underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded"
-        >
-          <QrCode className="w-3.5 h-3.5" aria-hidden="true" />
-          {showQr ? t('upi.hideQr') : t('upi.showQr')}
-        </button>
+      <div className="flex flex-col gap-2.5 rounded-md bg-background p-3">
+        <p className="font-sans text-[12px] leading-[17px] text-text">{t('upi.otherWay')}</p>
+        <div className="grid grid-cols-3 gap-1.5">
+          {[
+            {
+              key: 'qr',
+              Icon: QrCode,
+              label: t('upi.scanCafeQr'),
+              onClick: () => setShowQr((v) => !v),
+              active: showQr,
+            },
+            {
+              key: 'vpa',
+              Icon: copied === 'vpa' ? Check : Copy,
+              label: copied === 'vpa' ? t('upi.copied') : t('upi.copy'),
+              onClick: () => copy('vpa', upi.vpa),
+            },
+            {
+              key: 'amount',
+              Icon: copied === 'amount' ? Check : Copy,
+              label: copied === 'amount' ? t('upi.copied') : t('upi.copyAmount', { amount: amountText }),
+              onClick: () => copy('amount', (Math.max(0, amountPaise) / 100).toFixed(2)),
+            },
+          ].map(({ key, Icon, label, onClick, active }) => (
+            <button
+              key={key}
+              type="button"
+              onClick={onClick}
+              aria-expanded={key === 'qr' ? Boolean(active) : undefined}
+              className={`min-h-[52px] rounded-md px-2 py-1.5 flex flex-col items-center justify-center gap-1 font-sans text-[11px] font-semibold leading-[14px] text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                active ? 'bg-primary text-surface' : 'bg-surface text-primary hover:bg-secondary'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
         {showQr && (
           <motion.div
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="flex flex-col items-center gap-1"
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.2 }}
+            className="flex flex-col items-center gap-1.5 pt-1"
           >
-            {qrUrl ? (
-              <img src={qrUrl} alt={t('upi.scan')} className="w-44 h-44 rounded-md bg-white p-2" />
+            {qrSrc ? (
+              <img src={qrSrc} alt={t('upi.scan')} className="w-48 h-48 rounded-md bg-white p-2 object-contain" />
             ) : (
               <Loader2 className="w-6 h-6 animate-spin text-muted" />
             )}
-            <p className="font-sans text-[11px] text-muted text-center">{t('upi.scan')}</p>
+            <p className="font-sans text-[12px] font-semibold text-text text-center">
+              {t('upi.typeAmount', { amount: amountText })}
+            </p>
+            {qrSrc && (
+              <a
+                href={qrSrc}
+                download="upi-qr.png"
+                className="inline-flex items-center gap-1 font-sans text-[11px] font-semibold text-primary underline underline-offset-2"
+              >
+                <Download className="w-3 h-3" aria-hidden="true" />
+                {t('upi.saveQr')}
+              </a>
+            )}
           </motion.div>
         )}
+        <p className="font-sans text-[11px] leading-[16px] text-muted">{t('upi.manualSteps', { amount: amountText })}</p>
       </div>
 
       <form onSubmit={submit} className="flex flex-col gap-2 border-t border-border pt-4" noValidate>

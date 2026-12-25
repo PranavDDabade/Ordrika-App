@@ -88,6 +88,9 @@ const cafeSchema = new Schema(
       enabled: { type: Boolean, default: false },
       vpa: { type: String, trim: true, lowercase: true, default: '' },
       payeeName: { type: String, trim: true, maxlength: 60, default: '' },
+      // The payment QR from the cafe's own UPI app. Guests scan it and type the amount, which
+      // works even where UPI apps refuse links with a filled-in amount ("limit exceeded").
+      qrAssetId: { type: Schema.Types.ObjectId, ref: 'Asset', default: null },
     },
     branding: {
       logoAssetId: { type: Schema.Types.ObjectId, ref: 'Asset', default: null },

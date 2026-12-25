@@ -23,14 +23,14 @@ export function allowedPaymentMethods(cafe) {
   return [online, 'pay_at_counter'];
 }
 
-/** upi:// link that opens the guest's UPI app with the cafe, amount and note filled in. */
+/**
+ * upi:// link that opens the guest's UPI app with the cafe, note and (when given) the amount
+ * filled in. Leave amountPaise out for a QR the guest scans and types the amount into.
+ */
 export function buildUpiLink({ vpa, payeeName, amountPaise, note }) {
-  const params = new URLSearchParams({
-    pa: vpa,
-    pn: (payeeName || '').slice(0, 50),
-    am: (Math.max(0, amountPaise) / 100).toFixed(2),
-    cu: 'INR',
-    tn: (note || '').slice(0, 50),
-  });
+  const params = new URLSearchParams({ pa: vpa, pn: (payeeName || '').slice(0, 50) });
+  if (Number.isInteger(amountPaise)) params.set('am', (Math.max(0, amountPaise) / 100).toFixed(2));
+  params.set('cu', 'INR');
+  if (note) params.set('tn', note.slice(0, 50));
   return `upi://pay?${params.toString().replace(/\+/g, '%20')}`;
 }

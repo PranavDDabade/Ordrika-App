@@ -1,4 +1,5 @@
 import { PAYMENT_METHOD_OPTIONS, UPI_VPA_PATTERN } from '../../utils/paymentOptions.js';
+import { Asset } from '../../models/Asset.js';
 import { Cafe } from '../../models/Cafe.js';
 import { Category } from '../../models/Category.js';
 import { Order } from '../../models/Order.js';
@@ -502,6 +503,7 @@ function formatCafeSettings(cafe) {
       enabled: Boolean(cafe.upi?.enabled),
       vpa: cafe.upi?.vpa || '',
       payeeName: cafe.upi?.payeeName || '',
+      qrUrl: cafe.upi?.qrAssetId ? `/api/assets/${cafe.upi.qrAssetId.toString()}` : '',
     },
     taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
     branding: formatBranding(cafe),
@@ -685,7 +687,7 @@ const ALLOWED_PREFERENCE_KEYS = [
 ];
 
 /** Validates and stores the cafe's own UPI ID for direct guest payments. */
-function applyUpiSettings(cafe, upi) {
+async function applyUpiSettings(cafe, upi) {
   if (!upi || typeof upi !== 'object' || Array.isArray(upi)) {
     throw createAdminError('upi must be an object.', 400);
   }
@@ -709,6 +711,16 @@ function applyUpiSettings(cafe, upi) {
   cafe.upi.enabled = next.enabled;
   cafe.upi.vpa = next.vpa;
   cafe.upi.payeeName = next.payeeName;
+  if (upi.qrAssetId !== undefined) {
+    if (upi.qrAssetId === null || upi.qrAssetId === '') {
+      cafe.upi.qrAssetId = null;
+    } else {
+      const assetId = toObjectId(upi.qrAssetId, 'upi.qrAssetId');
+      const asset = await Asset.findOne({ _id: assetId, cafeId: cafe._id, kind: 'upi_qr' }).select('_id');
+      if (!asset) throw createAdminError('UPI QR image not found. Upload it again.', 400);
+      cafe.upi.qrAssetId = asset._id;
+    }
+  }
   return 1;
 }
 
@@ -742,7 +754,7 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
   }
 
   if (body.upi !== undefined) {
-    updatedCount += applyUpiSettings(cafe, body.upi);
+    updatedCount += await applyUpiSettings(cafe, body.upi);
   }
 
   if (updatedCount === 0) {

@@ -8,6 +8,7 @@ import { createApp } from '../src/app.js';
 import { connectDB, disconnectDB } from '../src/config/db.js';
 import { getEnv } from '../src/config/env.js';
 import { Cafe } from '../src/models/Cafe.js';
+import { Asset } from '../src/models/Asset.js';
 import { MenuItem } from '../src/models/MenuItem.js';
 import { Order } from '../src/models/Order.js';
 import { Table } from '../src/models/Table.js';
@@ -136,12 +137,14 @@ test('1. Owner sets the cafe UPI ID; guests see it only when online payment is a
     enabled: true,
     vpa: 'willowcafe@okaxis',
     payeeName: 'Willow & Oak',
+    qrUrl: '',
   });
 
   const welcome = await api(`/api/public/${SLUG}/welcome`, { qrToken: tables.advance.qrToken });
   assert.deepEqual(welcome.body.data.cafe.orderingPreferences.upi, {
     vpa: 'willowcafe@okaxis',
     payeeName: 'Willow & Oak',
+    qrUrl: '',
   });
 
   await setPreferences({ paymentMethods: 'counter' });
@@ -320,4 +323,35 @@ test('6. Open guest pages hear about new payment settings; UPI replaces the card
   assert.equal(upiDoc.paymentMethod, 'pay_at_counter');
   assert.equal(upiDoc.upi.chosen, true);
   assert.equal(counterDoc.upi.chosen, false);
+});
+
+test('7. The owner can upload the payment QR from their own UPI app; guests get it to scan', async () => {
+  // 1x1 PNG
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  );
+  const upload = await fetch(`${baseUrl}/api/admin/assets?kind=upi_qr`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokens.owner}`, 'Content-Type': 'image/png' },
+    body: png,
+  });
+  assert.equal(upload.status, 201);
+  const { asset } = (await upload.json()).data;
+
+  const logo = await Asset.create({
+    cafeId: cafe._id, kind: 'logo', contentType: 'image/png', size: png.length,
+    sha256: crypto.randomBytes(32).toString('hex'), data: png,
+  });
+  assert.equal((await setPreferences({ upi: { qrAssetId: String(logo._id) } })).status, 400, 'only UPI QR images');
+
+  const saved = await setPreferences({ paymentMethods: 'both', upi: { enabled: true, qrAssetId: asset.id } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.data.settings.upi.qrUrl, `/api/assets/${asset.id}`);
+  const welcome = await api(`/api/public/${SLUG}/welcome`, { qrToken: tables.advance.qrToken });
+  assert.equal(welcome.body.data.cafe.orderingPreferences.upi.qrUrl, `/api/assets/${asset.id}`);
+
+  const cleared = await setPreferences({ upi: { qrAssetId: null } });
+  assert.equal(cleared.body.data.settings.upi.qrUrl, '');
+  await Asset.deleteMany({ _id: { $in: [logo._id, asset.id] } });
 });
