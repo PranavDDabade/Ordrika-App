@@ -89,7 +89,7 @@ function CheckoutContent() {
   const [email, setEmail] = useState(savedGuest.email);
   const hasSavedDetails = Boolean(savedGuest.name || savedGuest.email);
   const [isEditingDetails, setIsEditingDetails] = useState(!hasSavedDetails);
-  const [chosenPaymentMethod, setPaymentMethod] = useState('razorpay');
+  const [chosenPaymentMethod, setPaymentMethod] = useState(null);
   // Pay-after-meal cafes: every order goes on the table's bill, settled once at the end
   const payAfterMeal = cafe?.orderingPreferences?.payBeforeCooking !== true;
   // The owner decides which methods guests may use (Settings → Payments)
@@ -369,11 +369,11 @@ function CheckoutContent() {
 
       // A retry can return an earlier order that was saved with the other payment method
       const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
-      if (needsOnlinePayment && paymentMethod === 'pay_at_counter') {
+      if (needsOnlinePayment && (paymentMethod === 'pay_at_counter' || paymentMethod === 'upi')) {
         const switched = await customerService.switchOrderToCounter(createdSession);
         updateActiveOrderSnapshot(switched.order);
       }
-      if (!needsOnlinePayment || paymentMethod === 'pay_at_counter') {
+      if (!needsOnlinePayment || paymentMethod === 'pay_at_counter' || paymentMethod === 'upi') {
         navigate('/customer/order-confirmation', { replace: true });
         return;
       }
@@ -428,6 +428,12 @@ function CheckoutContent() {
       hint: t('checkout.payOnlineHint'),
     },
     {
+      id: 'upi',
+      Icon: Smartphone,
+      title: t('checkout.payUpi'),
+      hint: t('checkout.payUpiHint'),
+    },
+    {
       id: 'pay_at_counter',
       Icon: Store,
       title: t('checkout.payCounter'),
@@ -460,6 +466,8 @@ function CheckoutContent() {
           t('checkout.sendToKitchen', { amount: formatPaise(displayedTotalPaise) })
         ) : paymentMethod === 'pay_at_counter' ? (
           t('checkout.placeOrder', { amount: formatPaise(displayedTotalPaise) })
+        ) : paymentMethod === 'upi' ? (
+          t('checkout.placeOrderUpi', { amount: formatPaise(displayedTotalPaise) })
         ) : (
           <>
             <Lock className="w-4 h-4" />

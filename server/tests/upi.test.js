@@ -1,0 +1,282 @@
+// Direct UPI payments: the guest pays the cafe's own UPI ID, gives the UPI reference, and staff
+// confirm or reject it. Runs against the seeded demo cafe (npm run seed first) on its own tables.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import http from 'node:http';
+import { after, before, test } from 'node:test';
+import { createApp } from '../src/app.js';
+import { connectDB, disconnectDB } from '../src/config/db.js';
+import { getEnv } from '../src/config/env.js';
+import { Cafe } from '../src/models/Cafe.js';
+import { MenuItem } from '../src/models/MenuItem.js';
+import { Order } from '../src/models/Order.js';
+import { Table } from '../src/models/Table.js';
+import { UpiPayment } from '../src/models/UpiPayment.js';
+import { User } from '../src/models/User.js';
+import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
+import { getAdminRoom, getOrderRoom, getTableRoom, getWaiterRoom } from '../src/socket/socketRooms.js';
+
+const PASSWORD = 'CafeFlowDev!2026';
+const SLUG = 'willow-and-oak';
+const RUN = Date.now().toString().slice(-6);
+const ref = (n) => `${RUN}${String(n).padStart(6, '0')}`; // 12 digits, unique per run
+
+let server;
+let baseUrl;
+let cafe;
+let originalCafe;
+let item;
+const tables = {};
+const tokens = {};
+const emitted = [];
+
+async function api(path, { method = 'GET', body, token, qrToken } = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(qrToken ? { 'x-qr-token': qrToken } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
+}
+
+async function login(email) {
+  const res = await api('/api/auth/login', { method: 'POST', body: { email, password: PASSWORD } });
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  return res.body.data.token;
+}
+
+async function newTable(number) {
+  await Table.deleteOne({ cafeId: cafe._id, number });
+  const qrToken = crypto.randomBytes(24).toString('hex');
+  const table = await Table.create({
+    cafeId: cafe._id,
+    number,
+    seats: 2,
+    area: 'Main floor',
+    status: 'Available',
+    qrTokenHash: Table.hashQrToken(qrToken),
+  });
+  return { table, qrToken };
+}
+
+async function place(tableKey, paymentMethod) {
+  const { table, qrToken } = tables[tableKey];
+  return api(`/api/public/${SLUG}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken,
+      tableNumber: table.number,
+      idempotencyKey: crypto.randomUUID(),
+      paymentMethod,
+      items: [{ menuItemId: String(item._id), quantity: 1 }],
+    },
+  });
+}
+
+async function setPreferences(body) {
+  const res = await api('/api/admin/settings/preferences', { method: 'PATCH', token: tokens.owner, body });
+  return res;
+}
+
+before(async () => {
+  await connectDB(getEnv().mongodbUri);
+  await UpiPayment.createIndexes();
+  cafe = await Cafe.findOne({ slug: SLUG });
+  assert.ok(cafe, 'run npm run seed first');
+  originalCafe = { preferences: { ...cafe.preferences.toObject() }, upi: cafe.upi?.toObject?.() || {} };
+  item = await MenuItem.findOne({ cafeId: cafe._id, availability: { $ne: 'Sold out' } });
+
+  server = http.createServer(createApp({ nodeEnv: 'test' }));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  tokens.owner = await login('owner@willow-demo.local');
+  tokens.waiter = await login('waiter@willow-demo.local');
+
+  tables.advance = await newTable(`8${RUN.slice(-1)}`);
+  tables.end = await newTable(`9${RUN.slice(-1)}`);
+  tables.other = await newTable(`7${RUN.slice(-1)}`);
+
+  setSocketEmitterOverride((room, event, payload) => emitted.push({ room, event, payload }));
+});
+
+after(async () => {
+  setSocketEmitterOverride(null);
+  const tableIds = Object.values(tables).map((t) => t.table._id);
+  await Promise.all([
+    Order.deleteMany({ cafeId: cafe._id, tableId: { $in: tableIds } }),
+    UpiPayment.deleteMany({ cafeId: cafe._id, tableId: { $in: tableIds } }),
+    Table.deleteMany({ _id: { $in: tableIds } }),
+    Cafe.updateOne({ _id: cafe._id }, { $set: originalCafe }),
+  ]);
+  await new Promise((resolve) => server.close(resolve));
+  await disconnectDB();
+});
+
+test('1. Owner sets the cafe UPI ID; guests see it only when online payment is allowed', async () => {
+  assert.equal((await setPreferences({ upi: { enabled: true, vpa: '' } })).status, 400);
+  assert.equal((await setPreferences({ upi: { vpa: 'not a upi id' } })).status, 400);
+
+  const saved = await setPreferences({
+    paymentMethods: 'both',
+    upi: { enabled: true, vpa: ' WillowCafe@OKAXIS ', payeeName: 'Willow & Oak' },
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.data.settings.upi, {
+    enabled: true,
+    vpa: 'willowcafe@okaxis',
+    payeeName: 'Willow & Oak',
+  });
+
+  const welcome = await api(`/api/public/${SLUG}/welcome`, { qrToken: tables.advance.qrToken });
+  assert.deepEqual(welcome.body.data.cafe.orderingPreferences.upi, {
+    vpa: 'willowcafe@okaxis',
+    payeeName: 'Willow & Oak',
+  });
+
+  await setPreferences({ paymentMethods: 'counter' });
+  const counterOnly = await api(`/api/public/${SLUG}/welcome`, { qrToken: tables.advance.qrToken });
+  assert.equal(counterOnly.body.data.cafe.orderingPreferences.upi, null);
+  assert.equal((await place('advance', 'upi')).status, 409);
+});
+
+test('2. Pay in advance by UPI: order goes to the kitchen, staff confirm the payment', async () => {
+  await setPreferences({ payBeforeCooking: true, paymentMethods: 'online' });
+
+  const placed = await place('advance', 'upi');
+  assert.equal(placed.status, 201, JSON.stringify(placed.body));
+  const { order, trackingToken } = placed.body.data;
+  assert.equal(order.paymentMethod, 'pay_at_counter');
+  assert.equal(order.paymentStatus, 'Pending');
+  assert.equal(order.upi.status, 'none');
+
+  const claimPath = `/api/public/${SLUG}/orders/${order.orderNumber}/upi`;
+  assert.equal((await api(claimPath, { method: 'POST', body: { reference: '12345' }, token: trackingToken })).status, 400);
+  assert.equal((await api(claimPath, { method: 'POST', body: { reference: ref(1) } })).status, 401);
+
+  emitted.length = 0;
+  const claim = await api(claimPath, { method: 'POST', body: { reference: ref(1) }, token: trackingToken });
+  assert.equal(claim.status, 200, JSON.stringify(claim.body));
+  assert.equal(claim.body.data.order.upi.status, 'claimed');
+  assert.equal(claim.body.data.upiPayment.amountPaise, order.totalPaise);
+  assert.equal(claim.body.data.upiPayment.vpa, 'willowcafe@okaxis');
+  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getAdminRoom(cafe._id)));
+  await new Promise((r) => setTimeout(r, 100)); // waiter routing looks up the table first
+  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getWaiterRoom(cafe._id)));
+
+  // One open claim at a time
+  const again = await api(claimPath, { method: 'POST', body: { reference: ref(2) }, token: trackingToken });
+  assert.equal(again.status, 409);
+
+  const list = await api('/api/waiter/upi-payments', { token: tokens.waiter });
+  assert.equal(list.status, 200);
+  const pending = list.body.data.upiPayments.find((p) => p.reference === ref(1));
+  assert.ok(pending, 'waiter sees the payment to check');
+  assert.deepEqual(pending.orderNumbers, [order.orderNumber]);
+
+  emitted.length = 0;
+  const confirmed = await api(`/api/waiter/upi-payments/${pending.id}/confirm`, { method: 'POST', token: tokens.waiter });
+  assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+  assert.equal(confirmed.body.data.upiPayment.status, 'confirmed');
+  assert.ok(confirmed.body.data.upiPayment.decidedByName);
+
+  const fresh = await Order.findById(order.id ?? (await Order.findOne({ cafeId: cafe._id, orderNumber: order.orderNumber }))._id);
+  assert.equal(fresh.paymentStatus, 'Paid');
+  assert.ok(fresh.paidAt);
+  assert.equal(fresh.upi.status, 'confirmed');
+  assert.ok(
+    emitted.some((e) => e.event === 'payment:captured' && e.room === getOrderRoom(cafe._id, order.orderNumber))
+  );
+
+  const twice = await api(`/api/waiter/upi-payments/${pending.id}/confirm`, { method: 'POST', token: tokens.waiter });
+  assert.equal(twice.status, 409);
+});
+
+test('3. Pay the table bill by UPI; a rejected payment can be corrected; a reference pays once', async () => {
+  await setPreferences({ payBeforeCooking: false, paymentMethods: 'both' });
+  const { qrToken, table } = tables.end;
+  for (let i = 0; i < 2; i += 1) {
+    assert.equal((await place('end', 'pay_at_counter')).status, 201);
+  }
+
+  const bill = await api(`/api/public/${SLUG}/bill`, { qrToken });
+  assert.equal(bill.body.data.bill.orders.length, 2);
+  assert.equal(bill.body.data.bill.upiPayment, null);
+  const total = bill.body.data.bill.totalPaise;
+
+  // The reference already used in test 2 cannot pay again
+  const reused = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(1) } });
+  assert.equal(reused.status, 409);
+
+  emitted.length = 0;
+  const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(3) } });
+  assert.equal(claim.status, 201, JSON.stringify(claim.body));
+  assert.equal(claim.body.data.upiPayment.amountPaise, total);
+  assert.equal(claim.body.data.upiPayment.scope, 'bill');
+  assert.equal(claim.body.data.bill.upiPayment.status, 'claimed');
+  assert.ok(emitted.some((e) => e.event === 'upi:updated' && e.room === getTableRoom(cafe._id, table.number)));
+
+  const id = claim.body.data.upiPayment.id;
+  const rejected = await api(`/api/admin/upi-payments/${id}/reject`, {
+    method: 'POST',
+    token: tokens.owner,
+    body: { reason: 'Not in our account' },
+  });
+  assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  const afterReject = await api(`/api/public/${SLUG}/bill`, { qrToken });
+  assert.equal(afterReject.body.data.bill.orders.length, 2, 'orders stay unpaid');
+  assert.equal(afterReject.body.data.bill.upiPayment.status, 'rejected');
+  assert.equal(afterReject.body.data.bill.upiPayment.rejectReason, 'Not in our account');
+
+  // The guest fixes a typo: the same reference may be sent again after a rejection
+  const retry = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(3) } });
+  assert.equal(retry.status, 201, JSON.stringify(retry.body));
+  const confirmed = await api(`/api/admin/upi-payments/${retry.body.data.upiPayment.id}/confirm`, {
+    method: 'POST',
+    token: tokens.owner,
+  });
+  assert.equal(confirmed.status, 200);
+
+  const paid = await api(`/api/public/${SLUG}/bill`, { qrToken });
+  assert.equal(paid.body.data.bill.orders.length, 0);
+  const orders = await Order.find({ cafeId: cafe._id, tableId: table._id });
+  assert.ok(orders.every((o) => o.paymentStatus === 'Paid' && o.upi.status === 'confirmed'));
+
+  const history = await api('/api/admin/upi-payments?status=confirmed', { token: tokens.owner });
+  assert.ok(history.body.data.upiPayments.some((p) => p.id === retry.body.data.upiPayment.id));
+});
+
+test('4. Waiters only check payments for their own or unassigned tables', async () => {
+  const { qrToken, table } = tables.other;
+  assert.equal((await place('other', 'pay_at_counter')).status, 201);
+  const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(4) } });
+  assert.equal(claim.status, 201);
+
+  const manager = await User.findOne({ email: 'manager@willow-demo.local' });
+  await Table.updateOne({ _id: table._id }, { $set: { assignedWaiterId: manager._id } });
+
+  const list = await api('/api/waiter/upi-payments', { token: tokens.waiter });
+  assert.ok(!list.body.data.upiPayments.some((p) => p.id === claim.body.data.upiPayment.id));
+  const confirm = await api(`/api/waiter/upi-payments/${claim.body.data.upiPayment.id}/confirm`, {
+    method: 'POST',
+    token: tokens.waiter,
+  });
+  assert.equal(confirm.status, 404);
+
+  // The owner still sees it
+  const adminList = await api('/api/admin/upi-payments', { token: tokens.owner });
+  assert.ok(adminList.body.data.upiPayments.some((p) => p.id === claim.body.data.upiPayment.id));
+});
+
+test('5. UPI turned off: no new claims', async () => {
+  await setPreferences({ upi: { enabled: false } });
+  const { qrToken } = tables.other;
+  await UpiPayment.updateMany({ cafeId: cafe._id, tableId: tables.other.table._id }, { $set: { status: 'rejected', activeReference: null } });
+  await Order.updateMany({ tableId: tables.other.table._id }, { $set: { 'upi.status': 'rejected' } });
+  const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(5) } });
+  assert.equal(claim.status, 409);
+});

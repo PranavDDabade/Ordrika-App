@@ -4,13 +4,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BellRing, Check, CreditCard, Loader2, Receipt, RefreshCw } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import {
+  claimBillUpi,
   getTableBill,
   refreshBillPayment,
   startBillPayment,
   verifyBillPayment,
 } from '../../../services/customerService.js';
 import { openRazorpayCheckout } from '../../../services/paymentService.js';
-import { paymentMethodsSetting } from '../utils/paymentOptions.js';
+import { cafeUpi, paymentMethodsSetting } from '../utils/paymentOptions.js';
+import UpiPayPanel from '../components/UpiPayPanel.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
@@ -35,6 +37,7 @@ function BillContent() {
     socketConnectionState,
     assistanceByType,
     assistanceNotice,
+    lastUpiUpdate,
     requestAssistance,
   } = useCustomerSession();
 
@@ -48,6 +51,9 @@ function BillContent() {
   const methods = paymentMethodsSetting(cafe);
   const onlineAllowed = methods !== 'counter';
   const counterAllowed = methods !== 'online';
+  // The cafe's own UPI ID replaces the platform's Razorpay checkout: money goes straight to the cafe
+  const upi = cafeUpi(cafe);
+  const razorpayOnline = onlineAllowed && !upi;
 
   const loadBill = useCallback(async () => {
     if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) return;
@@ -72,7 +78,7 @@ function BillContent() {
 
   // A payment made just before the page was closed shows up here when the guest comes back
   useEffect(() => {
-    if (!onlineAllowed || !qrCredentials?.qrToken) return;
+    if (!razorpayOnline || !qrCredentials?.qrToken) return;
     refreshBillPayment(qrCredentials)
       .then((result) => {
         if (result?.changed) {
@@ -81,7 +87,19 @@ function BillContent() {
         }
       })
       .catch(() => {});
-  }, [onlineAllowed, qrCredentials]);
+  }, [razorpayOnline, qrCredentials]);
+
+  // Staff checked a UPI payment for this table (or another guest sent one): show the new state
+  useEffect(() => {
+    if (!lastUpiUpdate) return;
+    if (lastUpiUpdate.status === 'confirmed') setPayState('paid');
+    loadBill();
+  }, [lastUpiUpdate, loadBill]);
+
+  const submitUpi = async (reference) => {
+    const result = await claimBillUpi(qrCredentials, reference);
+    if (result?.bill) setBill(result.bill);
+  };
 
   const payOnline = async () => {
     if (payState === 'opening' || payState === 'verifying') return;
@@ -164,7 +182,7 @@ function BillContent() {
   const footer =
     orders.length > 0 ? (
       <div className="flex flex-col gap-2">
-        {onlineAllowed && (
+        {razorpayOnline && (
           <motion.button
             type="button"
             whileTap={{ scale: paying ? 1 : 0.98 }}
@@ -180,7 +198,7 @@ function BillContent() {
                 : t('billPage.payOnline', { amount: formatPaise(bill.totalPaise) })}
           </motion.button>
         )}
-        {callButton(!onlineAllowed)}
+        {callButton(!razorpayOnline && !upi)}
         <p className="text-center font-sans text-[11px] leading-[16px] text-muted">
           {counterAllowed ? t('billPage.orCounter', { table: tableLabel }) : t('billPage.onlineOnly')}
         </p>
@@ -359,6 +377,16 @@ function BillContent() {
               </span>
             </div>
           </motion.section>
+
+          {upi && (
+            <UpiPayPanel
+              upi={upi}
+              amountPaise={bill.totalPaise}
+              note={`${cafe?.name ? `${cafe.name} ` : ''}${tableLabel}`}
+              claim={bill.upiPayment}
+              onSubmit={submitUpi}
+            />
+          )}
         </>
       )}
     </CustomerShell>

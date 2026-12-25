@@ -83,6 +83,12 @@ const cafeSchema = new Schema(
       dailySummary: { type: Boolean, default: true },
       // When true, guests cannot place orders outside the configured business hours
     },
+    // Guests pay straight to the cafe's own UPI ID; staff confirm each payment (no gateway, no fee)
+    upi: {
+      enabled: { type: Boolean, default: false },
+      vpa: { type: String, trim: true, lowercase: true, default: '' },
+      payeeName: { type: String, trim: true, maxlength: 60, default: '' },
+    },
     branding: {
       logoAssetId: { type: Schema.Types.ObjectId, ref: 'Asset', default: null },
       // Curated palette id, or 'custom' to use customColors

@@ -1,4 +1,6 @@
 import { paymentMethodRefusal } from '../utils/paymentOptions.js';
+import { formatUpiPayment } from '../utils/formatUpiPayment.js';
+import { UpiPayment } from '../models/UpiPayment.js';
 import mongoose from 'mongoose';
 import { Category } from '../models/Category.js';
 import { MenuItem } from '../models/MenuItem.js';
@@ -18,7 +20,9 @@ import { mentionsAllergy } from '../utils/allergy.js';
 import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
 import { formatRejection } from '../utils/formatRejection.js';
 
-export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', 'razorpay']);
+// 'upi' is paid straight to the cafe's UPI ID and stored as a cafe-collected (pay_at_counter)
+// order: it reaches the kitchen at once, and staff confirm the payment (see upiPaymentService)
+export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', 'razorpay', 'upi']);
 
 // Shared staff visibility rule: counter orders immediately, razorpay orders only after capture
 export const STAFF_VISIBLE_PAYMENT_FILTER = Object.freeze({
@@ -205,6 +209,11 @@ export function formatPublicOrderSummary(order, cafe) {
     totalPaise: order.totalPaise,
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
+    upi: {
+      status: order.upi?.status || 'none',
+      reference: order.upi?.reference || '',
+      rejectReason: order.upi?.rejectReason || '',
+    },
     refundStatus: order.refundStatus || 'none',
     status: order.status,
     statusReason: order.statusReason || '',
@@ -239,15 +248,16 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   }
   const idempotencyKey = rawKey.trim();
 
-  const paymentMethod = payload.paymentMethod === undefined ? 'pay_at_counter' : payload.paymentMethod;
-  if (typeof paymentMethod !== 'string' || !ALLOWED_PUBLIC_PAYMENT_METHODS.includes(paymentMethod)) {
+  const requestedMethod = payload.paymentMethod === undefined ? 'pay_at_counter' : payload.paymentMethod;
+  if (typeof requestedMethod !== 'string' || !ALLOWED_PUBLIC_PAYMENT_METHODS.includes(requestedMethod)) {
     throw createOrderError(
       `Unsupported paymentMethod. Allowed values: ${ALLOWED_PUBLIC_PAYMENT_METHODS.join(', ')}.`,
       400
     );
   }
-  const paymentRefusal = paymentMethodRefusal(cafe, paymentMethod);
+  const paymentRefusal = paymentMethodRefusal(cafe, requestedMethod);
   if (paymentRefusal) throw createOrderError(paymentRefusal, 409);
+  const paymentMethod = requestedMethod === 'upi' ? 'pay_at_counter' : requestedMethod;
 
   const requireDetails =
     Boolean(cafe.preferences?.requireCustomerDetails) || cafe.preferences?.guestCheckout === false;
@@ -794,9 +804,20 @@ export async function findOpenBillOrders({ cafe, table }) {
   return orders;
 }
 
+/** Latest direct UPI claim covering the table's unpaid orders (claimed or rejected), or null. */
+async function findBillUpiPayment({ cafe, table, orders }) {
+  const ids = [...new Set(orders.map((o) => o.upi?.paymentId && String(o.upi.paymentId)).filter(Boolean))];
+  if (ids.length === 0) return null;
+  const latest = await UpiPayment.findOne({ _id: { $in: ids }, cafeId: cafe._id, tableId: table._id })
+    .sort({ createdAt: -1 })
+    .lean();
+  return latest ? formatUpiPayment(latest) : null;
+}
+
 export async function getTableBill({ cafe, table }) {
   const orders = await findOpenBillOrders({ cafe, table });
   const sum = (field) => orders.reduce((total, order) => total + (order[field] || 0), 0);
+  const upiPayment = await findBillUpiPayment({ cafe, table, orders });
 
   return {
     tableNumber: table.number,
@@ -820,5 +841,6 @@ export async function getTableBill({ cafe, table }) {
     discountPaise: sum('discountPaise') + sum('loyaltyDiscountPaise'),
     taxPaise: sum('taxPaise'),
     totalPaise: sum('totalPaise'),
+    upiPayment,
   };
 }

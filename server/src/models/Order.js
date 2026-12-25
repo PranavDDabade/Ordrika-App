@@ -160,6 +160,13 @@ const orderSchema = new Schema(
       ref: 'BillPayment',
       default: null,
     },
+    // Direct UPI payment the guest says they made; staff confirm or reject it (see UpiPayment)
+    upi: {
+      status: { type: String, enum: ['none', 'claimed', 'confirmed', 'rejected'], default: 'none' },
+      paymentId: { type: Schema.Types.ObjectId, ref: 'UpiPayment', default: null },
+      reference: { type: String, default: '' },
+      rejectReason: { type: String, default: '' },
+    },
     latestPaymentId: {
       type: Schema.Types.ObjectId,
       ref: 'Payment',

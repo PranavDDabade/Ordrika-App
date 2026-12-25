@@ -18,8 +18,8 @@ const TIMING = [
 
 const METHODS = [
   { id: 'both', Icon: Wallet, title: 'Counter or online', hint: 'Guests choose how to pay.' },
-  { id: 'counter', Icon: Store, title: 'Counter only', hint: 'Cash or card with your staff. No online payment.' },
-  { id: 'online', Icon: CreditCard, title: 'Online only', hint: 'UPI, cards and wallets through Razorpay.' },
+  { id: 'counter', Icon: Store, title: 'Counter only', hint: 'Cash, card or UPI with your staff. No online payment.' },
+  { id: 'online', Icon: CreditCard, title: 'Online only', hint: 'Your own UPI ID, or cards and wallets through Razorpay.' },
 ];
 
 function summary(timing, methods) {

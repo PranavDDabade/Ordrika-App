@@ -376,3 +376,61 @@ export function emitPlatformSubscriptionPlanUpdated({ plan }) {
   safeEmitToRoom(PLATFORM_ADMIN_ROOM, 'platform:subscription_plan_updated', payload);
   safeEmitToRoom(PLATFORM_SUPPORT_ROOM, 'platform:subscription_plan_updated', payload);
 }
+
+// ─── Direct UPI payments (staff confirm) ───────────────────────────────────────
+
+function serializeUpiPayment(payment) {
+  return {
+    id: payment._id.toString(),
+    scope: payment.scope,
+    tableNumber: payment.tableNumber,
+    orderNumbers: payment.orderNumbers || [],
+    amountPaise: payment.amountPaise,
+    reference: payment.reference,
+    status: payment.status,
+    rejectReason: payment.rejectReason || '',
+    claimedAt: payment.createdAt ? new Date(payment.createdAt).toISOString() : null,
+  };
+}
+
+/** A guest says they paid by UPI: staff of that table (and admins) must check it. */
+export function emitUpiPaymentClaimed({ cafeId, payment }) {
+  const payload = serializeUpiPayment(payment);
+  safeEmitToRoom(getAdminRoom(cafeId), 'upi:claimed', payload);
+  emitToTableWaiters(cafeId, payment.tableId, 'upi:claimed', payload);
+  safeEmitToRoom(getTableRoom(cafeId, payment.tableNumber), 'upi:updated', payload);
+}
+
+/** Staff confirmed or rejected a UPI payment: update staff screens and the guest's screens. */
+export function emitUpiPaymentDecided({ cafeId, payment, orders = [] }) {
+  const payload = serializeUpiPayment(payment);
+  safeEmitToRoom(getAdminRoom(cafeId), 'upi:decided', payload);
+  emitToTableWaiters(cafeId, payment.tableId, 'upi:decided', payload);
+  safeEmitToRoom(getTableRoom(cafeId, payment.tableNumber), 'upi:updated', payload);
+
+  const at = new Date().toISOString();
+  for (const order of orders) {
+    const room = getOrderRoom(cafeId, order.orderNumber);
+    if (payment.status === 'confirmed') {
+      safeEmitToRoom(room, 'payment:captured', {
+        orderNumber: order.orderNumber,
+        tableNumber: order.tableNumber,
+        status: 'captured',
+        paymentStatus: order.paymentStatus,
+        amountPaise: order.totalPaise,
+        currency: 'INR',
+        method: 'upi',
+        capturedAt: at,
+      });
+    } else {
+      safeEmitToRoom(room, 'payment:failed', {
+        orderNumber: order.orderNumber,
+        tableNumber: order.tableNumber,
+        status: 'failed',
+        paymentStatus: order.paymentStatus,
+        failureCode: 'UPI_NOT_RECEIVED',
+        failedAt: at,
+      });
+    }
+  }
+}

@@ -16,6 +16,8 @@ const WAITER_SOCKET_EVENTS = [
   'order:completed',
   'order:cancelled',
   'table:status_updated',
+  'upi:claimed',
+  'upi:decided',
 ];
 
 export default function WaiterLayout() {
@@ -40,6 +42,8 @@ export default function WaiterLayout() {
   const [servingOrderNumber, setServingOrderNumber] = useState(null);
   const [clearingTableId, setClearingTableId] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  // Bumped on every realtime event so panels with their own data (UPI checks) reload
+  const [realtimeTick, setRealtimeTick] = useState(0);
   const knownAlertsRef = useRef(null);
 
   const loadWaiterWorkspace = useCallback(async ({ silent = false } = {}) => {
@@ -89,10 +93,13 @@ export default function WaiterLayout() {
 
   const { connectionState } = useStaffSocket({
     events: WAITER_SOCKET_EVENTS,
-    onEvent: () => {
+    onEvent: (batch) => {
+      if (soundEnabled && batch?.some?.((e) => e.event === 'upi:claimed')) playNotificationSound();
+      setRealtimeTick((t) => t + 1);
       loadWaiterWorkspace({ silent: true });
     },
     onReconnect: () => {
+      setRealtimeTick((t) => t + 1);
       loadWaiterWorkspace({ silent: true });
     },
   });
@@ -226,6 +233,7 @@ export default function WaiterLayout() {
               setSoundEnabled(!soundEnabled);
             },
             serveOrder,
+            realtimeTick,
           }}
         />
 

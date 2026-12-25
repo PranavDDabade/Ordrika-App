@@ -188,6 +188,7 @@ npm --prefix server run test:features   # uploads, themes, coupons, stock, kitch
 npm --prefix server run test:operations # waiter table scoping, payment options, online table bill
 npm --prefix server run test:subscription # trials, plans, payments, access after expiry
 npm --prefix server run test:performance # fewer database round trips, index use, gzip
+npm --prefix server run test:upi         # direct UPI: settings, guest claims, staff confirm/reject, waiter scope
 ```
 
 ---

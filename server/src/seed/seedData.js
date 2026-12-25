@@ -74,6 +74,8 @@ async function seed() {
         // Demo extras: loyalty on, WhatsApp updates on (logged to the console until Twilio is set up)
         loyalty: { enabled: true, pointsPer100Rupees: 50, minRedeemPoints: 5, maxRedeemPercent: 50 },
         notifications: { whatsappEnabled: true, smsEnabled: false },
+        // Direct UPI starts off; the owner adds their UPI ID under Settings → Payments & tax
+        upi: { enabled: false, vpa: '', payeeName: '' },
       },
     },
     { new: true, upsert: true, runValidators: true }

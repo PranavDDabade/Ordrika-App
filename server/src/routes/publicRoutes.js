@@ -11,6 +11,7 @@ import {
   postTableBillPayment,
   postVerifyTableBillPayment,
   postRefreshTableBillPayment,
+  postTableBillUpi,
   createRazorpayOrderHandler,
   verifyRazorpayPaymentHandler,
   cancelOrder,
@@ -18,6 +19,7 @@ import {
   refreshOrderPayment,
   submitFeedback,
   switchToCounterPayment,
+  claimOrderUpi,
   validateCoupon,
   requestLoyaltyCodeHandler,
   verifyLoyaltyCodeHandler,
@@ -99,6 +101,7 @@ export function createPublicRoutes(
   router.post('/bill/payment', paymentLimiter, postTableBillPayment);
   router.post('/bill/payment/verify', paymentLimiter, postVerifyTableBillPayment);
   router.post('/bill/payment/refresh', paymentLimiter, postRefreshTableBillPayment);
+  router.post('/bill/upi', paymentLimiter, postTableBillUpi);
 
   const couponLimiter = createRateLimiter({
     windowMs: 10 * 60 * 1000,
@@ -129,6 +132,7 @@ export function createPublicRoutes(
 
   router.post('/orders/:orderNumber/payment/refresh', paymentLimiter, refreshOrderPayment);
   router.post('/orders/:orderNumber/payment/counter', paymentLimiter, switchToCounterPayment);
+  router.post('/orders/:orderNumber/upi', paymentLimiter, claimOrderUpi);
   router.post('/orders/:orderNumber/cancel', paymentLimiter, cancelOrder);
   router.post('/orders/:orderNumber/feedback', paymentLimiter, submitFeedback);
 
