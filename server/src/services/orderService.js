@@ -210,6 +210,7 @@ export function formatPublicOrderSummary(order, cafe) {
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
     upi: {
+      chosen: Boolean(order.upi?.chosen),
       status: order.upi?.status || 'none',
       reference: order.upi?.reference || '',
       rejectReason: order.upi?.rejectReason || '',
@@ -339,6 +340,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   return {
     idempotencyKey,
     paymentMethod,
+    upiChosen: requestedMethod === 'upi',
     customerDetails: {
       name: (rawName || 'Guest').slice(0, 120),
       email: rawEmail.slice(0, 160),
@@ -660,6 +662,7 @@ export async function createPublicOrder({ cafe, table, payload }) {
             totalPaise,
             notifyChannel: input.notifyChannel,
             paymentMethod: input.paymentMethod,
+            upi: { chosen: Boolean(input.upiChosen) },
             // Payment is always Pending on order creation; never trust unverified submissions as Paid
             paymentStatus: 'Pending',
             status: 'new',

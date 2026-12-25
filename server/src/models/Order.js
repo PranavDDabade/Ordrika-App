@@ -162,6 +162,8 @@ const orderSchema = new Schema(
     },
     // Direct UPI payment the guest says they made; staff confirm or reject it (see UpiPayment)
     upi: {
+      // The guest picked "Pay by UPI" at checkout (the order is stored as cafe-collected either way)
+      chosen: { type: Boolean, default: false },
       status: { type: String, enum: ['none', 'claimed', 'confirmed', 'rejected'], default: 'none' },
       paymentId: { type: Schema.Types.ObjectId, ref: 'UpiPayment', default: null },
       reference: { type: String, default: '' },

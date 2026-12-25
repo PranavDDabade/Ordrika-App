@@ -15,6 +15,8 @@ export default function OrderUpiPayment({ orderSession }) {
   if (order.paymentMethod !== 'pay_at_counter' || ['cancelled', 'rejected'].includes(order.status)) return null;
 
   const claim = order.upi || { status: 'none' };
+  // Only for guests who picked "Pay by UPI"; a counter order is paid with the staff
+  if (!claim.chosen && claim.status === 'none') return null;
   // Paid some other way (cash at the counter): nothing to show
   if (order.paymentStatus === 'Paid' && claim.status !== 'confirmed') return null;
 

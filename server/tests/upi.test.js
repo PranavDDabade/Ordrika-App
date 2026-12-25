@@ -14,7 +14,13 @@ import { Table } from '../src/models/Table.js';
 import { UpiPayment } from '../src/models/UpiPayment.js';
 import { User } from '../src/models/User.js';
 import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
-import { getAdminRoom, getOrderRoom, getTableRoom, getWaiterRoom } from '../src/socket/socketRooms.js';
+import {
+  getAdminRoom,
+  getCustomerMenuRoom,
+  getOrderRoom,
+  getTableRoom,
+  getWaiterRoom,
+} from '../src/socket/socketRooms.js';
 
 const PASSWORD = 'CafeFlowDev!2026';
 const SLUG = 'willow-and-oak';
@@ -279,4 +285,39 @@ test('5. UPI turned off: no new claims', async () => {
   await Order.updateMany({ tableId: tables.other.table._id }, { $set: { 'upi.status': 'rejected' } });
   const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(5) } });
   assert.equal(claim.status, 409);
+});
+
+test('6. Open guest pages hear about new payment settings; UPI replaces the card checkout', async () => {
+  emitted.length = 0;
+  const saved = await setPreferences({
+    payBeforeCooking: true,
+    paymentMethods: 'both',
+    upi: { enabled: true, vpa: 'willowcafe@okaxis', payeeName: 'Willow & Oak' },
+  });
+  assert.equal(saved.status, 200);
+  assert.ok(
+    emitted.some((e) => e.event === 'cafe:settings_updated' && e.room === getCustomerMenuRoom(cafe._id)),
+    'guest pages are told to reload the settings'
+  );
+
+  // A page opened before UPI was switched on still offers the card checkout: refused, with a hint
+  const card = await place('advance', 'razorpay');
+  assert.equal(card.status, 409);
+  assert.match(JSON.stringify(card.body), /UPI/);
+  const billCard = await api(`/api/public/${SLUG}/bill/payment`, { method: 'POST', qrToken: tables.end.qrToken });
+  assert.equal(billCard.status, 409);
+
+  // "Counter or online" keeps both choices: UPI and the counter
+  const upiOrder = await place('advance', 'upi');
+  const counterOrder = await place('advance', 'pay_at_counter');
+  assert.equal(upiOrder.status, 201);
+  assert.equal(counterOrder.status, 201);
+  // Both are cafe-collected, but only the UPI one shows the guest the UPI panel
+  const [upiDoc, counterDoc] = await Promise.all([
+    Order.findOne({ cafeId: cafe._id, orderNumber: upiOrder.body.data.order.orderNumber }).lean(),
+    Order.findOne({ cafeId: cafe._id, orderNumber: counterOrder.body.data.order.orderNumber }).lean(),
+  ]);
+  assert.equal(upiDoc.paymentMethod, 'pay_at_counter');
+  assert.equal(upiDoc.upi.chosen, true);
+  assert.equal(counterDoc.upi.chosen, false);
 });

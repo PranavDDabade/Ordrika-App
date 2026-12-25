@@ -36,6 +36,11 @@ export function paymentMethodRefusal(cafe, paymentMethod) {
   if ((paymentMethod === 'razorpay' || paymentMethod === 'upi') && !options.onlineAllowed) {
     return 'This cafe takes payment at the counter only.';
   }
+  // The cafe's own UPI ID replaces the card checkout; a page opened before UPI was switched on
+  // may still offer it
+  if (paymentMethod === 'razorpay' && options.upi) {
+    return 'This cafe now takes UPI payments directly. Please choose Pay by UPI.';
+  }
   if (paymentMethod === 'upi' && !options.upi) {
     return 'This cafe does not take UPI payments right now.';
   }

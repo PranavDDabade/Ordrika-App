@@ -24,6 +24,7 @@ export function useCustomerSocket({
   onAssistanceResolved,
   onTableStatus,
   onUpiUpdated,
+  onCafeSettingsUpdated,
   onReconnect,
 }) {
   const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
@@ -42,6 +43,7 @@ export function useCustomerSocket({
     onAssistanceResolved,
     onTableStatus,
     onUpiUpdated,
+    onCafeSettingsUpdated,
     onReconnect,
   };
 
@@ -127,6 +129,7 @@ export function useCustomerSocket({
       handlersRef.current.onAssistanceResolved?.(payload);
     const handleTableStatus = (payload) => handlersRef.current.onTableStatus?.(payload);
     const handleUpiUpdated = (payload) => handlersRef.current.onUpiUpdated?.(payload);
+    const handleSettingsUpdated = (payload) => handlersRef.current.onCafeSettingsUpdated?.(payload);
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -149,6 +152,7 @@ export function useCustomerSocket({
     socket.on('waiter:assistance_resolved', handleAssistanceResolved);
     socket.on('table:status_updated', handleTableStatus);
     socket.on('upi:updated', handleUpiUpdated);
+    socket.on('cafe:settings_updated', handleSettingsUpdated);
 
     if (socket.connected) {
       ensureSubscribed();
@@ -176,6 +180,7 @@ export function useCustomerSocket({
       socket.off('waiter:assistance_resolved', handleAssistanceResolved);
       socket.off('table:status_updated', handleTableStatus);
       socket.off('upi:updated', handleUpiUpdated);
+      socket.off('cafe:settings_updated', handleSettingsUpdated);
     };
   }, [cafeSlug, qrToken, orderNumber, trackingToken, enabled]);
 

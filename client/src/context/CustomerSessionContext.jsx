@@ -355,6 +355,32 @@ export function CustomerSessionProvider({ children }) {
     return res;
   }, [qrCredentials, refreshMenu, validateAndStoreQr]);
 
+  // Quietly re-reads how this cafe takes orders and payments (no loading screen). The owner may
+  // have changed them since this page opened, e.g. switched on UPI or counter payment.
+  const refreshCafeSettings = useCallback(async () => {
+    const active = qrCredentials || readCustomerSession();
+    if (!active?.cafeSlug || !active?.qrToken) return null;
+    try {
+      const data = await customerService.getPublicWelcome({
+        cafeSlug: active.cafeSlug,
+        qrToken: active.qrToken,
+      });
+      if (data?.cafe) {
+        setCafe((prev) => ({
+          ...(prev || {}),
+          ...data.cafe,
+          orderingPreferences: {
+            ...(prev?.orderingPreferences || {}),
+            ...(data.cafe.orderingPreferences || {}),
+          },
+        }));
+      }
+      return data?.cafe || null;
+    } catch {
+      return null;
+    }
+  }, [qrCredentials]);
+
   const commitOrderSessions = useCallback((updater) => {
     setOrderSessionsState((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater;
@@ -566,6 +592,9 @@ export function CustomerSessionProvider({ children }) {
     onPaymentEvent: handleCustomerOrderSocketEvent,
     // A UPI payment for this table was sent or checked by staff: the bill screen reloads
     onUpiUpdated: (payload) => setLastUpiUpdate({ ...payload, receivedAt: Date.now() }),
+    onCafeSettingsUpdated: () => {
+      refreshCafeSettings();
+    },
     onAssistanceAcknowledged: handleAssistanceAcknowledged,
     onTableStatus: (payload) => {
       // The table was freed while this phone was open: the next guests start a new visit
@@ -590,6 +619,7 @@ export function CustomerSessionProvider({ children }) {
       );
       if (qrStatus === 'valid' && qrCredentials?.cafeSlug) {
         refreshMenu(qrCredentials.cafeSlug);
+        refreshCafeSettings();
       }
       refreshOpenOrders();
     },
@@ -657,6 +687,7 @@ export function CustomerSessionProvider({ children }) {
       assistanceNotice,
       lastUpiUpdate,
       refreshMenu,
+      refreshCafeSettings,
       revalidateQrSession,
       setActiveOrderSession,
       updateActiveOrderSnapshot,
@@ -688,6 +719,7 @@ export function CustomerSessionProvider({ children }) {
       assistanceNotice,
       lastUpiUpdate,
       refreshMenu,
+      refreshCafeSettings,
       revalidateQrSession,
       setActiveOrderSession,
       updateActiveOrderSnapshot,

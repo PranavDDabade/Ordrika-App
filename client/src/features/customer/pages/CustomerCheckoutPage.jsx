@@ -63,8 +63,14 @@ function CheckoutContent() {
     setActiveOrderSession,
     updateActiveOrderSnapshot,
     offers,
+    refreshCafeSettings,
   } = useCustomerSession();
   const t = useT();
+
+  // Payment options come from the owner's settings, which may have changed since the QR scan
+  useEffect(() => {
+    refreshCafeSettings?.();
+  }, [refreshCafeSettings]);
 
   const {
     cartItems,
@@ -381,6 +387,8 @@ function CheckoutContent() {
       await runRazorpayFlow(createdSession);
     } catch (err) {
       setErrorMessage(err?.message || t('checkout.submitFailed'));
+      // A refused payment method usually means the owner changed the options: show the new ones
+      if (err?.status === 409) refreshCafeSettings?.();
     } finally {
       setIsSubmitting(false);
     }
