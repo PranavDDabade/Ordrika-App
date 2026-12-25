@@ -111,6 +111,7 @@ export default function WaiterTablesPage() {
                 index={index}
                 isClearing={clearingTableId === table.id}
                 onClear={clearTable}
+                onSessionChanged={() => refreshWorkspace?.({ silent: true })}
                 currentUserId={user?.id || user?._id}
               />
             ))}

@@ -143,3 +143,42 @@ export function writeTableSitting(sitting) {
     // Without storage the phone simply cannot tell visits apart across reloads
   }
 }
+
+const TABLE_PARTICIPANT_KEY = 'cafeflow_table_participant';
+
+/**
+ * This phone's credential for the table session it joined: { cafeSlug, tableNumber, token }.
+ * Kept in localStorage so a reload or a dropped connection rejoins as the same guest. It only
+ * works with the table's QR code and only while that session is open.
+ */
+export function readTableParticipant(cafeSlug, tableNumber) {
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(TABLE_PARTICIPANT_KEY) || 'null');
+    if (
+      stored &&
+      stored.cafeSlug === cafeSlug &&
+      String(stored.tableNumber) === String(tableNumber) &&
+      /^[a-f0-9]{64}$/.test(String(stored.token || ''))
+    ) {
+      return stored.token;
+    }
+  } catch {
+    // fall through
+  }
+  return '';
+}
+
+export function writeTableParticipant(cafeSlug, tableNumber, token) {
+  try {
+    if (!token) {
+      window.localStorage.removeItem(TABLE_PARTICIPANT_KEY);
+      return;
+    }
+    window.localStorage.setItem(
+      TABLE_PARTICIPANT_KEY,
+      JSON.stringify({ cafeSlug, tableNumber: String(tableNumber), token })
+    );
+  } catch {
+    // Without storage the phone joins as a new guest after a reload
+  }
+}

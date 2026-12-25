@@ -53,6 +53,7 @@ async function createClaim({ cafe, table, orders, scope, rawReference }) {
             cafeId: cafe._id,
             tableId: table._id,
             tableNumber: table.number,
+            tableSessionId: orders[0]?.tableSessionId || null,
             scope,
             orderIds: orders.map((order) => order._id),
             orderNumbers: orders.map((order) => order.orderNumber),

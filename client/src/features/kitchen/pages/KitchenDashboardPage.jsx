@@ -164,6 +164,16 @@ export default function KitchenDashboardPage() {
     return grouped;
   }, [orders]);
 
+  // Open orders per table across every column ("Table 05 · 3 orders")
+  const tableOrderCounts = useMemo(() => {
+    const counts = {};
+    for (const order of orders) {
+      if (order.status === 'served' || order.status === 'completed') continue;
+      counts[order.table] = (counts[order.table] || 0) + 1;
+    }
+    return counts;
+  }, [orders]);
+
   const handleAdvanceOrder = useCallback(
     async (orderId, targetStatus) => {
       if (transitioningOrderId === orderId) return;
@@ -346,6 +356,7 @@ export default function KitchenDashboardPage() {
                 key={column.id}
                 column={column}
                 orders={ordersByStatus[column.id] || []}
+                tableOrderCounts={tableOrderCounts}
                 transitioningOrderId={transitioningOrderId}
                 onAdvanceOrder={handleAdvanceOrder}
                 onRejectOrder={setRejectTarget}

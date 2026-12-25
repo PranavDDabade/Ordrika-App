@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { QrCode, RefreshCw, Trash2, X } from 'lucide-react';
+import { QrCode, RefreshCw, Trash2, Users, X } from 'lucide-react';
+import TableSessionSheet from '../../waiter/components/TableSessionSheet.jsx';
 import PageHeader from './PageHeader';
 import TableQrModal from './TableQrModal';
 import {
@@ -30,6 +31,7 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
 
   const [selectedTable, setSelectedTable] = useState(null);
   const [qrTable, setQrTable] = useState(null);
+  const [sessionTable, setSessionTable] = useState(null);
   const closeQrModal = useCallback(() => setQrTable(null), []);
   const [editDraft, setEditDraft] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -364,6 +366,20 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
                 <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
                   {detailText}
                 </p>
+
+                {table.session && (
+                  <button
+                    type="button"
+                    onClick={() => setSessionTable(table)}
+                    data-testid="admin-table-session"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-sm bg-background font-sans font-semibold text-[12px] leading-[18px] text-primary hover:bg-background/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    <Users className="w-3.5 h-3.5" aria-hidden="true" />
+                    Session #{table.session.number} · {table.session.participantCount}{' '}
+                    {table.session.participantCount === 1 ? 'guest' : 'guests'} · {table.session.orderCount}{' '}
+                    {table.session.orderCount === 1 ? 'order' : 'orders'}
+                  </button>
+                )}
 
                 <div className="w-full flex items-center justify-between gap-2 mt-auto">
                   {isAvailable ? (
@@ -771,6 +787,15 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
 
       <AnimatePresence>
         {qrTable && <TableQrModal table={qrTable} onClose={closeQrModal} />}
+        {sessionTable && (
+          <TableSessionSheet
+            key="table-session"
+            area="admin"
+            table={sessionTable}
+            onClose={() => setSessionTable(null)}
+            onChanged={() => loadData({ silent: true })}
+          />
+        )}
       </AnimatePresence>
     </>
   );

@@ -1,3 +1,8 @@
+import {
+  findOpenSessionsByTable,
+  formatSessionForStaff,
+  summarizeSessionOrders,
+} from './tableSessionService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import mongoose from 'mongoose';
 import { Cafe } from '../models/Cafe.js';
@@ -85,6 +90,7 @@ export function formatWaiterOrder(order) {
   return {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
+    participantLabel: order.participantLabel || '',
     status: order.status,
     items: (order.items || []).map((item) => ({
       name: item.nameSnapshot,
@@ -109,7 +115,7 @@ export function formatWaiterOrder(order) {
   };
 }
 
-function formatWaiterTable(table, openOrders = []) {
+function formatWaiterTable(table, openOrders = [], session = null, sessionOrders = []) {
   const activeOrder =
     table.activeOrderId && typeof table.activeOrderId === 'object' && table.activeOrderId.orderNumber
       ? table.activeOrderId
@@ -142,8 +148,17 @@ function formatWaiterTable(table, openOrders = []) {
       paymentStatus: order.paymentStatus,
       totalPaise: order.totalPaise,
       noteTag: order.noteTag || null,
+      participantLabel: order.participantLabel || '',
     })),
     assignedWaiter: formatWaiterUserRef(table.assignedWaiterId),
+    // The group's visit: how many phones joined, its orders and money, still to collect
+    session: session
+      ? {
+          ...formatSessionForStaff(session),
+          participants: undefined,
+          ...summarizeSessionOrders(sessionOrders),
+        }
+      : null,
   };
 }
 
@@ -211,18 +226,38 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
       status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
     })
       .sort({ createdAt: 1 })
-      .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag'),
+      .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag participantLabel'),
   ]);
   const shownTableIds = new Set(tables.map((table) => String(table._id)));
   const openOrders = cafeOpenOrders.filter((order) => shownTableIds.has(String(order.tableId)));
 
+  const sessionsByTable = await findOpenSessionsByTable(
+    filter.cafeId,
+    tables.map((table) => table._id)
+  );
+  const sessionIds = [...sessionsByTable.values()].map((s) => s._id);
+  const sessionOrders = sessionIds.length
+    ? await Order.find({
+        cafeId: filter.cafeId,
+        tableSessionId: { $in: sessionIds },
+        ...STAFF_VISIBLE_PAYMENT_FILTER,
+      })
+        .select('tableSessionId status paymentStatus totalPaise')
+        .lean()
+    : [];
+
   return {
-    tables: tables.map((table) =>
-      formatWaiterTable(
+    tables: tables.map((table) => {
+      const session = sessionsByTable.get(String(table._id)) || null;
+      return formatWaiterTable(
         table,
-        openOrders.filter((order) => String(order.tableId) === String(table._id))
-      )
-    ),
+        openOrders.filter((order) => String(order.tableId) === String(table._id)),
+        session,
+        session
+          ? sessionOrders.filter((o) => String(o.tableSessionId) === String(session._id))
+          : []
+      );
+    }),
     pagination: {
       page,
       limit,

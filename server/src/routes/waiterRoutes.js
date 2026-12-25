@@ -17,6 +17,11 @@ import {
   postConfirmWaiterUpiPayment,
   postRejectWaiterUpiPayment,
 } from '../controllers/waiterController.js';
+import {
+  getTableSession,
+  postCloseTableSession,
+  postTableSessionClosing,
+} from '../controllers/tableSessionController.js';
 
 const router = Router();
 
@@ -35,6 +40,9 @@ router.get('/orders/:orderNumber', getWaiterOrder);
 router.patch('/orders/:orderNumber/serve', patchServeWaiterOrder);
 router.patch('/orders/:orderNumber/complete', patchCompleteWaiterOrder);
 router.post('/tables/:tableId/clear', postClearWaiterTable);
+router.get('/tables/:tableId/session', getTableSession);
+router.post('/tables/:tableId/session/close', postCloseTableSession);
+router.post('/tables/:tableId/session/closing', postTableSessionClosing);
 router.get('/assistance', getWaiterAssistance);
 router.patch('/assistance/:requestId/acknowledge', patchAcknowledgeWaiterAssistance);
 router.patch('/assistance/:requestId/resolve', patchResolveWaiterAssistance);

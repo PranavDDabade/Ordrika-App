@@ -33,6 +33,9 @@ const OrderTicketCard = forwardRef(function OrderTicketCard(
             #{order.orderNumber} · Table {order.table}
           </h3>
           <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+            {order.participantLabel ? (
+              <span className="font-medium text-text">{order.participantLabel} · </span>
+            ) : null}
             {order.timeLabel}
           </p>
         </div>

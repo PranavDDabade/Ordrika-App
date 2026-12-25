@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, ChevronLeft, ReceiptText } from 'lucide-react';
+import { BellRing, ChevronLeft, PauseCircle, ReceiptText, Users } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import AssistanceSheet from './AssistanceSheet.jsx';
 import CafeLogo from './CafeLogo.jsx';
@@ -13,7 +13,7 @@ import { useT } from '../../../i18n/I18nProvider.jsx';
  * calling a waiter and jumping to this table's orders. Gains a hairline once scrolled.
  */
 export default function CustomerTopBar({ backTo, backLabel, showActions = true }) {
-  const { cafe, table, openOrderSessions, assistanceByType } = useCustomerSession();
+  const { cafe, table, openOrderSessions, assistanceByType, tableSession } = useCustomerSession();
   const t = useT();
   const [scrolled, setScrolled] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -28,6 +28,22 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
   const cafeName = cafe?.name || 'CafeFlow';
   const tableText = table?.number ? t('common.table', { n: table.number }) : null;
   const openCount = openOrderSessions?.length || 0;
+  // Who this phone is at the table, and how many phones joined the table's session
+  const sessionActive = tableSession?.status === 'active' && tableSession.participant;
+  const sessionText = sessionActive
+    ? [
+        t('session.you', { label: tableSession.participant.label }),
+        tableSession.participantCount > 1
+          ? t('session.people', { n: tableSession.participantCount })
+          : t('session.onePerson'),
+      ].join(' · ')
+    : null;
+  const sessionNotice =
+    tableSession?.status === 'closing'
+      ? t('session.closingNote')
+      : tableSession?.status === 'closed'
+        ? t('session.closedNote')
+        : null;
   const hasPendingAssistance = Object.values(assistanceByType || {}).some(
     (s) => s === 'pending' || s === 'submitting'
   );
@@ -58,6 +74,15 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
                 <span className="font-sans text-[12px] leading-[16px] text-muted truncate">
                   {tableText}
                   {table?.area ? ` · ${table.area}` : ''}
+                </span>
+              )}
+              {sessionText && (
+                <span
+                  data-testid="table-session-chip"
+                  className="mt-0.5 inline-flex items-start gap-1 font-sans text-[11px] leading-[14px] text-primary"
+                >
+                  <Users className="w-3 h-3 mt-px shrink-0" aria-hidden="true" />
+                  <span>{sessionText}</span>
                 </span>
               )}
             </div>
@@ -107,6 +132,22 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
           </div>
         )}
       </header>
+      <AnimatePresence>
+        {sessionNotice && (
+          <motion.div
+            key={tableSession?.status}
+            role="status"
+            data-testid="table-session-notice"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            className="mx-5 mb-2 px-3.5 py-2.5 rounded-2xl bg-secondary flex items-start gap-2 font-sans text-[13px] leading-[18px] text-text"
+          >
+            <PauseCircle className="w-4 h-4 mt-px shrink-0 text-primary" aria-hidden="true" />
+            <span>{sessionNotice}</span>
+          </motion.div>
+        )}
+      </AnimatePresence>
       <AssistanceSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
     </>
   );

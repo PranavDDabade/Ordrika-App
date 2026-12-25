@@ -6,7 +6,9 @@ import {
   getCustomerMenuRoom,
   getKitchenRoom,
   getOrderRoom,
+  getParticipantRoom,
   getSubscriptionRoom,
+  getTableSessionRoom,
   getTableRoom,
   getWaiterRoom,
   getWaiterUserRoom,
@@ -71,6 +73,9 @@ export function serializeOrderCreatedPayload(order) {
     paymentStatus: order.paymentStatus,
     createdAt: order.createdAt ? new Date(order.createdAt).toISOString() : new Date().toISOString(),
     items: serializeOrderItems(order.items),
+    // Which guest at the table placed it ("Guest 2" or the name they chose); never contact details
+    participantLabel: order.participantLabel || '',
+    tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
   };
 }
 
@@ -79,6 +84,7 @@ export function serializeOrderStatusPayload(order, previousStatus) {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
     previousStatus,
+    participantLabel: order.participantLabel || '',
     status: order.status,
     statusReason: order.statusReason || '',
     paymentMethod: order.paymentMethod,
@@ -115,6 +121,17 @@ function emitToTableWaiters(cafeId, tableId, eventName, payload) {
 
 export function emitOrderCreated({ cafeId, order }) {
   const payload = serializeOrderCreatedPayload(order);
+  // The guest's other phones/tabs in the session follow this order from now on. They join the
+  // order room (server-side) instead of getting a second copy of each event.
+  if (order.tableSessionId && order.participantId && ioInstance && !customEmitterOverride) {
+    try {
+      ioInstance
+        .in(getParticipantRoom(cafeId, order.tableSessionId, order.participantId))
+        .socketsJoin(getOrderRoom(cafeId, order.orderNumber));
+    } catch (err) {
+      console.error('[socket] Participant order join failed:', err.message);
+    }
+  }
   safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:created', payload);
   safeEmitToRoom(getAdminRoom(cafeId), 'order:created', payload);
 
@@ -443,4 +460,90 @@ export function emitCafeSettingsUpdated({ cafeId }) {
   safeEmitToRoom(getCustomerMenuRoom(cafeId), 'cafe:settings_updated', {
     updatedAt: new Date().toISOString(),
   });
+}
+
+/** Staff-side summary of a session (no tokens); guests get formatGuestSessionPayload instead. */
+function serializeStaffSession(session, tableId) {
+  return {
+    tableId: String(tableId || session.tableId),
+    tableNumber: session.tableNumber,
+    sessionId: String(session._id),
+    number: session.number,
+    status: session.status,
+    participantCount: (session.participants || []).length,
+    orderCount: session.orderCount || 0,
+    closeReason: session.closeReason || '',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function formatGuestSessionPayload(session) {
+  return {
+    number: session.number,
+    status: session.status,
+    tableNumber: session.tableNumber,
+    participantCount: (session.participants || []).length,
+  };
+}
+
+function emitSessionToStaff(cafeId, tableId, eventName, payload) {
+  safeEmitToRoom(getAdminRoom(cafeId), eventName, payload);
+  emitToTableWaiters(cafeId, tableId, eventName, payload);
+}
+
+/** A session opened, changed state, or staff asked for last orders. */
+export function emitTableSessionUpdated({ cafeId, tableId, session, closeRequested = false }) {
+  emitSessionToStaff(cafeId, tableId, 'table:session_updated', serializeStaffSession(session, tableId));
+  safeEmitToRoom(
+    getTableSessionRoom(cafeId, session._id),
+    'table:session_updated',
+    formatGuestSessionPayload(session)
+  );
+  if (closeRequested) {
+    safeEmitToRoom(getTableSessionRoom(cafeId, session._id), 'table:close_requested', {
+      ...formatGuestSessionPayload(session),
+      requestedAt: new Date().toISOString(),
+    });
+  }
+}
+
+/** Another phone joined the table: guests see only how many are at the table. */
+export function emitTableParticipantJoined({ cafeId, tableId, session, participant }) {
+  const index = (session.participants || []).findIndex(
+    (p) => p.participantId === participant?.participantId
+  );
+  const label = participant?.displayName || `Guest ${index + 1}`;
+  safeEmitToRoom(getTableSessionRoom(cafeId, session._id), 'table:participant_joined', {
+    ...formatGuestSessionPayload(session),
+    label,
+  });
+  emitSessionToStaff(cafeId, tableId, 'table:participant_joined', {
+    ...serializeStaffSession(session, tableId),
+    participantId: participant?.participantId || null,
+    label,
+  });
+}
+
+/**
+ * The session closed: phones are told, then removed from the session's rooms, so a closed
+ * session never sends them anything again.
+ */
+export function emitTableSessionClosed({ cafeId, tableId, session }) {
+  const room = getTableSessionRoom(cafeId, session._id);
+  safeEmitToRoom(room, 'table:session_closed', {
+    ...formatGuestSessionPayload(session),
+    closedAt: (session.closedAt ? new Date(session.closedAt) : new Date()).toISOString(),
+  });
+  emitSessionToStaff(cafeId, tableId, 'table:session_closed', serializeStaffSession(session, tableId));
+  if (ioInstance && !customEmitterOverride) {
+    try {
+      ioInstance.in(room).socketsLeave(room);
+      for (const p of session.participants || []) {
+        const participantRoom = getParticipantRoom(cafeId, session._id, p.participantId);
+        ioInstance.in(participantRoom).socketsLeave(participantRoom);
+      }
+    } catch (err) {
+      console.error('[socket] Session room cleanup failed:', err.message);
+    }
+  }
 }

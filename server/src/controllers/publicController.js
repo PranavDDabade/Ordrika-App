@@ -21,7 +21,9 @@ import {
   formatPublicOrderSummary,
   getTableBill,
   verifyCustomerOrderTracking,
+  getParticipantSessionView,
 } from '../services/orderService.js';
+import { formatSessionForGuest, joinTableSession } from '../services/tableSessionService.js';
 import {
   createRazorpayOrderForCustomer,
   verifyRazorpayCheckoutPayment,
@@ -271,6 +273,62 @@ export async function getPublicMenuItem(req, res, next) {
 /**
  * POST /api/public/:cafeSlug/orders
  */
+/**
+ * The guest's table-session credential. Sent only in the X-Table-Participant header (never in the
+ * URL, where it would end up in logs and browser history).
+ */
+export function extractParticipantToken(req) {
+  const raw = req.headers?.['x-table-participant'];
+  return typeof raw === 'string' ? raw.trim() : '';
+}
+
+/**
+ * POST /api/public/:cafeSlug/table-session/join
+ * Joins (or starts) the table's session. A new phone gets its participant token once, here.
+ */
+export async function joinTableSessionHandler(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req), {
+      requestedTableNumber: req.body?.tableNumber,
+    });
+    const result = await joinTableSession({
+      cafe,
+      table,
+      rawParticipantToken: extractParticipantToken(req),
+      displayName: req.body?.displayName,
+    });
+    return res.status(result.rejoined ? 200 : 201).json({
+      ok: true,
+      data: {
+        session: formatSessionForGuest(result.session, result.participant),
+        rejoined: result.rejoined,
+        // Only on first join; the phone keeps it and sends it in X-Table-Participant
+        ...(result.participantToken ? { participantToken: result.participantToken } : {}),
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * GET /api/public/:cafeSlug/table-session
+ * The guest's own view of the session and their own orders (with tracking tokens).
+ */
+export async function getTableSessionHandler(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const data = await getParticipantSessionView({
+      cafe,
+      table,
+      rawParticipantToken: extractParticipantToken(req),
+    });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export async function placePublicOrder(req, res, next) {
   try {
     const rawQrToken = extractQrToken(req);
@@ -282,6 +340,7 @@ export async function placePublicOrder(req, res, next) {
       cafe,
       table,
       payload: req.body,
+      participantToken: extractParticipantToken(req),
     });
 
     return res.status(result.created ? 201 : 200).json({

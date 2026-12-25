@@ -106,6 +106,7 @@ export async function createPublicOrder({
   couponCode,
   loyaltyPoints,
   loyaltyToken,
+  participantToken,
 }) {
   const slug = normalizeSlug(cafeSlug);
   const payload = {
@@ -144,6 +145,8 @@ export async function createPublicOrder({
     skipUnauthorizedHandler: true,
     headers: {
       'x-qr-token': String(qrToken || '').trim(),
+      // This phone's table-session credential: decides which guest the order belongs to
+      ...(participantToken ? { 'x-table-participant': participantToken } : {}),
     },
   });
 
@@ -296,5 +299,43 @@ export async function verifyLoyaltyCode({ cafeSlug, phone, code, payablePaise })
     { phone, code, payablePaise },
     { auth: false, skipUnauthorizedHandler: true }
   );
+  return res?.data || null;
+}
+
+/** True when the server says this phone's table session ended (closed by staff, or a new visit). */
+export function isTableSessionEnded(err) {
+  return err?.status === 401 && err?.data?.error?.code === 'TABLE_SESSION_ENDED';
+}
+
+/**
+ * Joins (or starts) the table's session. A phone that already belongs to it sends its
+ * credential and keeps the same identity; a new phone receives participantToken once.
+ */
+export async function joinTableSession({ cafeSlug, qrToken, participantToken, displayName }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/table-session/join`,
+    displayName ? { displayName } : {},
+    {
+      auth: false,
+      skipUnauthorizedHandler: true,
+      headers: {
+        'x-qr-token': String(qrToken || '').trim(),
+        ...(participantToken ? { 'x-table-participant': participantToken } : {}),
+      },
+    }
+  );
+  return res?.data || null;
+}
+
+/** This phone's session and its own orders (with tracking tokens), for recovery after a reload. */
+export async function getTableSession({ cafeSlug, qrToken, participantToken }) {
+  const res = await apiClient.get(`/public/${normalizeSlug(cafeSlug)}/table-session`, {
+    auth: false,
+    skipUnauthorizedHandler: true,
+    headers: {
+      'x-qr-token': String(qrToken || '').trim(),
+      'x-table-participant': String(participantToken || ''),
+    },
+  });
   return res?.data || null;
 }

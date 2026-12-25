@@ -64,6 +64,7 @@ function CheckoutContent() {
     updateActiveOrderSnapshot,
     offers,
     refreshCafeSettings,
+    ensureTableParticipant,
   } = useCustomerSession();
   const t = useT();
 
@@ -337,7 +338,7 @@ function CheckoutContent() {
         return;
       }
 
-      const orderResult = await customerService.createPublicOrder({
+      const orderPayload = {
         cafeSlug: qrCredentials.cafeSlug,
         qrToken: qrCredentials.qrToken,
         tableNumber: table?.number || qrCredentials.tableNumber,
@@ -358,7 +359,23 @@ function CheckoutContent() {
           selectedAddOns: entry.selectedAddOns || [],
           specialInstructions: entry.specialInstructions || '',
         })),
-      });
+      };
+
+      // Orders belong to this phone's guest in the table session. If staff closed the session
+      // meanwhile, join the new one and send the same order again (same idempotency key).
+      let orderResult;
+      try {
+        orderResult = await customerService.createPublicOrder({
+          ...orderPayload,
+          participantToken: (await ensureTableParticipant?.()) || undefined,
+        });
+      } catch (err) {
+        if (!customerService.isTableSessionEnded(err)) throw err;
+        orderResult = await customerService.createPublicOrder({
+          ...orderPayload,
+          participantToken: (await ensureTableParticipant?.({ forceNew: true })) || undefined,
+        });
+      }
 
       const createdSession = {
         cafeSlug: orderResult.order?.cafeSlug || qrCredentials.cafeSlug,

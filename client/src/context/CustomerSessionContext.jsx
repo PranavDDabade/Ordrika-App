@@ -6,8 +6,10 @@ import {
   clearCustomerSessionStorage,
   readCustomerSession,
   readOrderSessions,
+  readTableParticipant,
   readTableSitting,
   writeCustomerSession,
+  writeTableParticipant,
   writeGuestDetails,
   writeOrderSessions,
   writeTableSitting,
@@ -138,6 +140,11 @@ export function CustomerSessionProvider({ children }) {
   // Latest table-level UPI payment event (sent / confirmed / rejected) for the bill screen
   const [lastUpiUpdate, setLastUpiUpdate] = useState(null);
   const [assistanceNotice, setAssistanceNotice] = useState('');
+  // This phone's place in the table session: { number, status, tableNumber, participantCount,
+  // participant: { label } }, or { status: 'closed' } after staff closed it
+  const [tableSession, setTableSession] = useState(null);
+  const [participantToken, setParticipantToken] = useState('');
+  const joiningRef = useRef(null);
 
   const validatingRef = useRef(false);
 
@@ -389,6 +396,102 @@ export function CustomerSessionProvider({ children }) {
     });
   }, []);
 
+  /** Adds this guest's orders from the server that this phone no longer remembers. */
+  const recoverSessionOrders = useCallback(
+    async (creds, token) => {
+      try {
+        const data = await customerService.getTableSession({
+          cafeSlug: creds.cafeSlug,
+          qrToken: creds.qrToken,
+          participantToken: token,
+        });
+        const recovered = (data?.orders || []).filter((o) => o?.order && o.trackingToken);
+        if (recovered.length === 0) return;
+        commitOrderSessions((prev) => {
+          const known = new Set(prev.map((s) => `${s.cafeSlug}:${Number(s.orderNumber)}`));
+          const missing = recovered
+            .filter((o) => !known.has(`${creds.cafeSlug}:${Number(o.order.orderNumber)}`))
+            .map((o) => ({
+              cafeSlug: creds.cafeSlug,
+              orderNumber: o.order.orderNumber,
+              trackingToken: o.trackingToken,
+              order: o.order,
+              savedAt: Date.now(),
+            }));
+          return missing.length ? [...prev, ...missing] : prev;
+        });
+      } catch {
+        // Recovery is a convenience: orders placed on this phone are still stored locally
+      }
+    },
+    [commitOrderSessions]
+  );
+
+  /**
+   * Joins the table session as this phone's guest (the same guest again after a reload).
+   * forceNew starts over without the stored credential, e.g. after the last session closed.
+   * Returns the participant token, or '' when the session could not be joined.
+   */
+  const joinTableSession = useCallback(
+    (creds, { forceNew = false } = {}) => {
+      if (!creds?.cafeSlug || !creds?.qrToken || !creds?.tableNumber) return Promise.resolve('');
+      if (joiningRef.current) return joiningRef.current;
+      const stored = forceNew ? '' : readTableParticipant(creds.cafeSlug, creds.tableNumber);
+      const run = (async () => {
+        try {
+          const data = await customerService.joinTableSession({
+            cafeSlug: creds.cafeSlug,
+            qrToken: creds.qrToken,
+            participantToken: stored,
+          });
+          const token = data?.participantToken || stored;
+          writeTableParticipant(creds.cafeSlug, creds.tableNumber, token);
+          setParticipantToken(token);
+          setTableSession(data?.session || null);
+          if (data?.rejoined) void recoverSessionOrders(creds, token);
+          return token;
+        } catch (err) {
+          if (err?.data?.error?.code === 'TABLE_SESSION_CLOSING') {
+            setTableSession((prev) => ({ ...(prev || {}), status: 'closing' }));
+          }
+          return '';
+        } finally {
+          joiningRef.current = null;
+        }
+      })();
+      joiningRef.current = run;
+      return run;
+    },
+    [recoverSessionOrders]
+  );
+
+  /** The credential to send with an order: joins first if this phone has none yet. */
+  const ensureTableParticipant = useCallback(
+    async ({ forceNew = false } = {}) => {
+      if (!forceNew && participantToken) return participantToken;
+      if (forceNew) {
+        writeTableParticipant(qrCredentials?.cafeSlug, qrCredentials?.tableNumber, '');
+        setParticipantToken('');
+      }
+      return joinTableSession(qrCredentials, { forceNew });
+    },
+    [participantToken, qrCredentials, joinTableSession]
+  );
+
+  /** Staff closed the session: this phone forgets its credential and joins anew on its next order. */
+  const handleTableSessionEnded = useCallback(() => {
+    writeTableParticipant(qrCredentials?.cafeSlug, qrCredentials?.tableNumber, '');
+    setParticipantToken('');
+    setTableSession((prev) => (prev ? { ...prev, status: 'closed' } : null));
+  }, [qrCredentials?.cafeSlug, qrCredentials?.tableNumber]);
+
+  // Join the table session as soon as the table QR code checks out
+  useEffect(() => {
+    if (!isCustomerRoute || qrStatus !== 'valid' || !qrCredentials?.qrToken) return;
+    void joinTableSession(qrCredentials);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCustomerRoute, qrStatus, qrCredentials?.cafeSlug, qrCredentials?.qrToken, qrCredentials?.tableNumber]);
+
   // Orders visible for the current cafe (or all, when no QR session is active)
   const scopedOrderSessions = useMemo(() => {
     const slug = qrCredentials?.cafeSlug;
@@ -595,6 +698,29 @@ export function CustomerSessionProvider({ children }) {
     onCafeSettingsUpdated: () => {
       refreshCafeSettings();
     },
+    participantToken: qrStatus === 'valid' ? participantToken : '',
+    onTableSessionJoined: (ack) => {
+      if (ack?.ok && ack.session) {
+        setTableSession(ack.session);
+      } else if (ack?.code === 'TABLE_SESSION_ENDED') {
+        handleTableSessionEnded();
+      }
+    },
+    onTableSessionEvent: ({ event, payload }) => {
+      if (event === 'table:session_closed') {
+        handleTableSessionEnded();
+        return;
+      }
+      setTableSession((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: event === 'table:close_requested' ? 'closing' : payload?.status || prev.status,
+              participantCount: payload?.participantCount ?? prev.participantCount,
+            }
+          : prev
+      );
+    },
     onAssistanceAcknowledged: handleAssistanceAcknowledged,
     onTableStatus: (payload) => {
       // The table was freed while this phone was open: the next guests start a new visit
@@ -686,6 +812,9 @@ export function CustomerSessionProvider({ children }) {
       assistanceByType,
       assistanceNotice,
       lastUpiUpdate,
+      tableSession,
+      participantToken,
+      ensureTableParticipant,
       refreshMenu,
       refreshCafeSettings,
       revalidateQrSession,
@@ -718,6 +847,9 @@ export function CustomerSessionProvider({ children }) {
       assistanceByType,
       assistanceNotice,
       lastUpiUpdate,
+      tableSession,
+      participantToken,
+      ensureTableParticipant,
       refreshMenu,
       refreshCafeSettings,
       revalidateQrSession,

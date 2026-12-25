@@ -80,6 +80,9 @@ export function formatKitchenOrder(order) {
   return {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
+    // Which guest at the table placed it, so the kitchen can group a table's orders
+    participantLabel: order.participantLabel || '',
+    tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
     status: order.status,
     items: (order.items || []).map((item) => ({
       menuItemId: item.menuItemId ? item.menuItemId.toString() : null,

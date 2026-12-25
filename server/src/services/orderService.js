@@ -19,6 +19,14 @@ import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { mentionsAllergy } from '../utils/allergy.js';
 import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
 import { formatRejection } from '../utils/formatRejection.js';
+import {
+  closeOpenSessionForTable,
+  formatSessionForGuest,
+  recordSessionOrder,
+  resolveOrderSession,
+  resolveParticipant,
+  sessionEndedError,
+} from './tableSessionService.js';
 
 // 'upi' is paid straight to the cafe's UPI ID and stored as a cafe-collected (pay_at_counter)
 // order: it reaches the kitchen at once, and staff confirm the payment (see upiPaymentService)
@@ -163,6 +171,8 @@ export async function reassignTableAfterOrderClosed(
       { $set: { status: 'resolved', resolvedAt: new Date() } },
       opts
     );
+    // Staff finished the group's last order: the table session ends with the visit
+    await closeOpenSessionForTable({ cafeId, tableId, reason: 'completed' }, session);
   }
   return updated;
 }
@@ -216,6 +226,8 @@ export function formatPublicOrderSummary(order, cafe) {
       rejectReason: order.upi?.rejectReason || '',
     },
     refundStatus: order.refundStatus || 'none',
+    // The guest's own label at the table ("Guest 2"); the session itself is never exposed here
+    participantLabel: order.participantLabel || '',
     status: order.status,
     statusReason: order.statusReason || '',
     rejection: formatRejection(order),
@@ -412,7 +424,7 @@ function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotency
  * Creates a customer order with strict server-side pricing, tenant scoping,
  * encrypted idempotent token recovery, atomic table locking, and MongoDB transactions.
  */
-export async function createPublicOrder({ cafe, table, payload }) {
+export async function createPublicOrder({ cafe, table, payload, participantToken = '' }) {
   // Fast-path idempotency check. Runs before validation so a customer retrying after a dropped
   // connection still gets their order back even if the cafe closed in the meantime.
   const replayKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
@@ -577,6 +589,13 @@ export async function createPublicOrder({ cafe, table, payload }) {
     itemSnapshots
   );
 
+  // The guest's table session; the credential decides it, never a session id in the request
+  const sessionLink = await resolveOrderSession({
+    cafe,
+    table,
+    rawParticipantToken: participantToken,
+  });
+
   const { rawToken, tokenHash } = Order.generateTrackingTokenPair();
   const trackingTokenEncrypted = encryptTrackingToken(rawToken, {
     cafeId: cafe._id,
@@ -603,6 +622,8 @@ export async function createPublicOrder({ cafe, table, payload }) {
   try {
     await session.withTransaction(async () => {
       soldOutItemIds = [];
+      // Fails (and rolls everything back) if staff closed the session a moment ago
+      await recordSessionOrder(sessionLink.session._id, session);
       // Take stock for tracked items; auto-mark Sold out when the last unit goes
       for (const [id, qty] of qtyByItemId) {
         const item = itemMap.get(id);
@@ -651,6 +672,9 @@ export async function createPublicOrder({ cafe, table, payload }) {
             orderNumber: counterDoc.seq,
             tableId: table._id,
             tableNumber: table.number,
+            tableSessionId: sessionLink.session._id,
+            participantId: sessionLink.participantId,
+            participantLabel: sessionLink.participantLabel,
             customerDetails: input.customerDetails,
             items: itemSnapshots,
             subtotalPaise,
@@ -846,4 +870,41 @@ export async function getTableBill({ cafe, table }) {
     totalPaise: sum('totalPaise'),
     upiPayment,
   };
+}
+
+/**
+ * GET /api/public/:cafeSlug/table-session
+ * The calling guest's session and their own orders in it, with each order's tracking token, so
+ * a phone that lost its stored orders (or reconnects) gets them back. Other guests' orders are
+ * never included: the participant credential decides which orders are returned.
+ */
+export async function getParticipantSessionView({ cafe, table, rawParticipantToken }) {
+  const { session, participant } = await resolveParticipant({ cafe, table, rawParticipantToken });
+  if (!session || !participant) throw sessionEndedError();
+
+  const orders = await Order.find({
+    cafeId: cafe._id,
+    tableSessionId: session._id,
+    participantId: participant.participantId,
+  })
+    .sort({ createdAt: -1 })
+    .limit(30)
+    .select('+trackingTokenEncrypted +trackingTokenHash');
+
+  const mine = [];
+  for (const order of orders) {
+    let trackingToken = null;
+    try {
+      trackingToken = recoverTrackingTokenForReplay(order, {
+        cafe,
+        table,
+        idempotencyKey: order.idempotencyKey,
+      });
+    } catch {
+      trackingToken = null;
+    }
+    mine.push({ order: formatPublicOrderSummary(order, cafe), trackingToken });
+  }
+
+  return { session: formatSessionForGuest(session, participant), orders: mine };
 }

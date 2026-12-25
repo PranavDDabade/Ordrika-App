@@ -11,6 +11,7 @@ const billPaymentSchema = new Schema(
     cafeId: { type: Schema.Types.ObjectId, ref: 'Cafe', required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
     tableNumber: { type: String, required: true },
+    tableSessionId: { type: Schema.Types.ObjectId, ref: 'TableSession', default: null },
     orderIds: [{ type: Schema.Types.ObjectId, ref: 'Order' }],
     orderNumbers: [{ type: Number }],
     amountPaise: { type: Number, required: true, min: 1 },

@@ -21,6 +21,7 @@ import {
 } from '../../socket/socketEvents.js';
 import { decryptQrToken, encryptQrToken } from '../../utils/tokenCrypto.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
+import { closeOpenSessionForTable, findOpenSessionsByTable } from '../tableSessionService.js';
 
 const ITEM_AVAILABILITIES = ['Available', 'Sold out'];
 const CATEGORY_VISIBILITIES = ['Published', 'Hidden'];
@@ -711,8 +712,27 @@ export async function listAdminTables({ cafeId, query = {} }) {
     Table.countDocuments(filter),
   ]);
 
+  const sessions = await findOpenSessionsByTable(
+    cafeObjectId,
+    tables.map((table) => table._id)
+  );
+
   return {
-    tables: tables.map(formatAdminTable),
+    tables: tables.map((table) => {
+      const session = sessions.get(String(table._id));
+      return {
+        ...formatAdminTable(table),
+        // The group currently at the table (phones joined, orders), or null
+        session: session
+          ? {
+              number: session.number,
+              status: session.status,
+              participantCount: (session.participants || []).length,
+              orderCount: session.orderCount || 0,
+            }
+          : null,
+      };
+    }),
     pagination: {
       page,
       limit,
@@ -816,6 +836,7 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
+  let freedByHand = false;
 
   if (body.number !== undefined) {
     const rawNum = String(body.number || '').trim();
@@ -851,6 +872,7 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
     if (body.status === 'Available' && table.status !== 'Available') {
       // Freed by hand: whoever sits here next starts a fresh visit
       table.sittingStartedAt = new Date();
+      freedByHand = true;
     }
     table.status = body.status;
   }
@@ -881,6 +903,9 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
   });
 
   emitTableStatusUpdated({ cafeId: cafeObjectId, table });
+  if (freedByHand) {
+    await closeOpenSessionForTable({ cafeId: cafeObjectId, tableId: table._id, reason: 'table_freed', user });
+  }
 
   return { table: formatAdminTable(table) };
 }
@@ -907,6 +932,7 @@ export async function deleteAdminTable({ cafeId, workspaceName, user, tableId })
     throw createAdminError('Cannot delete a table with active orders.', 409);
   }
 
+  await closeOpenSessionForTable({ cafeId: cafeObjectId, tableId: table._id, reason: 'table_deleted', user });
   await Table.deleteOne({ _id: table._id, cafeId: cafeObjectId });
 
   await recordAdminAudit({

@@ -1,14 +1,25 @@
 import { useState } from 'react';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Users } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
+import TableSessionSheet from './TableSessionSheet.jsx';
 
 function describePayment(order) {
   if (order.paymentStatus === 'Paid') return 'paid';
   return order.paymentMethod === 'razorpay' ? 'online payment pending' : 'pay at counter';
 }
 
-export default function TableStatusCard({ table, index, isClearing = false, onClear, currentUserId }) {
+export default function TableStatusCard({
+  table,
+  index,
+  isClearing = false,
+  onClear,
+  onSessionChanged,
+  currentUserId,
+}) {
   const [isConfirming, setIsConfirming] = useState(false);
+  const [sessionOpen, setSessionOpen] = useState(false);
+  const session = table.session;
   const isAvailable = table.status === 'Available';
   const openOrders = table.openOrders || [];
   const toServe = openOrders.filter(
@@ -62,6 +73,42 @@ export default function TableStatusCard({ table, index, isClearing = false, onCl
         </span>
       ) : null}
 
+      {session && (
+        <div className="w-full flex flex-col gap-1.5" data-testid="waiter-session-summary">
+          <span className="inline-flex items-center gap-1 font-sans text-[11px] leading-[16px] text-primary font-semibold">
+            <Users className="w-3.5 h-3.5" aria-hidden="true" />
+            {session.participantCount} {session.participantCount === 1 ? 'guest' : 'guests'} ·{' '}
+            {session.orderCount} {session.orderCount === 1 ? 'order' : 'orders'}
+            {session.status === 'closing' ? ' · orders paused' : ''}
+          </span>
+          {session.totals?.totalPaise > 0 && (
+            <span className="font-sans text-[12px] leading-[18px] text-text">
+              {formatPaise(session.totals.totalPaise)}
+              {session.totals.outstandingPaise > 0 ? (
+                <span className="text-muted"> · {formatPaise(session.totals.outstandingPaise)} due</span>
+              ) : (
+                <span className="text-primary"> · paid</span>
+              )}
+            </span>
+          )}
+          {(session.counts?.pending > 0 || session.counts?.preparing > 0 || session.counts?.ready > 0) && (
+            <div className="flex flex-wrap gap-1 font-sans text-[11px] leading-[16px]">
+              {session.counts.pending > 0 && (
+                <span className="px-1.5 rounded-sm bg-background text-text">{session.counts.pending} new</span>
+              )}
+              {session.counts.preparing > 0 && (
+                <span className="px-1.5 rounded-sm bg-warning text-text">{session.counts.preparing} preparing</span>
+              )}
+              {session.counts.ready > 0 && (
+                <span className="px-1.5 rounded-sm bg-secondary text-primary font-semibold">
+                  {session.counts.ready} ready
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {openOrders.length === 0 ? (
         <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
           {table.detail}
@@ -70,7 +117,9 @@ export default function TableStatusCard({ table, index, isClearing = false, onCl
         <ul className="w-full flex flex-col gap-1 font-sans text-[12px] leading-[18px] text-muted">
           {openOrders.map((order) => (
             <li key={order.orderNumber}>
-              <span className="text-text font-semibold">#{order.orderNumber}</span> · {order.status} ·{' '}
+              <span className="text-text font-semibold">#{order.orderNumber}</span>
+              {order.participantLabel ? <span className="text-text"> {order.participantLabel}</span> : null} ·{' '}
+              {order.status} ·{' '}
               {describePayment(order)}
               {order.noteTag === 'ALLERGY' && (
                 <span className="ml-1 px-1.5 rounded-sm bg-danger text-surface font-semibold">
@@ -80,6 +129,16 @@ export default function TableStatusCard({ table, index, isClearing = false, onCl
             </li>
           ))}
         </ul>
+      )}
+
+      {session && (
+        <button
+          type="button"
+          onClick={() => setSessionOpen(true)}
+          className="w-full bg-secondary text-primary rounded-md px-3 py-2 font-sans font-semibold text-[12px] leading-[18px] hover:bg-secondary/80 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Table orders
+        </button>
       )}
 
       {!isAvailable && toServe.length === 0 && (
@@ -116,6 +175,15 @@ export default function TableStatusCard({ table, index, isClearing = false, onCl
           )}
         </div>
       )}
+      <AnimatePresence>
+        {sessionOpen && (
+          <TableSessionSheet
+            table={table}
+            onClose={() => setSessionOpen(false)}
+            onChanged={onSessionChanged}
+          />
+        )}
+      </AnimatePresence>
     </motion.article>
   );
 }
