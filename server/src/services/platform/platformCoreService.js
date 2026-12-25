@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { deliverInviteEmail } from '../inviteEmailService.js';
 import { Cafe } from '../../models/Cafe.js';
 import { Order } from '../../models/Order.js';
 import { Payment } from '../../models/Payment.js';
@@ -573,10 +574,17 @@ export async function invitePlatformUser({ actor, body = {} }) {
     event: `Invited platform user ${created.email} (${created.role})`,
   });
 
+  const delivery = await deliverInviteEmail({
+    user: created,
+    rawToken,
+    expiresAt: inviteExpiresAt,
+    workspaceName: 'the CafeFlow platform team',
+    inviterName: actor?.name,
+  });
+
   return {
     user: formatPlatformUser(created),
-    deliveryStatus: 'pending_manual_delivery',
-    emailConfigured: false,
+    ...delivery,
     inviteToken: rawToken,
     inviteExpiresAt,
   };

@@ -80,6 +80,8 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 
 **Cafe owner:** live orders grouped into **table cards** · menu with **photo upload** and portion counts · categories, tables (assign a waiter to each), QR codes, staff grouped by role (Managers, Kitchen, Waiters) · **Offers & coupons** · reports · Settings → **Brand & theme** (six tested palettes or your own colours, **logo upload** shown on the guest site and dashboard, default guest language) · **Loyalty** · guest message switches · “Orders outside business hours” switch · Settings → **Payments**: pay in advance or at the end, and counter only, online only, or both · **UPI to your own account** (guests pay the cafe's UPI ID, staff tick each payment off in “UPI payments to check”). The cafe’s theme colours the admin, kitchen and waiter screens too.
 
+**Staff accounts:** “Forgot password?” on the sign-in page emails a one-time reset link (30 minutes, signs out every device). Staff invitations are emailed too, with “Resend invite” for anyone who hasn't joined, and new cafes get a welcome email. Emails go through [Resend](https://resend.com); see [docs/EMAIL.md](docs/EMAIL.md).
+
 **Waiters:** see only the tables assigned to them (plus unassigned tables, so none is left uncovered), with alerts sent only to the assigned waiter.
 
 **Kitchen:** four-column live board · **Stock** tab to switch dishes off or count portions (dishes turn off by themselves at 0) · **reject with a reason** — “item out of stock” marks the dish Sold out for everyone and tells the guest which item ran out · 80 mm **kitchen tickets** (print per order, or auto-print new orders).

@@ -179,6 +179,7 @@ export default function PlatformUsersSection({ realtimeTick = 0 }) {
           name: res.user?.name || cleanName,
           email: res.user?.email || cleanEmail,
           inviteUrl: `${window.location.origin}/accept-invite?token=${encodeURIComponent(res.inviteToken)}`,
+          deliveryStatus: res.deliveryStatus || 'pending_manual_delivery',
         });
       }
     } catch (err) {
@@ -891,8 +892,19 @@ export default function PlatformUsersSection({ realtimeTick = 0 }) {
                 </button>
               </div>
               <p className="font-sans text-[13px] text-muted">
-                Email delivery is not configured on the backend. Share this one-time acceptance link
-                directly with <strong>{inviteResult.email}</strong>.
+                {inviteResult.deliveryStatus === 'sent' ? (
+                  <>
+                    We emailed the invitation to <strong>{inviteResult.email}</strong>. If it doesn't
+                    arrive, share this one-time link yourself.
+                  </>
+                ) : (
+                  <>
+                    {inviteResult.deliveryStatus === 'failed'
+                      ? "The invitation email couldn't be sent."
+                      : "Email isn't set up on this server."}{' '}
+                    Share this one-time acceptance link directly with <strong>{inviteResult.email}</strong>.
+                  </>
+                )}
               </p>
               <code className="font-mono text-[12px] text-text break-all bg-background rounded-md p-3">
                 {inviteResult.inviteUrl}

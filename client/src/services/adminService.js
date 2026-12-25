@@ -287,6 +287,15 @@ export async function inviteAdminStaff(payload) {
   return res?.data || null;
 }
 
+/** A fresh invitation link for staff who haven't accepted yet, emailed again when email is set up. */
+export async function resendAdminStaffInvite(userId) {
+  const res = await apiClient.post(
+    `/admin/staff/${encodeURIComponent(String(userId || '').trim())}/invitation/resend`,
+    {}
+  );
+  return res?.data || null;
+}
+
 export async function updateAdminStaffMember(userId, payload) {
   const res = await apiClient.patch(
     `/admin/staff/${encodeURIComponent(String(userId || '').trim())}`,

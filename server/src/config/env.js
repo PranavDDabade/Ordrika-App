@@ -96,6 +96,20 @@ export function validateEnv() {
   const twilioWhatsappFrom = (process.env.TWILIO_WHATSAPP_FROM || '').trim();
   const twilioConfigured = !isPlaceholder(twilioAccountSid) && !isPlaceholder(twilioAuthToken);
 
+  // Optional: emails (password reset, staff invites, welcome) through Resend (resend.com)
+  const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+  const emailFrom = (process.env.EMAIL_FROM || '').trim();
+  const emailReplyTo = (process.env.EMAIL_REPLY_TO || '').trim();
+  const resendConfigured = !isPlaceholder(resendApiKey) && resendApiKey.startsWith('re_');
+  if (resendConfigured && !emailFrom) {
+    throw new Error(
+      'EMAIL_FROM is required when RESEND_API_KEY is set, e.g. "CafeFlow <no-reply@yourdomain.com>" (the domain must be verified in Resend).'
+    );
+  }
+  if (emailFrom && !/^(?:[^<>]*<)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(emailFrom)) {
+    throw new Error('Invalid EMAIL_FROM. Use "Name <address@domain>" or a plain address.');
+  }
+
   // Public URL of the customer app, used in links inside WhatsApp/SMS messages
   const publicAppUrl = (process.env.PUBLIC_APP_URL || corsOrigins[0] || '').trim().replace(/\/+$/, '');
 
@@ -120,6 +134,10 @@ export function validateEnv() {
     twilioWhatsappFrom,
     twilioConfigured,
     publicAppUrl,
+    resendApiKey: resendConfigured ? resendApiKey : '',
+    emailFrom,
+    emailReplyTo,
+    resendConfigured,
   };
 }
 

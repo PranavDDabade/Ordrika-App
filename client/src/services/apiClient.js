@@ -162,6 +162,8 @@ async function request(
     const isAuthPublicRoute =
       path.startsWith('/auth/login') ||
       path.startsWith('/auth/accept-invite') ||
+      path.startsWith('/auth/forgot-password') ||
+      path.startsWith('/auth/reset-password') ||
       path.startsWith('/public/');
 
     if (
