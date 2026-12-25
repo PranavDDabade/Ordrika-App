@@ -12,6 +12,11 @@ import {
   completeServedOrder,
   resolveWaiterAssistance,
 } from '../services/orderLifecycleService.js';
+import {
+  confirmUpiPayment,
+  listUpiPayments,
+  rejectUpiPayment,
+} from '../services/upiPaymentService.js';
 
 function waiterAction(run) {
   return async (req, res, next) => {
@@ -34,6 +39,22 @@ function waiterAction(run) {
 export const patchCompleteWaiterOrder = waiterAction(completeServedOrder);
 export const postClearWaiterTable = waiterAction(clearTable);
 export const patchResolveWaiterAssistance = waiterAction(resolveWaiterAssistance);
+
+// Direct UPI payments waiting for staff to check
+export async function getWaiterUpiPayments(req, res, next) {
+  try {
+    const data = await listUpiPayments({ cafeId: req.cafeId, user: req.user, query: req.query });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+export const postConfirmWaiterUpiPayment = waiterAction(({ paymentId, ...rest }) =>
+  confirmUpiPayment({ ...rest, paymentId })
+);
+export const postRejectWaiterUpiPayment = waiterAction(({ paymentId, ...rest }) =>
+  rejectUpiPayment({ ...rest, paymentId })
+);
 
 export async function getWaiterTables(req, res, next) {
   try {

@@ -34,6 +34,8 @@ const ADMIN_SOCKET_EVENTS = [
   'payment:captured',
   'payment:failed',
   'payment:refund_updated',
+  'upi:claimed',
+  'upi:decided',
   'table:status_updated',
   'waiter:assistance_created',
   'waiter:assistance_acknowledged',

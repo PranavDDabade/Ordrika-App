@@ -1,6 +1,16 @@
 /** How guests may pay, as the owner set it in Settings. */
 export const PAYMENT_METHOD_OPTIONS = ['both', 'counter', 'online'];
 
+// name@bank, e.g. willowcafe@okaxis or 9876543210@ybl
+export const UPI_VPA_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$/i;
+
+/** The cafe's own UPI ID for direct payments, or null when not set up. */
+export function getUpiDetails(cafe) {
+  const upi = cafe?.upi;
+  if (!upi?.enabled || !UPI_VPA_PATTERN.test(upi.vpa || '')) return null;
+  return { vpa: upi.vpa, payeeName: upi.payeeName || cafe.name || '' };
+}
+
 export function getPaymentOptions(cafe) {
   const methods = PAYMENT_METHOD_OPTIONS.includes(cafe?.preferences?.paymentMethods)
     ? cafe.preferences.paymentMethods
@@ -11,6 +21,8 @@ export function getPaymentOptions(cafe) {
     methods,
     counterAllowed: methods !== 'online',
     onlineAllowed: methods !== 'counter',
+    // Direct UPI counts as paying online
+    upi: methods !== 'counter' ? getUpiDetails(cafe) : null,
   };
 }
 
@@ -21,8 +33,11 @@ export function getPaymentOptions(cafe) {
  */
 export function paymentMethodRefusal(cafe, paymentMethod) {
   const options = getPaymentOptions(cafe);
-  if (paymentMethod === 'razorpay' && !options.onlineAllowed) {
+  if ((paymentMethod === 'razorpay' || paymentMethod === 'upi') && !options.onlineAllowed) {
     return 'This cafe takes payment at the counter only.';
+  }
+  if (paymentMethod === 'upi' && !options.upi) {
+    return 'This cafe does not take UPI payments right now.';
   }
   if (paymentMethod === 'pay_at_counter' && options.timing === 'advance' && !options.counterAllowed) {
     return 'This cafe takes online payment only. Please pay online to place your order.';

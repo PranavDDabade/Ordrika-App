@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import UpiChecksPanel from '../../../components/staff/UpiChecksPanel.jsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RefreshCw, Search, X } from 'lucide-react';
 import PageHeader from './PageHeader';
@@ -209,6 +210,8 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
         feedbackLabel="Updated"
         onAction={() => loadData({ silent: false })}
       />
+
+      <UpiChecksPanel area="admin" refreshKey={realtimeTick} className="max-w-[880px]" />
 
       <section
         aria-label="Live order summary"

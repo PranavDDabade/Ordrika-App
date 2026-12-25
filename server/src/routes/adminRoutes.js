@@ -30,6 +30,9 @@ router.get('/orders', adminController.getOrders);
 router.get('/orders/:orderNumber', adminController.getOrder);
 router.patch('/orders/:orderNumber/status', adminController.patchOrderStatus);
 router.post('/orders/:orderNumber/refund', adminController.postOrderRefund);
+router.get('/upi-payments', requireFeature('order_management'), adminController.getUpiPayments);
+router.post('/upi-payments/:paymentId/confirm', requireFeature('order_management'), adminController.postConfirmUpiPayment);
+router.post('/upi-payments/:paymentId/reject', requireFeature('order_management'), adminController.postRejectUpiPayment);
 
 // Customer feedback
 router.get('/feedback', adminController.getFeedback);

@@ -13,6 +13,9 @@ import {
   patchCompleteWaiterOrder,
   patchResolveWaiterAssistance,
   postClearWaiterTable,
+  getWaiterUpiPayments,
+  postConfirmWaiterUpiPayment,
+  postRejectWaiterUpiPayment,
 } from '../controllers/waiterController.js';
 
 const router = Router();
@@ -36,5 +39,8 @@ router.get('/assistance', getWaiterAssistance);
 router.patch('/assistance/:requestId/acknowledge', patchAcknowledgeWaiterAssistance);
 router.patch('/assistance/:requestId/resolve', patchResolveWaiterAssistance);
 router.get('/stats', getWaiterDashboardStats);
+router.get('/upi-payments', getWaiterUpiPayments);
+router.post('/upi-payments/:paymentId/confirm', postConfirmWaiterUpiPayment);
+router.post('/upi-payments/:paymentId/reject', postRejectWaiterUpiPayment);
 
 export default router;

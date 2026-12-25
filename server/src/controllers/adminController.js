@@ -1,5 +1,10 @@
 import * as adminService from '../services/adminService.js';
 import { getAdminFeedback } from '../services/feedbackService.js';
+import {
+  confirmUpiPayment,
+  listUpiPayments,
+  rejectUpiPayment,
+} from '../services/upiPaymentService.js';
 
 function asyncHandler(fn, statusCode = 200) {
   return async (req, res, next) => {
@@ -283,6 +288,15 @@ export const patchBusinessHours = asyncHandler((req) =>
     user: req.user,
     body: req.body,
   })
+);
+export const getUpiPayments = asyncHandler((req) =>
+  listUpiPayments({ cafeId: req.cafeId, user: req.user, query: req.query })
+);
+export const postConfirmUpiPayment = asyncHandler((req) =>
+  confirmUpiPayment({ cafeId: req.cafeId, user: req.user, paymentId: req.params.paymentId })
+);
+export const postRejectUpiPayment = asyncHandler((req) =>
+  rejectUpiPayment({ cafeId: req.cafeId, user: req.user, paymentId: req.params.paymentId, body: req.body })
 );
 export const patchPreferences = asyncHandler((req) =>
   adminService.updateAdminPreferences({

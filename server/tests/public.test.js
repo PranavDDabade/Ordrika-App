@@ -460,7 +460,7 @@ test('9 & 10 & 11. Rejects sold-out items, cross-cafe items, and invalid add-ons
 });
 
 test('12. Payment method validation: rejects card/upi, keeps pay_at_counter and razorpay Pending', async () => {
-  for (const unsupported of ['card', 'upi', 'cash', 'counter']) {
+  for (const unsupported of ['card', 'cash', 'counter']) {
     const res = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
       method: 'POST',
       body: {
@@ -472,6 +472,19 @@ test('12. Payment method validation: rejects card/upi, keeps pay_at_counter and 
     });
     assert.equal(res.status, 400, `Expected 400 for paymentMethod="${unsupported}"`);
   }
+
+  // UPI is a known method, but only for cafes that set up their own UPI ID (see test:upi)
+  const upiRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {
+    method: 'POST',
+    body: {
+      qrToken: validTableQrToken,
+      idempotencyKey: `unsupported-upi-${Date.now()}`,
+      paymentMethod: 'upi',
+      items: [{ menuItemId: testLatteItem._id.toString(), quantity: 1 }],
+    },
+  });
+  assert.equal(upiRes.status, 409);
+  assert.match(JSON.stringify(upiRes.data), /does not take UPI/);
 
   // pay_at_counter stays Pending (and ignore client attempt to spoof paymentStatus: "Paid")
   const counterRes = await apiRequest(baseUrl, `/api/public/${testCafe.slug}/orders`, {

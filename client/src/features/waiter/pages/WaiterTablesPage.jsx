@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
+import UpiChecksPanel from '../../../components/staff/UpiChecksPanel.jsx';
 import { motion } from 'framer-motion';
 import { useAuth } from '../../../context/AuthContext';
 import WaiterHeader from '../components/WaiterHeader';
@@ -26,6 +27,7 @@ export default function WaiterTablesPage() {
     clearTable,
     soundEnabled,
     toggleSound,
+    realtimeTick,
   } = useOutletContext();
 
   const visibleTables = useMemo(() => {
@@ -54,6 +56,7 @@ export default function WaiterTablesPage() {
       />
 
       <main className="flex-1 px-6 py-5 flex flex-col items-start gap-4">
+        <UpiChecksPanel area="waiter" refreshKey={realtimeTick} />
         <Link
           to="/waiter/ready"
           className="w-full bg-secondary rounded-lg px-4 py-3.5 flex items-center justify-between gap-4 font-sans font-semibold text-[14px] leading-[20px] text-text hover:bg-secondary/80 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"

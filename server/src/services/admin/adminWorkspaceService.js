@@ -1,4 +1,4 @@
-import { PAYMENT_METHOD_OPTIONS } from '../../utils/paymentOptions.js';
+import { PAYMENT_METHOD_OPTIONS, UPI_VPA_PATTERN } from '../../utils/paymentOptions.js';
 import { Cafe } from '../../models/Cafe.js';
 import { Category } from '../../models/Category.js';
 import { Order } from '../../models/Order.js';
@@ -497,6 +497,11 @@ function formatCafeSettings(cafe) {
     },
     businessHours: cafe.businessHours || { weekday: '', weekend: '' },
     preferences: cafe.preferences || {},
+    upi: {
+      enabled: Boolean(cafe.upi?.enabled),
+      vpa: cafe.upi?.vpa || '',
+      payeeName: cafe.upi?.payeeName || '',
+    },
     taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
     branding: formatBranding(cafe),
     loyalty: getLoyaltyConfig(cafe),
@@ -678,6 +683,34 @@ const ALLOWED_PREFERENCE_KEYS = [
   'dailySummary',
 ];
 
+/** Validates and stores the cafe's own UPI ID for direct guest payments. */
+function applyUpiSettings(cafe, upi) {
+  if (!upi || typeof upi !== 'object' || Array.isArray(upi)) {
+    throw createAdminError('upi must be an object.', 400);
+  }
+  if (!cafe.upi) cafe.upi = {};
+  const next = {
+    enabled: upi.enabled === undefined ? Boolean(cafe.upi.enabled) : upi.enabled,
+    vpa: upi.vpa === undefined ? cafe.upi.vpa || '' : upi.vpa,
+    payeeName: upi.payeeName === undefined ? cafe.upi.payeeName || '' : upi.payeeName,
+  };
+  if (typeof next.enabled !== 'boolean') throw createAdminError('upi.enabled must be a boolean.', 400);
+  if (typeof next.vpa !== 'string' || typeof next.payeeName !== 'string') {
+    throw createAdminError('UPI ID and name must be text.', 400);
+  }
+  next.vpa = next.vpa.trim().toLowerCase();
+  next.payeeName = next.payeeName.trim();
+  if (next.vpa && !UPI_VPA_PATTERN.test(next.vpa)) {
+    throw createAdminError('Enter a valid UPI ID, like yourcafe@okaxis.', 400);
+  }
+  if (next.payeeName.length > 60) throw createAdminError('UPI name must be 60 characters or fewer.', 400);
+  if (next.enabled && !next.vpa) throw createAdminError('Add your UPI ID before turning on UPI payments.', 400);
+  cafe.upi.enabled = next.enabled;
+  cafe.upi.vpa = next.vpa;
+  cafe.upi.payeeName = next.payeeName;
+  return 1;
+}
+
 export async function updateAdminPreferences({ cafeId, user, body = {} }) {
   const cafeObjectId = toObjectId(cafeId, 'cafeId');
   const cafe = await Cafe.findById(cafeObjectId);
@@ -705,6 +738,10 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
     }
     cafe.preferences.paymentMethods = body.paymentMethods;
     updatedCount += 1;
+  }
+
+  if (body.upi !== undefined) {
+    updatedCount += applyUpiSettings(cafe, body.upi);
   }
 
   if (updatedCount === 0) {

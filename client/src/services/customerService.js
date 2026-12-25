@@ -181,6 +181,8 @@ async function postOrderAction(action, { cafeSlug, orderNumber, trackingToken },
 export const cancelPublicOrder = (session) => postOrderAction('cancel', session);
 export const switchOrderToCounter = (session) => postOrderAction('payment/counter', session);
 export const refreshOrderPayment = (session) => postOrderAction('payment/refresh', session);
+/** The guest paid this order to the cafe's UPI ID; staff check the reference. */
+export const claimOrderUpi = ({ reference, ...session }) => postOrderAction('upi', session, { reference });
 export const submitOrderFeedback = ({ rating, comment, ...session }) =>
   postOrderAction('feedback', session, { rating, comment });
 
@@ -259,6 +261,12 @@ export async function verifyBillPayment(credentials, razorpayResponse) {
 /** Asks the server to look for a bill payment the browser never reported. */
 export async function refreshBillPayment(credentials) {
   const res = await postBill('payment/refresh', credentials);
+  return res?.data || null;
+}
+
+/** The guest paid the whole table bill to the cafe's UPI ID; returns { upiPayment, bill }. */
+export async function claimBillUpi(credentials, reference) {
+  const res = await postBill('upi', credentials, { reference });
   return res?.data || null;
 }
 

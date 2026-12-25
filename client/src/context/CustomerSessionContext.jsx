@@ -135,6 +135,8 @@ export function CustomerSessionProvider({ children }) {
 
   // Waiter assistance state keyed by request type: 'idle' | 'submitting' | 'pending' | 'acknowledged'
   const [assistanceByType, setAssistanceByType] = useState({});
+  // Latest table-level UPI payment event (sent / confirmed / rejected) for the bill screen
+  const [lastUpiUpdate, setLastUpiUpdate] = useState(null);
   const [assistanceNotice, setAssistanceNotice] = useState('');
 
   const validatingRef = useRef(false);
@@ -562,6 +564,8 @@ export function CustomerSessionProvider({ children }) {
     },
     onOrderEvent: handleCustomerOrderSocketEvent,
     onPaymentEvent: handleCustomerOrderSocketEvent,
+    // A UPI payment for this table was sent or checked by staff: the bill screen reloads
+    onUpiUpdated: (payload) => setLastUpiUpdate({ ...payload, receivedAt: Date.now() }),
     onAssistanceAcknowledged: handleAssistanceAcknowledged,
     onTableStatus: (payload) => {
       // The table was freed while this phone was open: the next guests start a new visit
@@ -651,6 +655,7 @@ export function CustomerSessionProvider({ children }) {
       socketError: customerSocket.socketError,
       assistanceByType,
       assistanceNotice,
+      lastUpiUpdate,
       refreshMenu,
       revalidateQrSession,
       setActiveOrderSession,
@@ -681,6 +686,7 @@ export function CustomerSessionProvider({ children }) {
       customerSocket.socketError,
       assistanceByType,
       assistanceNotice,
+      lastUpiUpdate,
       refreshMenu,
       revalidateQrSession,
       setActiveOrderSession,

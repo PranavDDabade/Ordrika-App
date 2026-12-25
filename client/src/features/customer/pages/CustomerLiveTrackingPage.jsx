@@ -20,6 +20,7 @@ import { formatPaise } from '../../../utils/currency.js';
 import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
 import { downloadReceipt } from '../../../utils/receipt.js';
 import OrderActions from '../components/OrderActions.jsx';
+import OrderUpiPayment from '../components/OrderUpiPayment.jsx';
 import BillLink from '../components/BillLink.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
@@ -273,7 +274,8 @@ export default function CustomerLiveTrackingPage() {
             </motion.button>
           )}
 
-          <div className="print:hidden">
+          <div className="print:hidden flex flex-col gap-3">
+            <OrderUpiPayment key={`upi-${order?.orderNumber}`} orderSession={activeOrderSession} />
             <OrderActions key={`actions-${order?.orderNumber}`} orderSession={activeOrderSession} />
           </div>
 

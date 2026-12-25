@@ -45,6 +45,7 @@ import {
 } from '../services/loyaltyService.js';
 import { isMessagingConfigured } from '../services/notificationService.js';
 import { getEnv } from '../config/env.js';
+import { claimOrderUpiPayment, claimTableBillUpiPayment } from '../services/upiPaymentService.js';
 import { canTakeGuestOrders } from '../services/subscription/subscriptionAccessService.js';
 
 /** Open state for guests. A cafe whose subscription ended shows its menu but takes no orders. */
@@ -150,6 +151,8 @@ export async function getWelcome(req, res, next) {
             requireCustomerDetails: Boolean(cafe.preferences?.requireCustomerDetails),
             payBeforeCooking: cafe.preferences?.payBeforeCooking === true,
             paymentMethods: getPaymentOptions(cafe).methods,
+            // The cafe's own UPI ID when direct UPI payment is on (null otherwise)
+            upi: getPaymentOptions(cafe).upi,
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
           seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
@@ -314,6 +317,22 @@ function customerOrderAction(run) {
 
 export const refreshOrderPayment = customerOrderAction(refreshCustomerPayment);
 export const switchToCounterPayment = customerOrderAction(switchOrderToCounter);
+export const claimOrderUpi = customerOrderAction(claimOrderUpiPayment);
+
+/**
+ * POST /api/public/:cafeSlug/bill/upi: the guest paid the whole table bill to the cafe's UPI ID
+ * and gives the UPI reference number for staff to check.
+ */
+export async function postTableBillUpi(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const upiPayment = await claimTableBillUpiPayment({ cafe, table, payload: req.body });
+    const bill = await getTableBill({ cafe, table });
+    return res.status(201).json({ ok: true, data: { upiPayment, bill } });
+  } catch (err) {
+    return next(err);
+  }
+}
 export const cancelOrder = customerOrderAction(cancelCustomerOrder);
 export const submitFeedback = customerOrderAction(submitOrderFeedback);
 
