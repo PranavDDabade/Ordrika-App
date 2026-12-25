@@ -4,7 +4,8 @@ const { Schema } = mongoose;
 
 /**
  * A payment the guest made straight to the cafe's UPI ID. Nothing confirms UPI payments
- * automatically, so the guest gives the 12-digit UPI reference and staff confirm or reject it.
+ * automatically: the guest says they paid (optionally with the 12-digit UPI reference) and staff
+ * confirm or reject it.
  * Covers one order (pay in advance) or the whole table bill (pay at the end).
  */
 const upiPaymentSchema = new Schema(
@@ -17,7 +18,8 @@ const upiPaymentSchema = new Schema(
     orderNumbers: [{ type: Number }],
     amountPaise: { type: Number, required: true, min: 1 },
     vpa: { type: String, required: true },
-    reference: { type: String, required: true },
+    // Optional 12-digit UPI reference (UTR); empty when the guest did not add one
+    reference: { type: String, default: '' },
     // Same as reference while the claim is open or confirmed, so one reference cannot pay twice.
     // Cleared on rejection so the guest can correct a typo.
     activeReference: { type: String, default: null },

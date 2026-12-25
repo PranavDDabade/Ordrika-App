@@ -58,7 +58,8 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
   const submit = async (event) => {
     event.preventDefault();
     const clean = reference.replace(/[\s-]+/g, '');
-    if (!REFERENCE_PATTERN.test(clean)) {
+    // The reference is optional; when typed it must be complete
+    if (clean && !REFERENCE_PATTERN.test(clean)) {
       setError(t('upi.badRef'));
       return;
     }
@@ -96,7 +97,7 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
           <Hourglass className="w-4 h-4" aria-hidden="true" />
         </motion.span>
         <p role="status" className="font-sans text-[14px] leading-[20px] text-text">
-          {t('upi.waiting', { ref: claim.reference })}
+          {claim.reference ? t('upi.waiting', { ref: claim.reference }) : t('upi.waitingNoRef')}
         </p>
       </section>
     );
@@ -206,7 +207,9 @@ export default function UpiPayPanel({ upi, amountPaise, note, claim, onSubmit })
       <form onSubmit={submit} className="flex flex-col gap-2 border-t border-border pt-4" noValidate>
         <p className="font-sans text-[13px] leading-[19px] text-text">{t('upi.step2')}</p>
         <label className="w-full bg-background rounded-lg px-4 py-2.5 flex flex-col gap-0.5 focus-within:ring-2 focus-within:ring-primary">
-          <span className="font-sans text-[11px] font-semibold text-muted">{t('upi.refLabel')}</span>
+          <span className="font-sans text-[11px] font-semibold text-muted">
+            {t('upi.refLabel')} · {t('common.optional')}
+          </span>
           <input
             type="text"
             inputMode="numeric"

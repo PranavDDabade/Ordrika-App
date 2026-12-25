@@ -210,7 +210,7 @@ export default function UpiSettingsCard({ upi, paymentMethods, onSaved, onError 
           upload your QR above. Guests can always pay by scanning it or by typing your UPI ID.
         </li>
         <li>When this is on, guests pay online by UPI instead of the card checkout.</li>
-        <li>UPI orders go to the kitchen straight away, like counter orders. Guests give the 12-digit UPI reference so your staff can match the payment.</li>
+        <li>UPI orders go to the kitchen straight away, like counter orders. Guests tap “I’ve paid” and may add the 12-digit UPI reference; staff match each payment by reference, or by amount, time and the table/order note.</li>
         {paymentMethods === 'counter' && (
           <li className="text-text font-semibold">“Counter only” is selected above, so guests will not see UPI until you allow online payment.</li>
         )}

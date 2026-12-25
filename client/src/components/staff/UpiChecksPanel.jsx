@@ -66,7 +66,9 @@ export default function UpiChecksPanel({ area, refreshKey = 0, className = '' })
           <h2 className="font-sans font-semibold text-[14px] text-text">
             UPI payments to check <span className="tabular text-muted">({payments.length})</span>
           </h2>
-          <p className="font-sans text-[12px] text-muted">Find the reference number in your UPI app, then answer.</p>
+          <p className="font-sans text-[12px] text-muted">
+            Find each payment in your UPI app (reference number, or amount and time), then answer.
+          </p>
         </div>
       </div>
 
@@ -96,8 +98,14 @@ export default function UpiChecksPanel({ area, refreshKey = 0, className = '' })
                         : `order #${p.orderNumbers[0]}`}
                     </p>
                     <p className="font-sans text-[12px] text-muted">
-                      Ref <span className="font-mono text-[13px] text-text tracking-wide">{p.reference}</span> ·{' '}
-                      {minutesAgo(p.claimedAt)}
+                      {p.reference ? (
+                        <>
+                          Ref <span className="font-mono text-[13px] text-text tracking-wide">{p.reference}</span>
+                        </>
+                      ) : (
+                        <span className="text-text">No reference: match the amount, time and note</span>
+                      )}{' '}
+                      · {minutesAgo(p.claimedAt)}
                     </p>
                   </div>
                   <span className="font-display font-semibold text-[18px] text-text tabular whitespace-nowrap">
@@ -109,7 +117,7 @@ export default function UpiChecksPanel({ area, refreshKey = 0, className = '' })
                   <div className="flex flex-col gap-2">
                     <p className="font-sans text-[12px] text-text">Why? The guest sees this.</p>
                     <div className="flex flex-wrap gap-1.5">
-                      {REASONS.map((reason) => (
+                      {REASONS.filter((reason) => p.reference || !/Reference/.test(reason)).map((reason) => (
                         <button
                           key={reason}
                           type="button"

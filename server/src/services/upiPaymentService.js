@@ -19,10 +19,13 @@ function upiError(message, statusCode) {
   return err;
 }
 
+// Optional: guests who cannot find it just say they paid, and staff match the payment by amount,
+// time and the table/order note instead. When given, it must be a whole 12-digit reference.
 function normalizeReference(raw) {
   const reference = String(raw ?? '').replace(/[\s-]+/g, '');
+  if (reference === '') return '';
   if (!REFERENCE_PATTERN.test(reference)) {
-    throw upiError('Enter the 12-digit UPI reference number (UTR) shown in your UPI app.', 400);
+    throw upiError('Enter all 12 digits of the UPI reference number (UTR), or leave it empty.', 400);
   }
   return reference;
 }
@@ -56,7 +59,8 @@ async function createClaim({ cafe, table, orders, scope, rawReference }) {
             amountPaise,
             vpa: upi.vpa,
             reference,
-            activeReference: reference,
+            // Only real references are checked for reuse (the unique index skips null)
+            activeReference: reference || null,
           },
         ],
         { session }
