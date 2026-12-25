@@ -39,6 +39,7 @@ function BillContent() {
     assistanceNotice,
     lastUpiUpdate,
     requestAssistance,
+    refreshCafeSettings,
   } = useCustomerSession();
 
   const t = useT();
@@ -54,6 +55,11 @@ function BillContent() {
   // The cafe's own UPI ID replaces the platform's Razorpay checkout: money goes straight to the cafe
   const upi = cafeUpi(cafe);
   const razorpayOnline = onlineAllowed && !upi;
+
+  // How the bill can be paid comes from the owner's settings, which may have changed since the scan
+  useEffect(() => {
+    refreshCafeSettings?.();
+  }, [refreshCafeSettings]);
 
   const loadBill = useCallback(async () => {
     if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) return;
@@ -112,6 +118,7 @@ function BillContent() {
       setPayState('idle');
       setPayNotice(err?.message || t('billPage.notCompleted'));
       loadBill();
+      if (err?.status === 409) refreshCafeSettings?.();
       return;
     }
     let response;

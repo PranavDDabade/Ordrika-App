@@ -17,6 +17,7 @@ import {
   toObjectId,
 } from './adminHelpers.js';
 import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
+import { emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -749,6 +750,7 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
   }
 
   await cafe.save();
+  emitCafeSettingsUpdated({ cafeId: cafe._id });
 
   await recordAdminAudit({
     cafeId,

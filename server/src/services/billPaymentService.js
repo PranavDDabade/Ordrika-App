@@ -44,6 +44,9 @@ export async function startTableBillPayment({ cafe, table, razorpayGateway = nul
   if (!getPaymentOptions(cafe).onlineAllowed) {
     throw billError('This cafe takes payment at the counter only.', 409);
   }
+  if (getPaymentOptions(cafe).upi) {
+    throw billError('This cafe now takes UPI payments directly. Please pay by UPI below.', 409);
+  }
   const orders = await findOpenBillOrders({ cafe, table });
   const amountPaise = orders.reduce((sum, order) => sum + (order.totalPaise || 0), 0);
   if (orders.length === 0 || amountPaise <= 0) {

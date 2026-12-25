@@ -434,3 +434,13 @@ export function emitUpiPaymentDecided({ cafeId, payment, orders = [] }) {
     }
   }
 }
+
+/**
+ * The owner changed how guests order or pay. Open guest pages reload the cafe's settings, so a
+ * page opened earlier does not keep offering a payment option that is gone.
+ */
+export function emitCafeSettingsUpdated({ cafeId }) {
+  safeEmitToRoom(getCustomerMenuRoom(cafeId), 'cafe:settings_updated', {
+    updatedAt: new Date().toISOString(),
+  });
+}

@@ -383,7 +383,7 @@ export default function CustomerLiveTrackingPage() {
                   <span className="tabular">{formatPaise(order.totalPaise)}</span>
                 </div>
                 <p className="text-[12px] text-muted">
-                  {order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {order.paymentStatus}
+                  {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {order.paymentStatus}
                 </p>
                 {order.loyaltyPointsEarned > 0 && (
                   <p className="mt-1 self-start inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-[12px] font-semibold text-primary">
