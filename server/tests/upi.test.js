@@ -355,3 +355,32 @@ test('7. The owner can upload the payment QR from their own UPI app; guests get 
   assert.equal(cleared.body.data.settings.upi.qrUrl, '');
   await Asset.deleteMany({ _id: { $in: [logo._id, asset.id] } });
 });
+
+test('8. The UPI reference is optional: staff match by amount and time instead', async () => {
+  await setPreferences({ payBeforeCooking: true, paymentMethods: 'both', upi: { enabled: true, vpa: 'willowcafe@okaxis' } });
+  const claimOne = async () => {
+    const placed = await place('advance', 'upi');
+    assert.equal(placed.status, 201, JSON.stringify(placed.body));
+    const { order, trackingToken } = placed.body.data;
+    const claim = await api(`/api/public/${SLUG}/orders/${order.orderNumber}/upi`, {
+      method: 'POST',
+      body: {},
+      token: trackingToken,
+    });
+    assert.equal(claim.status, 200, JSON.stringify(claim.body));
+    return { order, claim: claim.body.data.upiPayment };
+  };
+  // Two claims without a reference do not clash with each other
+  const first = await claimOne();
+  const second = await claimOne();
+  assert.equal(first.claim.reference, '');
+  assert.equal(second.claim.status, 'claimed');
+
+  const list = await api('/api/admin/upi-payments', { token: tokens.owner });
+  assert.ok(list.body.data.upiPayments.some((p) => p.id === first.claim.id && p.reference === ''));
+
+  const confirmed = await api(`/api/admin/upi-payments/${first.claim.id}/confirm`, { method: 'POST', token: tokens.owner, body: {} });
+  assert.equal(confirmed.status, 200);
+  const paid = await Order.findOne({ cafeId: cafe._id, orderNumber: first.order.orderNumber }).lean();
+  assert.equal(paid.paymentStatus, 'Paid');
+});
