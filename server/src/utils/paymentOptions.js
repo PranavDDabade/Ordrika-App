@@ -8,7 +8,11 @@ export const UPI_VPA_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63
 export function getUpiDetails(cafe) {
   const upi = cafe?.upi;
   if (!upi?.enabled || !UPI_VPA_PATTERN.test(upi.vpa || '')) return null;
-  return { vpa: upi.vpa, payeeName: upi.payeeName || cafe.name || '' };
+  return {
+    vpa: upi.vpa,
+    payeeName: upi.payeeName || cafe.name || '',
+    qrUrl: upi.qrAssetId ? `/api/assets/${upi.qrAssetId.toString()}` : '',
+  };
 }
 
 export function getPaymentOptions(cafe) {

@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Check, Loader2, Smartphone } from 'lucide-react';
+import { Check, ImagePlus, Loader2, Smartphone, Trash2 } from 'lucide-react';
 import { updateAdminPreferences } from '../../../services/adminService';
+import { resolveServerAssetUrl } from '../../../services/apiClient';
+import { uploadCafeImage } from '../../../utils/imageUpload';
 
 const VPA_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$/i;
 
@@ -14,6 +16,36 @@ export default function UpiSettingsCard({ upi, paymentMethods, onSaved, onError 
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(0);
   const [fieldError, setFieldError] = useState('');
+  const [qrBusy, setQrBusy] = useState(false);
+  const fileRef = useRef(null);
+
+  // The QR saves on its own, straight after upload or removal
+  const saveQr = async (qrAssetId) => {
+    setQrBusy(true);
+    onError?.('');
+    try {
+      onSaved?.(await updateAdminPreferences({ upi: { qrAssetId } }));
+    } catch (err) {
+      onError?.(err?.message || 'Unable to save the QR code.');
+    } finally {
+      setQrBusy(false);
+    }
+  };
+
+  const handleQrFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setQrBusy(true);
+    onError?.('');
+    try {
+      const asset = await uploadCafeImage(file, 'upi_qr');
+      await saveQr(asset.id);
+    } catch (err) {
+      onError?.(err?.message || 'Unable to upload the QR code.');
+      setQrBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (upi) setDraft({ enabled: Boolean(upi.enabled), vpa: upi.vpa || '', payeeName: upi.payeeName || '' });
@@ -124,8 +156,59 @@ export default function UpiSettingsCard({ upi, paymentMethods, onSaved, onError 
       </div>
       {fieldError && <p role="alert" className="font-sans text-[12px] text-danger -mt-2">{fieldError}</p>}
 
+      <div className="flex flex-col sm:flex-row gap-4 rounded-md bg-background p-4">
+        <div className="w-28 h-28 shrink-0 rounded-md bg-surface border border-dashed border-border flex items-center justify-center overflow-hidden">
+          {upi?.qrUrl ? (
+            <img src={resolveServerAssetUrl(upi.qrUrl)} alt="Your UPI QR code" className="w-full h-full object-contain" />
+          ) : (
+            <ImagePlus className="w-6 h-6 text-muted" aria-hidden="true" />
+          )}
+        </div>
+        <div className="flex flex-col gap-2 min-w-0">
+          <span className="font-sans font-semibold text-[13px] text-text">Your payment QR (recommended)</span>
+          <p className="font-sans text-[12px] leading-[18px] text-muted">
+            Upload the QR from your UPI app (PhonePe, Google Pay, Paytm or your bank). Guests scan it and type the
+            amount themselves. This works even when a UPI app refuses the one-tap payment with “limit exceeded”.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label="Upload UPI QR code"
+              onChange={handleQrFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={qrBusy}
+              onClick={() => fileRef.current?.click()}
+              className="h-9 px-4 rounded-full border border-border bg-surface font-sans font-semibold text-[12px] text-primary inline-flex items-center gap-1.5 hover:bg-secondary disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            >
+              {qrBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
+              {upi?.qrUrl ? 'Replace QR' : 'Upload QR'}
+            </button>
+            {upi?.qrUrl && (
+              <button
+                type="button"
+                disabled={qrBusy}
+                onClick={() => saveQr(null)}
+                className="h-9 px-4 rounded-full font-sans font-semibold text-[12px] text-danger inline-flex items-center gap-1.5 hover:bg-secondary disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Remove
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
       <ul className="flex flex-col gap-1.5 font-sans text-[12px] leading-[18px] text-muted list-disc pl-5">
-        <li>Use a business UPI ID (PhonePe Business, Paytm for Business, Google Pay for Business). Some UPI apps limit payments to personal UPI IDs.</li>
+        <li>
+          If guests see <span className="font-semibold text-text">“limit exceeded”</span> in GPay or PhonePe: UPI apps block
+          one-tap payments with a filled-in amount to a <span className="font-semibold text-text">personal</span> UPI ID.
+          Use a business UPI ID (PhonePe Business, Paytm for Business, Google Pay for Business) for one-tap payments, and
+          upload your QR above. Guests can always pay by scanning it or by typing your UPI ID.
+        </li>
         <li>When this is on, guests pay online by UPI instead of the card checkout.</li>
         <li>UPI orders go to the kitchen straight away, like counter orders. Guests give the 12-digit UPI reference so your staff can match the payment.</li>
         {paymentMethods === 'counter' && (

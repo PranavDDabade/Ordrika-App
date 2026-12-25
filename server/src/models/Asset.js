@@ -2,7 +2,8 @@ import mongoose from 'mongoose';
 
 const { Schema } = mongoose;
 
-export const ASSET_KINDS = Object.freeze(['logo', 'menu']);
+// upi_qr: the cafe's own payment QR from its UPI app, shown to guests as-is
+export const ASSET_KINDS = Object.freeze(['logo', 'menu', 'upi_qr']);
 export const ASSET_CONTENT_TYPES = Object.freeze(['image/webp', 'image/jpeg', 'image/png']);
 export const MAX_ASSET_BYTES = 1024 * 1024; // 1 MB (client resizes before upload)
 
