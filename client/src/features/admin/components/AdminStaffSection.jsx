@@ -6,6 +6,7 @@ import {
   getAdminStaff,
   getAdminTables,
   inviteAdminStaff,
+  resendAdminStaffInvite,
   updateAdminStaffMember,
   updateAdminStaffStatus,
 } from '../../../services/adminService';
@@ -162,16 +163,36 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
       setIsInviteOpen(false);
       setUpdatedLabel('Invitation generated');
 
-      if (res?.inviteToken) {
-        setInviteResult({
-          name: res.staff?.name || cleanName,
-          email: res.staff?.email || cleanEmail,
-          inviteUrl: `${window.location.origin}/accept-invite?token=${encodeURIComponent(res.inviteToken)}`,
-          expiresAt: res.inviteExpiresAt,
-        });
-      }
+      if (res?.inviteToken) showInviteResult(res, { name: cleanName, email: cleanEmail });
     } catch (err) {
       setActionError(err?.message || 'Unable to invite staff member.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  function showInviteResult(res, fallback = {}) {
+    setInviteResult({
+      name: res.staff?.name || fallback.name,
+      email: res.staff?.email || fallback.email,
+      inviteUrl: `${window.location.origin}/accept-invite?token=${encodeURIComponent(res.inviteToken)}`,
+      expiresAt: res.inviteExpiresAt,
+      deliveryStatus: res.deliveryStatus || 'pending_manual_delivery',
+    });
+  }
+
+  const handleResendInvite = async () => {
+    if (!managingMember || isSubmitting) return;
+    setIsSubmitting(true);
+    setActionError('');
+    try {
+      const res = await resendAdminStaffInvite(managingMember.id);
+      setManagingMember(null);
+      setOriginalMember(null);
+      setUpdatedLabel('Invitation sent again');
+      if (res?.inviteToken) showInviteResult(res, managingMember);
+    } catch (err) {
+      setActionError(err?.message || 'Unable to resend the invitation.');
     } finally {
       setIsSubmitting(false);
     }
@@ -372,6 +393,22 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
                 </label>
               </div>
 
+              {originalMember?.status === 'Invite pending' && (
+                <div className="flex items-center justify-between gap-3 rounded-md bg-background px-3 py-2.5">
+                  <p className="font-sans text-[12px] leading-[18px] text-muted">
+                    Hasn't accepted the invitation yet. A new link replaces the old one.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleResendInvite}
+                    disabled={isSubmitting}
+                    className="shrink-0 px-3 py-2 rounded-md bg-surface border border-border font-sans font-semibold text-[12px] text-text disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    Resend invite
+                  </button>
+                </div>
+              )}
+
               {managingMember.status === 'Suspended' &&
                 originalMember?.status !== 'Suspended' && (
                   <p className="font-sans text-[12px] text-danger">
@@ -533,7 +570,7 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
             className="fixed inset-0 z-[60] flex items-center justify-center px-4"
             role="dialog"
             aria-modal="true"
-            aria-label="Staff invitation link"
+            aria-label="Staff invitation"
           >
             <motion.div
               initial={{ opacity: 0 }}
@@ -550,7 +587,9 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
             >
               <div className="flex items-center justify-between">
                 <h3 className="font-heading font-bold text-[18px] text-text">
-                  Share invitation link with {inviteResult.name}
+                  {inviteResult.deliveryStatus === 'sent'
+                    ? `Invitation sent to ${inviteResult.name}`
+                    : `Share invitation link with ${inviteResult.name}`}
                 </h3>
                 <button
                   type="button"
@@ -562,9 +601,23 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
                 </button>
               </div>
 
-              <p className="font-sans text-[13px] text-muted">
-                Automated email delivery is not configured, so copy and share this one-time link
-                directly with <strong>{inviteResult.email}</strong>.
+              <p className="font-sans text-[13px] text-muted" data-testid="invite-delivery">
+                {inviteResult.deliveryStatus === 'sent' ? (
+                  <>
+                    We emailed the invitation to <strong>{inviteResult.email}</strong>. If it doesn't
+                    arrive, share this one-time link with them yourself.
+                  </>
+                ) : inviteResult.deliveryStatus === 'failed' ? (
+                  <>
+                    The invitation email couldn't be sent, so copy and share this one-time link
+                    directly with <strong>{inviteResult.email}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Email isn't set up for this CafeFlow server, so copy and share this one-time
+                    link directly with <strong>{inviteResult.email}</strong>.
+                  </>
+                )}
               </p>
 
               <code className="font-mono text-[12px] text-text break-all bg-background rounded-md p-3">

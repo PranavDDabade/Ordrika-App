@@ -82,6 +82,7 @@ router.post(
   enforcePlanLimit('maxStaff'),
   adminController.postStaffInvitation
 );
+router.post('/staff/:userId/invitation/resend', adminController.postResendStaffInvitation);
 router.patch('/staff/:userId', adminController.patchStaffMember);
 router.patch('/staff/:userId/status', adminController.patchStaffStatus);
 

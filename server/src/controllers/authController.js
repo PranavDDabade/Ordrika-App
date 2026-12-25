@@ -9,6 +9,15 @@ import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
 import { formatBranding } from '../services/brandingService.js';
 import { createSignupSubscription } from '../services/subscription/subscriptionAccessService.js';
+import { appUrl, sendEmail } from '../services/emailService.js';
+import { welcomeEmail } from '../services/emailTemplates.js';
+import {
+  FORGOT_PASSWORD_MESSAGE,
+  normalizeEmail,
+  requestPasswordReset,
+  resetPassword,
+  verifyPasswordResetToken,
+} from '../services/passwordResetService.js';
 
 function slugifyCafeName(text) {
   return String(text || '')
@@ -350,6 +359,7 @@ export async function registerCafeOwner(req, res, next) {
     const mongoSession = await mongoose.startSession();
     let createdCafe = null;
     let createdOwner = null;
+    let createdSubscription = null;
 
     try {
       await mongoSession.withTransaction(async () => {
@@ -409,7 +419,11 @@ export async function registerCafeOwner(req, res, next) {
         createdOwner = ownerDoc;
 
         // Every new cafe starts with its free trial, saved together with the account
-        await createSignupSubscription({ cafe: cafeDoc, ownerEmail: email, session: mongoSession });
+        createdSubscription = await createSignupSubscription({
+          cafe: cafeDoc,
+          ownerEmail: email,
+          session: mongoSession,
+        });
 
         await SecurityEvent.create(
           [
@@ -446,6 +460,25 @@ export async function registerCafeOwner(req, res, next) {
       sessionId,
     });
 
+    // Welcome email, sent after the account exists; signup never waits for it or fails on it
+    const trial = createdSubscription?.trial;
+    const trialDays =
+      createdSubscription?.status === 'Trial' && trial?.endsAt && trial?.startedAt
+        ? Math.round((trial.endsAt.getTime() - trial.startedAt.getTime()) / 86400000)
+        : 0;
+    const welcome = welcomeEmail({
+      ownerName: createdOwner.name,
+      cafeName: createdCafe.name,
+      dashboardUrl: appUrl('/admin/dashboard'),
+      trialDays,
+    });
+    sendEmail({
+      to: createdOwner.email,
+      ...welcome,
+      tags: [{ name: 'category', value: 'welcome' }],
+      idempotencyKey: `welcome-${createdOwner._id}`,
+    }).catch(() => {});
+
     return res.status(201).json({
       ok: true,
       message: 'Cafe and owner account created successfully.',
@@ -454,6 +487,55 @@ export async function registerCafeOwner(req, res, next) {
         expiresIn: env.jwtExpiresIn,
         user: serializeAuthUser(createdOwner, createdCafe),
       },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/**
+ * POST /api/auth/forgot-password
+ * Replies straight away with the same message whether or not the email has an account (and before
+ * any lookup, so response time reveals nothing), then creates the links and sends the email.
+ */
+export async function forgotPassword(req, res, next) {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    if (!email) return next(createHttpError('A valid email address is required.', 400));
+
+    res.status(200).json({ ok: true, message: FORGOT_PASSWORD_MESSAGE });
+
+    requestPasswordReset({ email, ip: req.ip }).catch((err) => {
+      console.error(`[password-reset] request failed: ${err?.message || err}`);
+    });
+    return undefined;
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /api/auth/reset-password/verify { token } — who the link is for (masked email, cafe). */
+export async function verifyResetToken(req, res, next) {
+  try {
+    const data = await verifyPasswordResetToken({ token: req.body?.token });
+    return res.status(200).json({ ok: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /api/auth/reset-password { token, password } */
+export async function resetPasswordHandler(req, res, next) {
+  try {
+    const result = await resetPassword({
+      token: req.body?.token,
+      password: req.body?.password,
+      ip: req.ip,
+    });
+    return res.status(200).json({
+      ok: true,
+      message: 'Your password has been changed. Sign in with your new password.',
+      data: { cafeSlug: result.cafeSlug },
     });
   } catch (err) {
     return next(err);

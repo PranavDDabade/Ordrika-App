@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { AlertCircle, ArrowLeft, Building2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Building2, CheckCircle2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { formatRoleLabel, resolvePostLoginDestination } from '../../../utils/roleRouting';
 
@@ -22,6 +22,8 @@ export default function LoginPage() {
   const [selectedMembershipKey, setSelectedMembershipKey] = useState('');
 
   const routeAuthNotice = location.state?.authNotice || null;
+  // Shown after a password reset
+  const successNotice = location.state?.successNotice || '';
 
   useEffect(() => {
     if (routeAuthNotice) {
@@ -182,6 +184,17 @@ export default function LoginPage() {
                 </p>
               </div>
 
+              {successNotice && !errorMessage && (
+                <div
+                  role="status"
+                  data-testid="login-success-notice"
+                  className="w-full rounded-md bg-secondary border border-primary/20 px-4 py-3 flex items-start gap-2.5 text-primary"
+                >
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="font-sans text-[13px] leading-[19px] text-primary">{successNotice}</p>
+                </div>
+              )}
+
               {errorMessage && (
                 <div
                   role="alert"
@@ -225,12 +238,21 @@ export default function LoginPage() {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label
-                    htmlFor="login-password"
-                    className="font-sans font-semibold text-[13px] leading-[18px] text-text"
-                  >
-                    Password
-                  </label>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="login-password"
+                      className="font-sans font-semibold text-[13px] leading-[18px] text-text"
+                    >
+                      Password
+                    </label>
+                    <Link
+                      to="/forgot-password"
+                      state={{ email: email.trim() }}
+                      className="font-sans text-[12px] leading-[18px] font-semibold text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                    >
+                      Forgot password?
+                    </Link>
+                  </div>
                   <div className="relative flex items-center">
                     <Lock
                       className="w-4 h-4 text-muted absolute left-3.5 pointer-events-none"

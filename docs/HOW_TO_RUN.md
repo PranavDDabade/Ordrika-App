@@ -48,6 +48,7 @@ npm --prefix server install
    - `UNPAID_ORDER_TTL_MINUTES=20` (optional, 5-720: unpaid online orders are cancelled after this many minutes)
    - `PUBLIC_APP_URL=` (optional) the guest app address used in message links; defaults to the first `CORS_ORIGIN`
    - `TWILIO_ACCOUNT_SID=` / `TWILIO_AUTH_TOKEN=` / `TWILIO_SMS_FROM=` / `TWILIO_WHATSAPP_FROM=` (optional) — WhatsApp/SMS order updates and loyalty codes. Without them, messages are only logged in development, and in development the loyalty code is shown on screen so the flow can be tried
+   - `RESEND_API_KEY=` / `EMAIL_FROM=` / `EMAIL_REPLY_TO=` (optional) — emails through Resend: password reset links, staff invitations and the welcome email. Without a key, development builds print each email, links included, to the server console, so “Forgot password” can be tried locally. See [EMAIL.md](EMAIL.md)
 
 > On its first start against a database, the server creates the three subscription plans and starts a 7-day trial for every cafe that has no subscription. See [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md).
 

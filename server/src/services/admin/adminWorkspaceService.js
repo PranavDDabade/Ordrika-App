@@ -20,6 +20,7 @@ import {
 import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
 import { emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
+import { deliverInviteEmail } from '../inviteEmailService.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
 const ASSIGNABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -118,10 +119,64 @@ export async function inviteCafeStaff({ cafeId, workspaceName, actor, body = {} 
     event: `Invited ${created.email} as ${created.role}`,
   });
 
+  const delivery = await deliverInviteEmail({
+    user: created,
+    rawToken,
+    expiresAt: inviteExpiresAt,
+    workspaceName,
+    inviterName: actor?.name,
+  });
+
   return {
     staff: formatStaffMember(created),
-    deliveryStatus: 'pending_manual_delivery',
-    emailConfigured: false,
+    ...delivery,
+    // Still returned so the owner can copy the link if the email doesn't arrive
+    inviteToken: rawToken,
+    inviteExpiresAt,
+  };
+}
+
+/**
+ * POST /api/admin/staff/:userId/invitation/resend
+ * A fresh link (the old one stops working) for staff who haven't accepted yet, emailed again.
+ */
+export async function resendCafeStaffInvite({ cafeId, workspaceName, actor, userId }) {
+  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const target = await User.findOne({ _id: toObjectId(userId, 'userId'), cafeId: cafeObjectId });
+  if (!target) throw createAdminError('Staff member not found.', 404);
+  if (target.status !== 'Invite pending') {
+    throw createAdminError('This person has already accepted their invitation.', 409);
+  }
+  if (actor.role === 'manager' && target.role === 'manager') {
+    throw createAdminError('Only cafe owners can manage manager invitations.', 403);
+  }
+
+  const { rawToken, tokenHash } = User.generateRandomToken(32);
+  const inviteExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  await User.updateOne(
+    { _id: target._id },
+    { $set: { inviteTokenHash: tokenHash, inviteExpiresAt } }
+  );
+
+  await recordAdminAudit({
+    cafeId,
+    workspaceName,
+    user: actor,
+    action: 'admin.staff.invite_resent',
+    event: `Sent a new invitation to ${target.email}`,
+  });
+
+  const delivery = await deliverInviteEmail({
+    user: target,
+    rawToken,
+    expiresAt: inviteExpiresAt,
+    workspaceName,
+    inviterName: actor?.name,
+  });
+
+  return {
+    staff: formatStaffMember(target),
+    ...delivery,
     inviteToken: rawToken,
     inviteExpiresAt,
   };

@@ -55,7 +55,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 - **Build Command:** `npm install`
 - **Start Command:** `npm start`
 - **Health Check Path:** `/api/health`
-- **Environment Variables:** `NODE_ENV=production`, `MONGODB_URI`, `CORS_ORIGIN`, `JWT_SECRET` (32+ chars), `JWT_EXPIRES_IN=7d`, `TOKEN_ENCRYPTION_KEY` (64 hex chars), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_CURRENCY=INR`.
+- **Environment Variables:** `NODE_ENV=production`, `MONGODB_URI`, `CORS_ORIGIN`, `JWT_SECRET` (32+ chars), `JWT_EXPIRES_IN=7d`, `TOKEN_ENCRYPTION_KEY` (64 hex chars), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_CURRENCY=INR`, `PUBLIC_APP_URL` (the frontend URL, used in email links), and for emails `RESEND_API_KEY`, `EMAIL_FROM` (see [EMAIL.md](EMAIL.md)).
 
 ### 2. Frontend Static Site (`client/`)
 - **Root Directory:** `client`
@@ -73,7 +73,8 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 1. **MongoDB Atlas Network Access:** Ensure Atlas Network Access allows Render connections (e.g. `0.0.0.0/0`).
 2. **Razorpay Webhook (if using online payments):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`. Cafe subscriptions use this webhook too: tick `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid` and `refund.processed` ([details](SUBSCRIPTIONS.md#razorpay-setup)).
 3. **Verify Backend:** Open `https://<your-backend>.onrender.com/api/health` and confirm `"ok": true` and `"dbState": "connected"`.
-4. **Verify Mobile Table QR:** Log into `https://<your-frontend>.onrender.com/admin/qr-codes`, generate/regenerate a table QR, and scan it with your phone camera (no localhost or Wi-Fi IP needed).
+4. **Emails (password reset, staff invites):** add `RESEND_API_KEY` and `EMAIL_FROM` to `cafeflow-server`, and set `PUBLIC_APP_URL` to the frontend URL so links in emails open the right site. Step by step: [EMAIL.md](EMAIL.md).
+5. **Verify Mobile Table QR:** Log into `https://<your-frontend>.onrender.com/admin/qr-codes`, generate/regenerate a table QR, and scan it with your phone camera (no localhost or Wi-Fi IP needed).
 
 ---
 

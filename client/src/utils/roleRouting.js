@@ -37,7 +37,9 @@ export function isSafeInternalPath(path) {
   if (
     path.startsWith('/login') ||
     path.startsWith('/signup') ||
-    path.startsWith('/accept-invite')
+    path.startsWith('/accept-invite') ||
+    path.startsWith('/forgot-password') ||
+    path.startsWith('/reset-password')
   ) {
     return false;
   }

@@ -47,6 +47,8 @@ const HomePage = lazy(() => import('./features/home/pages/HomePage'));
 const LoginPage = lazy(() => import('./features/auth/pages/LoginPage'));
 const SignupPage = lazy(() => import('./features/auth/pages/SignupPage'));
 const AcceptInvitePage = lazy(() => import('./features/auth/pages/AcceptInvitePage'));
+const ForgotPasswordPage = lazy(() => import('./features/auth/pages/ForgotPasswordPage'));
+const ResetPasswordPage = lazy(() => import('./features/auth/pages/ResetPasswordPage'));
 const WaiterLayout = lazy(() => import('./features/waiter/pages/WaiterLayout'));
 const WaiterTablesPage = lazy(() => import('./features/waiter/pages/WaiterTablesPage'));
 const WaiterReadyOrdersPage = lazy(() => import('./features/waiter/pages/WaiterReadyOrdersPage'));
@@ -99,6 +101,8 @@ export default function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/signup" element={<SignupPage />} />
               <Route path="/accept-invite" element={<AcceptInvitePage />} />
+              <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+              <Route path="/reset-password" element={<ResetPasswordPage />} />
 
               {/* Customer routes (guest accessible) */}
               <Route path="/customer" element={<Navigate to="/customer/menu" replace />} />

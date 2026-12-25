@@ -25,7 +25,16 @@ async function loadUserContext(userId) {
     { $match: { _id: new mongoose.Types.ObjectId(String(userId)) } },
     { $limit: 1 },
     // Secrets never leave the database here (activeSessions is needed for the session check)
-    { $project: { passwordHash: 0, inviteTokenHash: 0, inviteExpiresAt: 0 } },
+    {
+      $project: {
+        passwordHash: 0,
+        inviteTokenHash: 0,
+        inviteExpiresAt: 0,
+        resetTokenHash: 0,
+        resetExpiresAt: 0,
+        resetRequestedAt: 0,
+      },
+    },
     {
       $lookup: {
         from: Cafe.collection.name,

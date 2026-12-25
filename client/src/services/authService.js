@@ -125,3 +125,43 @@ export async function registerCafeOwner({
     user: response?.data?.user || null,
   };
 }
+
+/**
+ * Asks for a password reset link via POST /api/auth/forgot-password. The server answers the same
+ * way whether or not the email has an account.
+ */
+export async function requestPasswordReset(email) {
+  const response = await apiClient.post(
+    '/auth/forgot-password',
+    { email: String(email || '').trim() },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return {
+    message:
+      response?.message ||
+      'If an account uses that email, we have sent a link to reset the password.',
+  };
+}
+
+/** Checks a reset link before showing the form: { email (masked), cafeName, role, expiresAt }. */
+export async function verifyPasswordResetToken(token) {
+  const response = await apiClient.post(
+    '/auth/reset-password/verify',
+    { token: String(token || '').trim() },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return response?.data || null;
+}
+
+/** Sets a new password with a reset link via POST /api/auth/reset-password. */
+export async function resetPassword({ token, password }) {
+  const response = await apiClient.post(
+    '/auth/reset-password',
+    { token: String(token || '').trim(), password: String(password || '') },
+    { auth: false, skipUnauthorizedHandler: true }
+  );
+  return {
+    message: response?.message || 'Your password has been changed.',
+    cafeSlug: response?.data?.cafeSlug || null,
+  };
+}

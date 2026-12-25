@@ -86,6 +86,26 @@ const userSchema = new Schema(
       type: Date,
       default: null,
     },
+    // Forgot password: SHA-256 of the one-time link token (the raw token only goes in the email)
+    resetTokenHash: {
+      type: String,
+      default: null,
+      select: false,
+    },
+    resetExpiresAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    resetRequestedAt: {
+      type: Date,
+      default: null,
+      select: false,
+    },
+    passwordChangedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -95,6 +115,9 @@ const userSchema = new Schema(
         delete ret.activeSessions;
         delete ret.inviteTokenHash;
         delete ret.inviteExpiresAt;
+        delete ret.resetTokenHash;
+        delete ret.resetExpiresAt;
+        delete ret.resetRequestedAt;
         delete ret.__v;
         return ret;
       },
@@ -105,6 +128,9 @@ const userSchema = new Schema(
         delete ret.activeSessions;
         delete ret.inviteTokenHash;
         delete ret.inviteExpiresAt;
+        delete ret.resetTokenHash;
+        delete ret.resetExpiresAt;
+        delete ret.resetRequestedAt;
         delete ret.__v;
         return ret;
       },
@@ -116,6 +142,7 @@ const userSchema = new Schema(
 userSchema.index({ email: 1, cafeId: 1 }, { unique: true });
 userSchema.index({ email: 1 });
 userSchema.index({ inviteTokenHash: 1 }, { sparse: true });
+userSchema.index({ resetTokenHash: 1 }, { sparse: true });
 
 userSchema.statics.hashToken = function hashToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken)).digest('hex');

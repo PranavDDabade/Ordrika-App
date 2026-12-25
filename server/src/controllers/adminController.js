@@ -225,6 +225,14 @@ export const postStaffInvitation = asyncHandler(
     }),
   201
 );
+export const postResendStaffInvitation = asyncHandler((req) =>
+  adminService.resendCafeStaffInvite({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    actor: req.user,
+    userId: req.params.userId,
+  })
+);
 export const patchStaffMember = asyncHandler((req) =>
   adminService.updateAdminStaffMember({
     cafeId: req.cafeId,
