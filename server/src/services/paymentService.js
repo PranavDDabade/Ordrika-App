@@ -341,6 +341,7 @@ export async function createRazorpayOrderForCustomer({
       cafeId: cafe._id,
       orderId: order._id,
       orderNumber: order.orderNumber,
+      tableSessionId: order.tableSessionId || null,
       provider: 'razorpay',
       providerOrderId: null,
       amountPaise: order.totalPaise,

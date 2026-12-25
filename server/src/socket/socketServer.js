@@ -4,12 +4,16 @@ import {
   getAuthorizedStaffRooms,
   getCustomerMenuRoom,
   getOrderRoom,
+  getParticipantRoom,
   getSubscriptionRoom,
   getTableRoom,
+  getTableSessionRoom,
 } from './socketRooms.js';
 import { setSocketServer } from './socketEvents.js';
 import { verifyCustomerOrderTracking } from '../services/orderService.js';
 import { resolveTableByQrToken } from '../services/qrService.js';
+import { formatSessionForGuest, resolveParticipant } from '../services/tableSessionService.js';
+import { Order } from '../models/Order.js';
 
 const BLOCKED_ARBITRARY_ROOM_EVENTS = [
   'join',
@@ -37,6 +41,11 @@ const PRIVILEGED_CLIENT_EVENTS = [
   'waiter:assistance_resolved',
   'platform:cafe_status_updated',
   'subscription:updated',
+  'table:session_updated',
+  'table:participant_joined',
+  'table:close_requested',
+  'table:session_closed',
+  'table:status_updated',
 ];
 
 function createSocketRateGuard(maxEvents = 30, windowMs = 10_000) {
@@ -190,6 +199,74 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
         if (typeof ack === 'function') {
           ack({ ok: false, error: err.message || 'Table QR subscription unauthorized.' });
         }
+      }
+    });
+    /**
+     * Guest joins their table session's rooms. The session, the guest and the orders are all
+     * derived on the server from the table QR token and the guest's participant credential;
+     * nothing the client names (session id, table, order numbers) is trusted. Also used after a
+     * reconnect: the phone sends the same credentials and gets the same rooms back.
+     */
+    socket.on('customer:join_table_session', async (payload = {}, ack) => {
+      const reply = (body) => {
+        if (typeof ack === 'function') ack(body);
+      };
+      if (!allowEvent()) return reply({ ok: false, error: 'Rate limit exceeded.' });
+      if (principal.kind === 'staff') {
+        return reply({ ok: false, error: 'Staff sockets cannot join guest table sessions.' });
+      }
+
+      try {
+        const { cafe, table } = await resolveTableByQrToken(payload?.cafeSlug, payload?.qrToken);
+        const { session, participant } = await resolveParticipant({
+          cafe,
+          table,
+          rawParticipantToken: payload?.participantToken,
+        });
+        if (!session || !participant) {
+          return reply({
+            ok: false,
+            code: 'TABLE_SESSION_ENDED',
+            error: 'Your table session has ended. Scan the table QR code again.',
+          });
+        }
+
+        // Leave rooms of an earlier session this socket was in (e.g. the table was closed)
+        for (const room of socket.rooms) {
+          if (
+            (room.startsWith('tablesession:') || room.startsWith('participant:')) &&
+            room !== getTableSessionRoom(cafe._id, session._id) &&
+            room !== getParticipantRoom(cafe._id, session._id, participant.participantId)
+          ) {
+            socket.leave(room);
+          }
+        }
+
+        const ownOrders = await Order.find({
+          cafeId: cafe._id,
+          tableSessionId: session._id,
+          participantId: participant.participantId,
+        })
+          .select('orderNumber')
+          .lean();
+        const rooms = [
+          getTableSessionRoom(cafe._id, session._id),
+          getParticipantRoom(cafe._id, session._id, participant.participantId),
+          getTableRoom(cafe._id, table.number),
+          getCustomerMenuRoom(cafe._id),
+          ...ownOrders.map((o) => getOrderRoom(cafe._id, o.orderNumber)),
+        ];
+        for (const room of rooms) {
+          if (!socket.rooms.has(room)) socket.join(room);
+        }
+
+        return reply({
+          ok: true,
+          session: formatSessionForGuest(session, participant),
+          orderNumbers: ownOrders.map((o) => o.orderNumber),
+        });
+      } catch (err) {
+        return reply({ ok: false, error: err.message || 'Table session subscription unauthorized.' });
       }
     });
   });

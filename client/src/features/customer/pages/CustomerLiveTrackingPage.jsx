@@ -46,6 +46,7 @@ export default function CustomerLiveTrackingPage() {
     socketConnectionState,
     assistanceNotice,
     qrStatus,
+    tableSession,
   } = useCustomerSession();
 
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -143,6 +144,11 @@ export default function CustomerLiveTrackingPage() {
             />
             {socketConnectionState === 'connected' ? t('track.live') : t('track.auto')}
           </p>
+          {tableSession?.participantCount > 1 && (
+            <p className="mt-1 font-sans text-[12px] leading-[16px] text-muted max-w-[34ch]">
+              {t('session.ownOrders')}
+            </p>
+          )}
         </div>
         <button
           type="button"

@@ -40,6 +40,8 @@ const paymentSchema = new Schema(
       ref: 'Order',
       required: [true, 'orderId is required'],
     },
+    // Copied from the order: lets a future shared or split bill find the session's payments
+    tableSessionId: { type: Schema.Types.ObjectId, ref: 'TableSession', default: null },
     orderNumber: {
       type: Number,
       required: [true, 'orderNumber is required'],

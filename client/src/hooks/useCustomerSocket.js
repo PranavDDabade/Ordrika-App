@@ -26,11 +26,16 @@ export function useCustomerSocket({
   onUpiUpdated,
   onCafeSettingsUpdated,
   onReconnect,
+  participantToken = '',
+  onTableSessionJoined,
+  onTableSessionEvent,
 }) {
   const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
   const [socketError, setSocketError] = useState('');
   const extraOrdersRef = useRef(extraOrders);
   extraOrdersRef.current = extraOrders;
+  const participantTokenRef = useRef(participantToken);
+  participantTokenRef.current = participantToken;
 
   const handlersRef = useRef({});
 
@@ -45,6 +50,22 @@ export function useCustomerSocket({
     onUpiUpdated,
     onCafeSettingsUpdated,
     onReconnect,
+    onTableSessionJoined,
+    onTableSessionEvent,
+  };
+
+  /**
+   * The server works out the session, the guest and their orders from the QR token and this
+   * phone's credential, and puts the socket in those rooms (again after every reconnect).
+   */
+  const joinTableSessionRooms = (socket) => {
+    const token = participantTokenRef.current;
+    if (!socket?.connected || !cafeSlug || !qrToken || !token) return;
+    socket.emit(
+      'customer:join_table_session',
+      { cafeSlug, qrToken, participantToken: token },
+      (ack) => handlersRef.current.onTableSessionJoined?.(ack || { ok: false })
+    );
   };
 
   useEffect(() => {
@@ -98,6 +119,7 @@ export function useCustomerSocket({
           qrToken,
         });
       }
+      joinTableSessionRooms(socket);
     };
 
     const handleConnect = () => {
@@ -130,6 +152,16 @@ export function useCustomerSocket({
     const handleTableStatus = (payload) => handlersRef.current.onTableStatus?.(payload);
     const handleUpiUpdated = (payload) => handlersRef.current.onUpiUpdated?.(payload);
     const handleSettingsUpdated = (payload) => handlersRef.current.onCafeSettingsUpdated?.(payload);
+    const sessionEvents = [
+      'table:session_updated',
+      'table:participant_joined',
+      'table:close_requested',
+      'table:session_closed',
+    ];
+    const sessionHandlers = sessionEvents.map((event) => [
+      event,
+      (payload) => handlersRef.current.onTableSessionEvent?.({ event, payload }),
+    ]);
 
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
@@ -153,6 +185,7 @@ export function useCustomerSocket({
     socket.on('table:status_updated', handleTableStatus);
     socket.on('upi:updated', handleUpiUpdated);
     socket.on('cafe:settings_updated', handleSettingsUpdated);
+    for (const [event, handler] of sessionHandlers) socket.on(event, handler);
 
     if (socket.connected) {
       ensureSubscribed();
@@ -181,6 +214,7 @@ export function useCustomerSocket({
       socket.off('table:status_updated', handleTableStatus);
       socket.off('upi:updated', handleUpiUpdated);
       socket.off('cafe:settings_updated', handleSettingsUpdated);
+      for (const [event, handler] of sessionHandlers) socket.off(event, handler);
     };
   }, [cafeSlug, qrToken, orderNumber, trackingToken, enabled]);
 
@@ -204,6 +238,13 @@ export function useCustomerSocket({
       }
     }
   }, [extraKey, enabled, connectionState]);
+
+  // A new credential (first join, or a fresh session after the last one closed)
+  useEffect(() => {
+    if (!enabled || connectionState !== 'connected' || !participantToken) return;
+    joinTableSessionRooms(getCustomerSocket());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [participantToken, enabled, connectionState, cafeSlug, qrToken]);
 
   return {
     connectionState,

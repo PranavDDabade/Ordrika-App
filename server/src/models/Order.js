@@ -88,6 +88,11 @@ const orderSchema = new Schema(
       required: [true, 'tableNumber is required'],
       trim: true,
     },
+    // The table session (group visit) this order belongs to, and which guest's phone placed it.
+    // Set by the server from the guest's participant credential, never from request fields.
+    tableSessionId: { type: Schema.Types.ObjectId, ref: 'TableSession', default: null },
+    participantId: { type: String, default: null },
+    participantLabel: { type: String, trim: true, default: '' },
     customerDetails: {
       name: { type: String, trim: true, default: 'Guest' },
       email: { type: String, lowercase: true, trim: true, default: '' },
@@ -254,6 +259,7 @@ const orderSchema = new Schema(
 orderSchema.index({ cafeId: 1, orderNumber: 1 }, { unique: true });
 orderSchema.index({ cafeId: 1, status: 1, createdAt: -1 });
 orderSchema.index({ cafeId: 1, tableId: 1, status: 1 });
+orderSchema.index({ cafeId: 1, tableSessionId: 1, createdAt: 1 });
 orderSchema.index({ paymentMethod: 1, status: 1, createdAt: 1 });
 orderSchema.index({ cafeId: 1, 'timestampsByStatus.readyAt': -1 });
 // Newest-first order lists, today's revenue and date-range reports

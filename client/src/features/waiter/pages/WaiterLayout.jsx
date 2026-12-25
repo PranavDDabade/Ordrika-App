@@ -16,6 +16,9 @@ const WAITER_SOCKET_EVENTS = [
   'order:completed',
   'order:cancelled',
   'table:status_updated',
+  'table:session_updated',
+  'table:participant_joined',
+  'table:session_closed',
   'upi:claimed',
   'upi:decided',
 ];

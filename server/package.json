@@ -26,7 +26,8 @@
     "test:operations": "node tests/operations.test.js",
     "test:subscription": "node tests/subscription.test.js",
     "test:performance": "node tests/performance.test.js",
-    "test:upi": "node tests/upi.test.js"
+    "test:upi": "node tests/upi.test.js",
+    "test:session": "node tests/tableSession.test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

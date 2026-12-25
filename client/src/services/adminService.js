@@ -187,6 +187,25 @@ export async function reorderAdminCategories(categoryIds) {
 
 // ─── TABLES & QR CODES ────────────────────────────────────────────────────────
 
+/** The table's open session with every order and what blocks closing (owner/manager). */
+export async function getAdminTableSession(tableId) {
+  const res = await apiClient.get(`/admin/tables/${encodeURIComponent(tableId)}/session`);
+  return res?.data || null;
+}
+
+/** Closes the session; { override: true, reason } closes it despite open items (audited). */
+export async function closeAdminTableSession(tableId, body = {}) {
+  const res = await apiClient.post(`/admin/tables/${encodeURIComponent(tableId)}/session/close`, body);
+  return res?.data || null;
+}
+
+export async function setAdminTableSessionClosing(tableId, closing) {
+  const res = await apiClient.post(`/admin/tables/${encodeURIComponent(tableId)}/session/closing`, {
+    closing,
+  });
+  return res?.data || null;
+}
+
 export async function getAdminTables({ area, status, page, limit } = {}) {
   const qs = buildQuery({ area, status, page, limit });
   const res = await apiClient.get(`/admin/tables${qs}`);

@@ -13,6 +13,7 @@ const upiPaymentSchema = new Schema(
     cafeId: { type: Schema.Types.ObjectId, ref: 'Cafe', required: true },
     tableId: { type: Schema.Types.ObjectId, ref: 'Table', required: true },
     tableNumber: { type: String, required: true },
+    tableSessionId: { type: Schema.Types.ObjectId, ref: 'TableSession', default: null },
     scope: { type: String, enum: ['order', 'bill'], required: true },
     orderIds: [{ type: Schema.Types.ObjectId, ref: 'Order' }],
     orderNumbers: [{ type: Number }],

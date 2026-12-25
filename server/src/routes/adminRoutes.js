@@ -8,6 +8,11 @@ import {
   requireSubscription,
 } from '../middleware/subscription.js';
 import * as adminController from '../controllers/adminController.js';
+import {
+  getTableSession,
+  postCloseTableSession,
+  postTableSessionClosing,
+} from '../controllers/tableSessionController.js';
 
 const router = Router();
 
@@ -59,6 +64,10 @@ router.get('/tables/:tableId', adminController.getTable);
 router.patch('/tables/:tableId', adminController.patchTable);
 router.delete('/tables/:tableId', adminController.deleteTable);
 router.patch('/tables/:tableId/assignment', adminController.patchTableAssignment);
+// Table sessions: owners and managers may also close a table that still has open items (audited)
+router.get('/tables/:tableId/session', getTableSession);
+router.post('/tables/:tableId/session/close', postCloseTableSession);
+router.post('/tables/:tableId/session/closing', postTableSessionClosing);
 
 // QR Codes
 router.get('/qr-codes', adminController.getQrCodes);

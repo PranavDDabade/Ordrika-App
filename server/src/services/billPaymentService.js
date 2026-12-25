@@ -88,6 +88,7 @@ export async function startTableBillPayment({ cafe, table, razorpayGateway = nul
     cafeId: cafe._id,
     tableId: table._id,
     tableNumber: table.number,
+    tableSessionId: orders[0]?.tableSessionId || null,
     orderIds,
     orderNumbers: orders.map((order) => order.orderNumber),
     amountPaise,

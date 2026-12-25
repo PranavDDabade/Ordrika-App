@@ -43,6 +43,9 @@ export function normalizeKitchenOrder(order) {
     orderNumber: String(order.orderNumber),
     numericOrderNumber: order.orderNumber,
     table: String(order.tableNumber || ''),
+    // Which guest at the table ordered ("Guest 2" or their chosen name)
+    participantLabel: order.participantLabel || '',
+    tableSessionId: order.tableSessionId || null,
     status: order.status,
     timeLabel,
     items: (order.items || []).map((item, idx) => ({

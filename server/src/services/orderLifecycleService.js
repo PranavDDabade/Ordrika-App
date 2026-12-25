@@ -20,6 +20,7 @@ import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './payment
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { assertTableInScope, getWaiterTableIds } from './waiterService.js';
+import { closeOpenSessionForTable } from './tableSessionService.js';
 
 const CLOSED_STATUSES = ['completed', 'cancelled', 'rejected'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -293,6 +294,8 @@ export async function clearTable({
   if (freed) emitTableStatusUpdated({ cafeId, table: freed });
 
   await resolveAssistance({ cafeId, filter: { tableId: table._id } });
+  // Staff confirmed the guests left and settled up: their table session ends here
+  await closeOpenSessionForTable({ cafeId, tableId: table._id, reason: 'cleared', user });
 
   await auditWaiter({
     cafeId,

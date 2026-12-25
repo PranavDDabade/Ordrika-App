@@ -23,6 +23,9 @@ import {
   validateCoupon,
   requestLoyaltyCodeHandler,
   verifyLoyaltyCodeHandler,
+  joinTableSessionHandler,
+  getTableSessionHandler,
+  extractParticipantToken,
 } from '../controllers/publicController.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
 import { extractQrToken } from '../services/qrService.js';
@@ -91,7 +94,27 @@ export function createPublicRoutes(
     ...(rateLimitOverrides.payments || {}),
   });
 
+  // Joining is counted per table: a big group reloading the menu stays well under it
+  const sessionJoinLimiter = limitPerToken({
+    getToken: extractQrToken,
+    ipMax: 400,
+    windowMs: 10 * 60 * 1000,
+    max: 60,
+    message: 'Too many attempts to join this table. Please wait a moment.',
+    ...(rateLimitOverrides.sessionJoin || {}),
+  });
+  const sessionViewLimiter = limitPerToken({
+    getToken: extractParticipantToken,
+    ipMax: 1500,
+    windowMs: 60 * 1000,
+    max: 60,
+    message: 'Too many table session requests. Please slow down.',
+    ...(rateLimitOverrides.sessionView || {}),
+  });
+
   router.get('/welcome', getWelcome);
+  router.post('/table-session/join', sessionJoinLimiter, joinTableSessionHandler);
+  router.get('/table-session', sessionViewLimiter, getTableSessionHandler);
   router.get('/menu', getPublicMenu);
   router.get('/menu/:itemId', getPublicMenuItem);
   router.post('/orders', orderLimiter, placePublicOrder);

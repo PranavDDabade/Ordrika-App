@@ -90,6 +90,7 @@ Uploaded images are stored in MongoDB (max 1 MB each, resized in the browser fir
 
 ## How Ordering Works
 
+- **Several phones per table.** Every phone that scans a table's QR code joins the table's **session** as its own guest ("Guest 2", or a name they choose). Each phone has its own cart, orders, tracking and payment; nobody sees or changes another guest's order. The kitchen sees each table's orders together with who ordered, and the waiter sees the table's guests, orders, total and what is left to collect. A session closes when staff finish the last order or clear the table, or with **Close session** once nothing is open (owners and managers can override, with a reason, in the audit log). See [docs/TABLE_SESSIONS.md](docs/TABLE_SESSIONS.md).
 - **Several orders per table.** Guests at one table can each order and can order again. A table holds up to 15 unserved orders.
 - **Online payment.** An unpaid order can be paid again, edited, cancelled or switched to pay at counter. If nothing happens it is cancelled after `UNPAID_ORDER_TTL_MINUTES` (default 20).
 - **Refunds are automatic.** Cancelling or rejecting a paid online order (including a kitchen rejection) sends the full refund through Razorpay; any coupon use, loyalty points and counted portions are given back too. A payment that arrives after cancellation is refunded too. If a refund fails, retry it from Admin → Live orders.

@@ -35,6 +35,16 @@ export function getTableRoom(cafeId, tableNumber) {
   return `table:${String(cafeId)}:${String(tableNumber)}`;
 }
 
+/** Every phone that joined one table session (guest-safe summaries only). */
+export function getTableSessionRoom(cafeId, sessionId) {
+  return `tablesession:${String(cafeId)}:${String(sessionId)}`;
+}
+
+/** One guest's phones in a session (a guest may have the menu open in two tabs). */
+export function getParticipantRoom(cafeId, sessionId, participantId) {
+  return `participant:${String(cafeId)}:${String(sessionId)}:${String(participantId)}`;
+}
+
 /**
  * Computes strictly server-authorized rooms for a verified staff/platform principal.
  */

@@ -7,9 +7,29 @@ const VARIANT_CLASSES = {
   plain: 'bg-background',
 };
 
+/**
+ * A table's orders in this column, in the order they came in. Tables keep the position of their
+ * oldest order, so the queue still reads first-come, first-served.
+ */
+function groupByTable(orders) {
+  const groups = [];
+  const byTable = new Map();
+  for (const order of orders) {
+    const key = order.table || '—';
+    if (!byTable.has(key)) {
+      const group = { table: key, orders: [] };
+      byTable.set(key, group);
+      groups.push(group);
+    }
+    byTable.get(key).orders.push(order);
+  }
+  return groups;
+}
+
 export default function OrderColumn({
   column,
   orders,
+  tableOrderCounts = {},
   transitioningOrderId,
   onAdvanceOrder,
   onRejectOrder,
@@ -39,25 +59,47 @@ export default function OrderColumn({
         )}
       </header>
 
-      <div className="w-full flex flex-col gap-3">
-        <AnimatePresence mode="popLayout" initial={false}>
-          {orders.map((order) => (
-            <OrderTicketCard
-              key={order.id}
-              order={order}
-              actionLabel={column.actionLabel}
-              isReadyColumn={column.nextStatus === null}
-              isDisabled={transitioningOrderId === order.id}
-              onAction={() => {
-                if (column.nextStatus) {
-                  onAdvanceOrder(order.id, column.nextStatus);
-                }
-              }}
-              onReject={column.nextStatus && onRejectOrder ? () => onRejectOrder(order) : undefined}
-              onPrint={onPrintOrder ? () => onPrintOrder(order) : undefined}
-            />
-          ))}
-        </AnimatePresence>
+      <div className="w-full flex flex-col gap-4">
+        {groupByTable(orders).map((group) => {
+          const atTable = tableOrderCounts[group.table] || group.orders.length;
+          return (
+            <div
+              key={group.table}
+              role="group"
+              aria-label={`Table ${group.table}: ${atTable} open orders`}
+              data-testid="kitchen-table-group"
+              className="flex flex-col gap-2"
+            >
+              <div className="flex items-baseline justify-between gap-2 px-1">
+                <h3 className="font-heading font-bold text-[13px] leading-[18px] tracking-[0.06em] uppercase text-text">
+                  Table {group.table}
+                </h3>
+                <span className="font-sans text-[11px] leading-[16px] text-muted">
+                  {atTable === 1 ? '1 order' : `${atTable} orders`}
+                  {atTable > group.orders.length ? ` · ${group.orders.length} here` : ''}
+                </span>
+              </div>
+              <AnimatePresence mode="popLayout" initial={false}>
+                {group.orders.map((order) => (
+                  <OrderTicketCard
+                    key={order.id}
+                    order={order}
+                    actionLabel={column.actionLabel}
+                    isReadyColumn={column.nextStatus === null}
+                    isDisabled={transitioningOrderId === order.id}
+                    onAction={() => {
+                      if (column.nextStatus) {
+                        onAdvanceOrder(order.id, column.nextStatus);
+                      }
+                    }}
+                    onReject={column.nextStatus && onRejectOrder ? () => onRejectOrder(order) : undefined}
+                    onPrint={onPrintOrder ? () => onPrintOrder(order) : undefined}
+                  />
+                ))}
+              </AnimatePresence>
+            </div>
+          );
+        })}
 
         {orders.length === 0 && (
           <div className="rounded-lg bg-surface/60 px-4 py-6 text-center">

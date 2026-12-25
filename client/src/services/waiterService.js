@@ -46,6 +46,8 @@ export function normalizeWaiterTable(table) {
     activeOrderNumber,
     activeOrder,
     openOrders: Array.isArray(table.openOrders) ? table.openOrders : [],
+    // The group's table session: phones joined, orders, money and what is left to collect
+    session: table.session || null,
     assignedWaiter: table.assignedWaiter || null,
     detail,
   };
@@ -208,4 +210,24 @@ export async function getWaiterStats() {
       pendingAssistanceCount: 0,
     }
   );
+}
+
+/** The table's open session: every order, which guest placed it, money, and what blocks closing. */
+export async function getWaiterTableSession(tableId) {
+  const res = await apiClient.get(`/waiter/tables/${encodeURIComponent(tableId)}/session`);
+  return res?.data || null;
+}
+
+/** Closes the table session; refused (409, with blockers) while anything is still open. */
+export async function closeWaiterTableSession(tableId) {
+  const res = await apiClient.post(`/waiter/tables/${encodeURIComponent(tableId)}/session/close`, {});
+  return res?.data || null;
+}
+
+/** "Last orders": pauses (closing: true) or resumes new orders and new phones at the table. */
+export async function setWaiterTableSessionClosing(tableId, closing) {
+  const res = await apiClient.post(`/waiter/tables/${encodeURIComponent(tableId)}/session/closing`, {
+    closing,
+  });
+  return res?.data || null;
 }
