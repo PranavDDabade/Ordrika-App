@@ -172,6 +172,9 @@ Owners and managers open **Counter** in the menu.
 1. Add dishes and choose **Takeaway** or **Counter sale**.
 2. Press **Take payment**, check the total, and tap how the customer paid. Tick **Hand over now** first for something given at once, such as a cookie: it skips the kitchen. Or press **Pay later**.
 3. **Open orders** shows what is cooking or ready. Take the payment there if it is still due, then press **Hand over**.
+4. **Print bill** is on the order after placing it, under **Open orders**, and in **Live orders** for a reprint. Cancelled, rejected and uncollected orders have none. A table's bill is printed from the guest's bill page.
+
+The kitchen screen and its printed tickets say **Takeaway** or **Counter sale**, with the customer's name if one was given, and **Paid** once the money is in. **Reports**, the Excel file and the CSV show sales by order type.
 
 If the connection drops while sending, press **Send again**: the same order is never placed or charged twice, so don't take the money again. A red alert appears when the kitchen rejects one of these orders.
 

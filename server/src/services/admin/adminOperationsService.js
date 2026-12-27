@@ -49,6 +49,7 @@ export async function computeEligibleRevenueForMatch(cafeUuid, extraWhere = {}) 
       id: true,
       orderNumber: true,
       totalPaise: true,
+      orderType: true,
       paymentMethod: true,
       createdAt: true,
       items: true,
@@ -290,16 +291,36 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
   const cafeUuid = toObjectId(cafeId, 'cafeId');
   const parsedNumber = parseOrderNumber(orderNumber);
 
-  const order = await prisma.order.findUnique({
-    where: { cafeId_orderNumber: { cafeId: cafeUuid, orderNumber: parsedNumber } },
-    include: { counterPayments: { orderBy: { createdAt: 'asc' } } },
-  });
+  const [order, cafe] = await Promise.all([
+    prisma.order.findUnique({
+      where: { cafeId_orderNumber: { cafeId: cafeUuid, orderNumber: parsedNumber } },
+      include: { counterPayments: { orderBy: { createdAt: 'asc' } } },
+    }),
+    prisma.cafe.findUnique({
+      where: { id: cafeUuid },
+      select: { name: true, address: true, location: true, phone: true, gstin: true, taxRateBps: true },
+    }),
+  ]);
 
-  if (!order) {
+  if (!order || !cafe) {
     throw createAdminError('Order not found.', 404);
   }
 
-  return { order: formatAdminOrder(order) };
+  // The cafe's tax rate may have changed since the order. Then the bill works it out from the amounts.
+  const taxablePaise = order.subtotalPaise - (order.discountPaise || 0) - (order.loyaltyDiscountPaise || 0);
+  const isSameTaxRate = Math.round((taxablePaise * (cafe.taxRateBps || 0)) / 10000) === order.taxPaise;
+
+  return {
+    order: {
+      ...formatAdminOrder(order),
+      // What a printed bill shows about the cafe
+      cafeName: cafe.name,
+      cafeAddress: cafe.address || cafe.location || '',
+      cafePhone: cafe.phone || '',
+      cafeGstin: cafe.gstin || '',
+      taxRateBps: isSameTaxRate ? cafe.taxRateBps || 0 : 0,
+    },
+  };
 }
 
 export async function getAdminOrderStats({ cafeId }) {

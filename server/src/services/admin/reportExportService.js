@@ -61,6 +61,12 @@ const PAYMENT_METHOD_LABELS = Object.freeze({
   card: 'Card at Counter',
 });
 
+const ORDER_TYPE_LABELS = Object.freeze({
+  dine_in: 'Table',
+  takeaway: 'Takeaway',
+  counter: 'Counter sale',
+});
+
 /** How the money really came in, where staff recorded it; otherwise how the guest chose to pay. */
 function paymentMethodKey(order) {
   if (order.paymentMethod === 'razorpay' || order.billPaymentId) return 'razorpay';
@@ -203,6 +209,16 @@ export function formatOverviewCsv(overview) {
     csvRow(['date', 'ordersCount', 'netSalesPaise', 'netSalesInr']),
     ...(overview.dailyBreakdown || []).map((row) =>
       csvRow([row.date, row.ordersCount, row.netSalesPaise, toInr(row.netSalesPaise).toFixed(2)])
+    ),
+    '',
+    csvRow(['orderType', 'ordersCount', 'netSalesPaise', 'netSalesInr']),
+    ...(overview.salesByOrderType || []).map((row) =>
+      csvRow([
+        ORDER_TYPE_LABELS[row.orderType] || row.orderType,
+        row.ordersCount,
+        row.netSalesPaise,
+        toInr(row.netSalesPaise).toFixed(2),
+      ])
     ),
   ];
 
@@ -393,6 +409,30 @@ export async function buildOverviewExcelBuffer({
   }
 
   cursor += 1;
+  const typeTitleRow = summarySheet.getRow(cursor++);
+  typeTitleRow.getCell(1).value = 'Breakdown by Order Type (Eligible Orders)';
+  typeTitleRow.getCell(1).font = SECTION_FONT;
+
+  const typeHeader = summarySheet.getRow(cursor++);
+  typeHeader.values = ['Order Type', 'Orders', 'Net Sales (INR)', 'Revenue Share (%)'];
+  styleTableHeader(typeHeader, 4);
+
+  (overview.salesByOrderType || []).forEach((entry, idx) => {
+    const row = summarySheet.getRow(cursor++);
+    const share = totalEligibleNetPaise > 0 ? entry.netSalesPaise / totalEligibleNetPaise : 0;
+    row.values = [
+      ORDER_TYPE_LABELS[entry.orderType] || entry.orderType,
+      entry.ordersCount,
+      toInr(entry.netSalesPaise),
+      share,
+    ];
+    row.getCell(2).numFmt = INTEGER_FORMAT;
+    row.getCell(3).numFmt = CURRENCY_FORMAT;
+    row.getCell(4).numFmt = PERCENT_FORMAT;
+    styleDataRow(row, 4, { isZebra: idx % 2 === 1, rightAlignCols: [2, 3, 4] });
+  });
+
+  cursor += 1;
   const stTitleRow = summarySheet.getRow(cursor++);
   stTitleRow.getCell(1).value = 'All Orders by Status';
   stTitleRow.getCell(1).font = SECTION_FONT;
@@ -563,6 +603,7 @@ export async function buildOverviewExcelBuffer({
     'Order #',
     'Date & Time',
     'Table',
+    'Order Type',
     'Status',
     'Payment Method',
     'Payment Status',
@@ -576,7 +617,7 @@ export async function buildOverviewExcelBuffer({
     'Net Amount (INR)',
   ];
   styleTableHeader(ordersSheet.addRow(orderHeaders), orderHeaders.length);
-  ordersSheet.autoFilter = { from: 'A1', to: 'N1' };
+  ordersSheet.autoFilter = { from: 'A1', to: 'O1' };
 
   let ordersSubtotal = 0;
   let ordersDiscount = 0;
@@ -610,6 +651,7 @@ export async function buildOverviewExcelBuffer({
       ord.orderNumber,
       formatLocalDateTime(ord.createdAt, timeZone),
       ord.tableNumber || '',
+      ORDER_TYPE_LABELS[ord.orderType || 'dine_in'] || ord.orderType,
       STATUS_LABELS[ord.status] || ord.status,
       PAYMENT_METHOD_LABELS[methodKey] || methodKey,
       ord.paymentStatus || '',
@@ -623,16 +665,17 @@ export async function buildOverviewExcelBuffer({
       toInr(netPaise),
     ]);
     row.getCell(1).numFmt = INTEGER_FORMAT;
-    row.getCell(7).numFmt = INTEGER_FORMAT;
-    for (let c = 9; c <= 14; c += 1) row.getCell(c).numFmt = CURRENCY_FORMAT;
-    styleDataRow(row, 14, {
+    row.getCell(8).numFmt = INTEGER_FORMAT;
+    for (let c = 10; c <= 15; c += 1) row.getCell(c).numFmt = CURRENCY_FORMAT;
+    styleDataRow(row, 15, {
       isZebra: idx % 2 === 1,
-      rightAlignCols: [1, 7, 9, 10, 11, 12, 13, 14],
+      rightAlignCols: [1, 8, 10, 11, 12, 13, 14, 15],
     });
   });
 
   const orderTotalRow = ordersSheet.addRow([
     'Total',
+    '',
     '',
     '',
     `${allOrders.length} orders`,
@@ -647,11 +690,11 @@ export async function buildOverviewExcelBuffer({
     toInr(ordersRefunded),
     toInr(ordersNet),
   ]);
-  orderTotalRow.getCell(7).numFmt = INTEGER_FORMAT;
-  for (let c = 9; c <= 14; c += 1) orderTotalRow.getCell(c).numFmt = CURRENCY_FORMAT;
-  styleDataRow(orderTotalRow, 14, {
+  orderTotalRow.getCell(8).numFmt = INTEGER_FORMAT;
+  for (let c = 10; c <= 15; c += 1) orderTotalRow.getCell(c).numFmt = CURRENCY_FORMAT;
+  styleDataRow(orderTotalRow, 15, {
     isTotal: true,
-    rightAlignCols: [7, 9, 10, 11, 12, 13, 14],
+    rightAlignCols: [8, 10, 11, 12, 13, 14, 15],
   });
   autoFitColumns(ordersSheet, 12, 48);
 

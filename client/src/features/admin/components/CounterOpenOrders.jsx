@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { CheckCircle2 } from 'lucide-react';
 import PaymentMethodButtons from '../../../components/staff/PaymentMethodButtons.jsx';
+import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import OrderNotice from '../../../components/staff/ordering/OrderNotice.jsx';
 import Modal from '../../../components/ui/Modal.jsx';
 import { outcomeUnknown } from '../../../hooks/useOrderSending.js';
@@ -153,6 +154,7 @@ function OrderCard({ order, busy, onPay, onHandOver, onCancel }) {
             Hand over
           </button>
         )}
+        <PrintBillButton order={order} className={`${BUTTON} bg-background text-text`} />
       </div>
     </article>
   );

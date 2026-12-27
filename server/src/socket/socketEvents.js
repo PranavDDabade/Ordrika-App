@@ -242,6 +242,12 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
   }
 }
 
+/** Tickets still on the kitchen screen say whether the order is paid. */
+function emitPaidToKitchen(cafeId, order) {
+  if (!['new', 'accepted', 'preparing', 'ready'].includes(order.status)) return;
+  safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_updated', serializeOrderStatusPayload(order, order.status));
+}
+
 export function emitPaymentCaptured({ cafeId, order, payment, newlyPaid = false }) {
   const payload = {
     orderNumber: order.orderNumber,
@@ -267,6 +273,8 @@ export function emitPaymentCaptured({ cafeId, order, payment, newlyPaid = false 
     if (order.status === 'ready') {
       emitToOrderWaiters(cafeId, order, 'waiter:ready_order_created', orderPayload);
     }
+  } else {
+    emitPaidToKitchen(cafeId, order);
   }
 }
 
@@ -494,6 +502,7 @@ export function emitUpiPaymentDecided({ cafeId, payment, orders = [] }) {
         method: 'upi',
         capturedAt: at,
       });
+      emitPaidToKitchen(cafeId, order);
     } else {
       safeEmitToRoom(room, 'payment:failed', {
         orderNumber: order.orderNumber,

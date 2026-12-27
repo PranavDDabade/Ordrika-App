@@ -73,7 +73,7 @@ export default function KitchenRejectDialog({ order, onClose, onConfirm }) {
                 </span>
                 <div>
                   <h2 className="font-heading font-bold text-[19px] leading-[26px] text-text">Reject #{order.orderNumber}</h2>
-                  <p className="font-sans text-[12px] text-muted">Table {order.table} · the guest sees the reason right away</p>
+                  <p className="font-sans text-[12px] text-muted">{order.place} · {order.orderType === 'dine_in' ? 'the guest' : 'the counter'} sees the reason right away</p>
                 </div>
               </div>
               <button type="button" onClick={onClose} aria-label="Close" className="p-1.5 rounded-sm bg-background text-text">

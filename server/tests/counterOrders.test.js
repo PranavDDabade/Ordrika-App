@@ -329,7 +329,7 @@ test('3. Sending an order twice, even at the same moment, places and charges it 
 
 test('4. The kitchen gets the order live; waiters are not told about it', async () => {
   const [admin, cook1, waiter] = await Promise.all([listen('owner'), listen('kitchen'), listen('waiter')]);
-  const { orderNumber } = await placed({ hasAllergy: true });
+  const { orderNumber } = await placed({ hasAllergy: true, customerName: 'Asha' });
   await until(() => cook1.some((e) => e.name === 'kitchen:order_created'), 'the kitchen');
   const live = cook1.find((e) => e.name === 'kitchen:order_created');
   assert.equal(live.orderNumber, orderNumber);
@@ -338,10 +338,16 @@ test('4. The kitchen gets the order live; waiters are not told about it', async 
   assert.equal(ticket.orderType, 'takeaway');
   assert.equal(ticket.noteTag, 'ALLERGY');
   assert.match(ticket.noteText, /Check with the customer/);
+  assert.deepEqual([ticket.customerName, ticket.paymentStatus], ['Asha', 'Pending']);
+
+  // Paid while it is being made: the kitchen hears about it
+  cook1.length = 0;
+  ok(await pay(orderNumber, 'card'));
+  await until(() => cook1.some((e) => e.payload?.paymentStatus === 'Paid'), 'the payment in the kitchen');
 
   await cook(orderNumber);
   await until(() => admin.some((e) => e.payload?.status === 'ready'), 'the owner');
-  ok(await handOver(orderNumber, { paymentCollected: true, paymentMethod: 'cash' }));
+  ok(await handOver(orderNumber));
   await until(() => admin.some((e) => e.name === 'order:completed'), 'the end of the order');
 
   // A table order afterwards proves the waiter's connection works
@@ -612,6 +618,47 @@ test('13. The full report includes orders without a table', async () => {
   });
   assert.equal(res.status, 200);
   assert.ok((await res.arrayBuffer()).byteLength > 1000);
+
+  await prisma.order.updateMany({
+    where: { cafeId: cafe.id, orderType: 'dine_in', status: 'ready' },
+    data: { paymentStatus: 'Paid' },
+  });
+  const { summary, salesByOrderType } = (await api('/api/admin/reports/overview', { token: tokens.owner })).body.data;
+  assert.deepEqual(salesByOrderType.map((entry) => entry.orderType), ['dine_in', 'takeaway', 'counter']);
+  const add = (key) => salesByOrderType.reduce((sum, entry) => sum + entry[key], 0);
+  assert.deepEqual([add('ordersCount'), add('netSalesPaise')], [summary.ordersCount, summary.netSalesPaise]);
+  for (const entry of salesByOrderType) {
+    const rows = await prisma.order.findMany({
+      where: {
+        cafeId: cafe.id,
+        orderType: entry.orderType,
+        paymentStatus: 'Paid',
+        status: { notIn: ['cancelled', 'rejected'] },
+      },
+    });
+    assert.ok(rows.length > 0, entry.orderType);
+    assert.deepEqual([entry.ordersCount, entry.netSalesPaise], [rows.length, rows.reduce((n, o) => n + o.totalPaise, 0)]);
+  }
+
   const stats = await api('/api/admin/dashboard', { token: tokens.owner });
   assert.equal(stats.status, 200, JSON.stringify(stats.body));
+});
+
+test('14. Order details carry what a printed bill needs, also after the tax rate changes', async () => {
+  await prisma.cafe.update({
+    where: { id: cafe.id },
+    data: { gstin: '27AABCU9603R1ZM', address: '1 Test Road', phone: '5550100' },
+  });
+  const { orderNumber } = await placed(paidNow('upi'));
+  const details = async () => ok(await api(`/api/admin/orders/${orderNumber}`, { token: tokens.owner }));
+  const bill = await details();
+  assert.deepEqual(
+    [bill.cafeName, bill.cafeAddress, bill.cafePhone, bill.cafeGstin, bill.taxRateBps],
+    ['Countercafe', '1 Test Road', '5550100', '27AABCU9603R1ZM', 500]
+  );
+  assert.deepEqual([bill.orderType, bill.counterPayments[0].method, bill.totalPaise], ['takeaway', 'upi', 10500]);
+
+  await prisma.cafe.update({ where: { id: cafe.id }, data: { taxRateBps: 1800 } });
+  assert.equal((await details()).taxRateBps, 0); // the bill then works the rate out from the amounts
+  await prisma.cafe.update({ where: { id: cafe.id }, data: { taxRateBps: 500 } });
 });

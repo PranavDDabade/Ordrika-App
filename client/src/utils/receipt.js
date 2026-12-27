@@ -1,4 +1,6 @@
 import { formatPaise } from './currency.js';
+import { ORDER_TYPE_NAMES } from './orderDisplay.js';
+import { printHtml } from './printHtml.js';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(
@@ -55,7 +57,12 @@ function formatBillTime(dateInput) {
   });
 }
 
+const COUNTER_METHOD_LABELS = { cash: 'Cash', card: 'Card', upi: 'UPI' };
+
 function resolvePaymentModeLabel(entity) {
+  // Staff screens know what the customer really paid with
+  const recorded = entity?.counterPayments?.find((entry) => entry.kind === 'payment');
+  if (COUNTER_METHOD_LABELS[recorded?.method]) return COUNTER_METHOD_LABELS[recorded.method];
   if (entity?.upiPayment?.status === 'confirmed' || entity?.upi?.chosen) {
     return 'UPI';
   }
@@ -72,6 +79,7 @@ function renderFormattedBillHtml({
   cafePhone,
   cafeGstin,
   customerName,
+  orderType,
   tableNumber,
   invoiceNo,
   dateValue,
@@ -295,7 +303,11 @@ function renderFormattedBillHtml({
     <div class="meta-grid">
       <div>
         <div>Name: ${escapeHtml(customerName || 'Guest')}</div>
-        <div>Table: #${escapeHtml(tableNumber || '-')}</div>
+        <div>${
+          ORDER_TYPE_NAMES[orderType]
+            ? `Order: ${escapeHtml(ORDER_TYPE_NAMES[orderType])}`
+            : `Table: #${escapeHtml(tableNumber || '-')}`
+        }</div>
       </div>
       <div class="meta-right">
         <div>Invoice No: ${escapeHtml(invoiceNo)}</div>
@@ -385,7 +397,8 @@ export function buildReceiptHtml(order, cafe = null) {
     cafeAddress,
     cafePhone,
     cafeGstin,
-    customerName: order?.customerName || 'Guest',
+    customerName: order?.customerName || order?.customerDetails?.name || 'Guest',
+    orderType: order?.orderType,
     tableNumber: order?.tableNumber || '-',
     invoiceNo: `${order.orderNumber}`,
     dateValue: order?.createdAt || new Date(),
@@ -458,6 +471,21 @@ function triggerHtmlDownload(html, filename) {
 
 export function downloadReceipt(order, cafe = null) {
   triggerHtmlDownload(buildReceiptHtml(order, cafe), `bill-order-${order.orderNumber}.html`);
+}
+
+/**
+ * Staff print bills for single takeaway and counter orders. A table order can be one part of a
+ * shared bill, so it has none of its own.
+ */
+export const canPrintOrderBill = (order) =>
+  Boolean(
+    ORDER_TYPE_NAMES[order?.orderType] &&
+      !['cancelled', 'rejected'].includes(order.status) &&
+      ['Paid', 'Pending'].includes(order.paymentStatus)
+  );
+
+export function printReceipt(order, cafe = null) {
+  printHtml(buildReceiptHtml(order, cafe));
 }
 
 export function downloadTableBill(bill, cafe = null) {

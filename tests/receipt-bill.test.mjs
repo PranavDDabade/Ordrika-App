@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   buildReceiptHtml,
   buildTableBillHtml,
+  canPrintOrderBill,
   computeGstSplit,
 } from '../client/src/utils/receipt.js';
 
@@ -80,4 +81,38 @@ test('buildTableBillHtml formats multi-order table bill with GSTIN and CGST/SGST
   assert.ok(html.includes('CGST (2.5%)'));
   assert.ok(html.includes('SGST (2.5%)'));
   assert.ok(html.includes('AVOCADO TOAST'));
+});
+
+test('A takeaway or counter bill shows the order type and how it was paid', () => {
+  const order = {
+    orderNumber: 12,
+    orderType: 'takeaway',
+    tableNumber: null,
+    status: 'completed',
+    customerDetails: { name: 'Asha' },
+    cafeName: 'Willow & Oak',
+    cafeGstin: '27AABCU9603R1ZM',
+    taxRateBps: 500,
+    subtotalPaise: 20000,
+    discountPaise: 2000,
+    taxPaise: 900,
+    totalPaise: 18900,
+    paymentMethod: 'pay_at_counter',
+    paymentStatus: 'Paid',
+    counterPayments: [{ kind: 'payment', method: 'card' }],
+    items: [{ name: 'Tea', unitPricePaise: 10000, quantity: 2, lineTotalPaise: 20000 }],
+  };
+  const html = buildReceiptHtml(order);
+  assert.ok(html.includes('Order: Takeaway'));
+  assert.ok(!html.includes('Table:'));
+  assert.ok(html.includes('Name: Asha'));
+  assert.ok(html.includes('Mode: Card (Paid)'));
+  assert.ok(html.includes('Total: ₹189.00'));
+  assert.ok(buildReceiptHtml({ ...order, orderType: 'counter' }).includes('Order: Counter sale'));
+
+  assert.equal(canPrintOrderBill(order), true);
+  assert.equal(canPrintOrderBill({ ...order, paymentStatus: 'Pending' }), true);
+  assert.equal(canPrintOrderBill({ ...order, status: 'rejected' }), false);
+  assert.equal(canPrintOrderBill({ ...order, paymentStatus: 'Not collected' }), false);
+  assert.equal(canPrintOrderBill({ ...order, orderType: 'dine_in' }), false);
 });

@@ -1,4 +1,5 @@
 import { apiClient } from './apiClient.js';
+import { describeOrderPlace } from '../utils/orderDisplay.js';
 
 function formatClockTime(isoValue) {
   if (!isoValue) return '';
@@ -42,7 +43,9 @@ export function normalizeKitchenOrder(order) {
     id: String(order.orderNumber),
     orderNumber: String(order.orderNumber),
     numericOrderNumber: order.orderNumber,
+    orderType: order.orderType || 'dine_in',
     table: String(order.tableNumber || ''),
+    place: describeOrderPlace(order),
     // Which guest at the table ordered ("Guest 2" or their chosen name)
     participantLabel: order.participantLabel || '',
     tableSessionId: order.tableSessionId || null,

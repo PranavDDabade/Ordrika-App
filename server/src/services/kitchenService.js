@@ -77,8 +77,11 @@ function parsePagination(query = {}, defaultLimit = 50) {
   return { page, limit, skip: (page - 1) * limit };
 }
 
+const isTableOrder = (order) => (order.orderType || 'dine_in') === 'dine_in';
+
 export function formatKitchenOrder(order) {
   const ts = order.timestampsByStatus || {};
+  const customerName = order.customerDetails?.name || '';
   return {
     orderNumber: order.orderNumber,
     orderType: order.orderType || 'dine_in',
@@ -86,6 +89,8 @@ export function formatKitchenOrder(order) {
     participantLabel: order.participantLabel || '',
     source: order.source || 'guest',
     placedByName: order.placedByName || '',
+    // Called out when the order is ready. Table orders are carried to the table, so no name is sent.
+    customerName: isTableOrder(order) || customerName === 'Guest' ? '' : customerName,
     tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',

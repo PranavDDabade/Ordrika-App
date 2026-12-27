@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { AnimatePresence } from 'framer-motion';
 import { AlertCircle, CheckCircle2, ChevronLeft } from 'lucide-react';
 import PaymentMethodButtons, { PAYMENT_METHOD_NAMES } from '../../../components/staff/PaymentMethodButtons.jsx';
+import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import ChangeOrderInstead from '../../../components/staff/ordering/ChangeOrderInstead.jsx';
 import DishPicker, { NO_DISH_FILTER } from '../../../components/staff/ordering/DishPicker.jsx';
 import OrderNotice from '../../../components/staff/ordering/OrderNotice.jsx';
@@ -55,6 +56,7 @@ function PlacedOrder({ order, onNewOrder, onShowOpen }) {
       <button type="button" onClick={onNewOrder} className={PRIMARY_BUTTON}>
         New order
       </button>
+      <PrintBillButton order={order} className={SECONDARY_BUTTON} />
       {order.status !== 'completed' && (
         <button type="button" onClick={onShowOpen} className={SECONDARY_BUTTON}>
           See open orders

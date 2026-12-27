@@ -19,6 +19,7 @@ test('formatOverviewCsv escapes formulas, preserves required keys, and includes 
     },
     salesByCategory: [{ categoryName: '=SUM(A1:A2)', unitsSold: 2, grossSalesPaise: 4000 }],
     dailyBreakdown: [{ date: '2026-12-25', ordersCount: 1, netSalesPaise: 4000 }],
+    salesByOrderType: [{ orderType: 'takeaway', ordersCount: 1, netSalesPaise: 4000 }],
   });
 
   assert.equal(csv.startsWith('\uFEFF'), true);
@@ -26,6 +27,7 @@ test('formatOverviewCsv escapes formulas, preserves required keys, and includes 
   assert.ok(csv.includes('netSalesPaise,4000'));
   assert.ok(csv.includes('netSalesInr,40.00'));
   assert.ok(csv.includes("'=SUM(A1:A2),2,40.00,4000"));
+  assert.ok(csv.endsWith('orderType,ordersCount,netSalesPaise,netSalesInr\r\nTakeaway,1,4000,40.00'));
 });
 
 test('buildOverviewExcelBuffer produces 5 structured worksheets with accurate INR figures', async () => {
@@ -45,6 +47,11 @@ test('buildOverviewExcelBuffer produces 5 structured worksheets with accurate IN
       { categoryId: 'cat-2', categoryName: 'Bakery', unitsSold: 1, grossSalesPaise: 5000 },
     ],
     dailyBreakdown: [{ date: '2026-12-25', ordersCount: 2, netSalesPaise: 32000 }],
+    salesByOrderType: [
+      { orderType: 'dine_in', ordersCount: 1, netSalesPaise: 18900 },
+      { orderType: 'takeaway', ordersCount: 1, netSalesPaise: 13100 },
+      { orderType: 'counter', ordersCount: 0, netSalesPaise: 0 },
+    ],
   };
 
   const eligibleOrders = [
@@ -69,7 +76,8 @@ test('buildOverviewExcelBuffer produces 5 structured worksheets with accurate IN
     {
       id: 'ord-2',
       orderNumber: 1002,
-      tableNumber: '05',
+      orderType: 'takeaway',
+      tableNumber: null,
       status: 'served',
       paymentMethod: 'pay_at_counter',
       paymentStatus: 'Paid',
@@ -140,8 +148,22 @@ test('buildOverviewExcelBuffer produces 5 structured worksheets with accurate IN
   assert.equal(topItems.getRow(2).getCell(2).value, 'Latte');
   assert.equal(topItems.getRow(2).getCell(4).value, 2);
 
+  const summaryRows = [];
+  wb.getWorksheet('Executive Summary').eachRow((row) => summaryRows.push(row.values.slice(1)));
+  const typeStart = summaryRows.findIndex((row) => row[0] === 'Order Type');
+  assert.deepEqual(
+    summaryRows.slice(typeStart + 1, typeStart + 4).map((row) => row.slice(0, 3)),
+    [
+      ['Table', 1, 189],
+      ['Takeaway', 1, 131],
+      ['Counter sale', 0, 0],
+    ]
+  );
+
   const details = wb.getWorksheet('Order Details');
+  assert.equal(details.getRow(1).getCell(4).value, 'Order Type');
+  assert.deepEqual([2, 3].map((n) => details.getRow(n).getCell(4).value), ['Table', 'Takeaway']);
   assert.equal(details.getRow(2).getCell(1).value, 1001);
-  assert.equal(details.getRow(4).getCell(14).value, 0); // Cancelled order excluded from net revenue
-  assert.equal(details.getRow(5).getCell(14).value, 320); // Total net revenue = ₹320.00
+  assert.equal(details.getRow(4).getCell(15).value, 0); // Cancelled order excluded from net revenue
+  assert.equal(details.getRow(5).getCell(15).value, 320); // Total net revenue = ₹320.00
 });

@@ -12,6 +12,7 @@ import {
   getAdminReportsOverview,
 } from '../../../services/adminService';
 import { formatPaise } from '../../../utils/currency';
+import { ORDER_TYPE_NAMES } from '../../../utils/orderDisplay';
 import { useAuth } from '../../../context/AuthContext';
 import { useSubscription } from '../../../context/SubscriptionContext';
 import { hasFeature } from '../../../utils/subscriptionFormat';
@@ -39,6 +40,8 @@ function getPresetRange(presetId) {
   startObj.setDate(now.getDate() - 29);
   return { startDate: formatYmd(startObj), endDate: end, badge: 'Last 30 days' };
 }
+
+const orderTypeLabel = (orderType) => ORDER_TYPE_NAMES[orderType] || 'Table';
 
 export default function AdminReportsSection({ realtimeTick = 0 }) {
   const { token } = useAuth();
@@ -135,9 +138,7 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
   );
   const dailyBreakdown = overview?.dailyBreakdown || [];
 
-  const byPaymentMethod = ordersReport?.byPaymentMethod || {};
-  const counterCount = byPaymentMethod.pay_at_counter || 0;
-  const razorpayCount = byPaymentMethod.razorpay || 0;
+  const salesByOrderType = overview?.salesByOrderType || [];
   const tableUtil = ordersReport?.tableUtilization || {
     occupiedTables: 0,
     totalTables: 0,
@@ -246,7 +247,10 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
         <MetricCard
           label="Eligible orders"
           value={isLoading ? '...' : String(summary.ordersCount)}
-          trend={`${razorpayCount} Razorpay · ${counterCount} counter`}
+          trend={
+            salesByOrderType.map((row) => `${row.ordersCount} ${orderTypeLabel(row.orderType).toLowerCase()}`).join(' · ') ||
+            'Paid orders'
+          }
           index={1}
         />
         <MetricCard
@@ -272,6 +276,57 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
       </section>
 
       <CustomerFeedbackCard />
+
+      <motion.section
+        aria-label="Sales by order type"
+        initial={{ opacity: 0, y: 10 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.24, delay: 0.04 }}
+        className="w-full bg-surface rounded-lg overflow-hidden"
+      >
+        <div className="w-full p-5 flex items-start justify-between gap-4">
+          <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
+            Sales by order type
+          </h2>
+          <span className="font-sans font-normal text-[12px] leading-[18px] text-muted whitespace-nowrap">
+            Paid orders
+          </span>
+        </div>
+
+        <div className="w-full overflow-x-auto">
+          <div className="min-w-[540px]">
+            <div className="bg-background p-3 grid grid-cols-4 gap-4 font-sans font-normal text-[12px] leading-[18px] text-muted">
+              <span>Order type</span>
+              <span>Orders</span>
+              <span>Net sales</span>
+              <span>Share</span>
+            </div>
+
+            {isLoading ? (
+              <div className="p-8 text-center font-sans text-[14px] text-muted">
+                Loading order types...
+              </div>
+            ) : (
+              salesByOrderType.map((row) => (
+                <div
+                  key={row.orderType}
+                  className="p-4 grid grid-cols-4 gap-4 items-center border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors"
+                >
+                  <span>{orderTypeLabel(row.orderType)}</span>
+                  <span>{row.ordersCount}</span>
+                  <span>{formatPaise(row.netSalesPaise)}</span>
+                  <span>
+                    {summary.netSalesPaise > 0
+                      ? ((row.netSalesPaise / summary.netSalesPaise) * 100).toFixed(1)
+                      : '0.0'}
+                    %
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </motion.section>
 
       <motion.section
         aria-label="Sales by category"

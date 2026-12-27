@@ -19,6 +19,7 @@ import PaymentMethodButtons, {
 import OrderNote from '../../../shared/components/OrderNote.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
+import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import { describeOrderPlace } from '../../../utils/orderDisplay.js';
 
 const REFUND_LABELS = {
@@ -748,6 +749,12 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                   </span>
                 </div>
               </div>
+
+              <PrintBillButton
+                key={selectedOrder.orderNumber}
+                order={selectedOrder}
+                className="w-full rounded-md border border-border bg-surface text-text px-4 py-2.5 font-sans font-semibold text-[13px] hover:bg-background disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              />
 
               {(selectedOrder.status === 'served' ||
                 ['new', 'accepted', 'preparing'].includes(selectedOrder.status)) && (

@@ -430,7 +430,7 @@ export default function KitchenDashboardPage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-heading font-semibold text-[15px] text-primary">
-                          #{hOrder.orderNumber} · Table {hOrder.table}
+                          #{hOrder.orderNumber} · {hOrder.place}
                         </span>
                         <span className="px-2 py-0.5 rounded-sm bg-secondary text-primary font-sans text-[11px] uppercase">
                           {hOrder.status}

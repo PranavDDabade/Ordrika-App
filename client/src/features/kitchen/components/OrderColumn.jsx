@@ -9,15 +9,20 @@ const VARIANT_CLASSES = {
 
 /**
  * A table's orders in this column, in the order they came in. Tables keep the position of their
- * oldest order, so the queue still reads first-come, first-served.
+ * oldest order, so the queue still reads first-come, first-served. Takeaway and counter orders
+ * belong to different customers, so each one waits in the queue by itself.
  */
 function groupByTable(orders) {
   const groups = [];
   const byTable = new Map();
   for (const order of orders) {
+    if (order.orderType !== 'dine_in') {
+      groups.push({ key: order.id, place: order.place, orders: [order] });
+      continue;
+    }
     const key = order.table || '—';
     if (!byTable.has(key)) {
-      const group = { table: key, orders: [] };
+      const group = { key: `table-${key}`, table: key, place: order.place, orders: [] };
       byTable.set(key, group);
       groups.push(group);
     }
@@ -64,20 +69,22 @@ export default function OrderColumn({
           const atTable = tableOrderCounts[group.table] || group.orders.length;
           return (
             <div
-              key={group.table}
+              key={group.key}
               role="group"
-              aria-label={`Table ${group.table}: ${atTable} open orders`}
+              aria-label={group.table ? `${group.place}: ${atTable} open orders` : `${group.place} order`}
               data-testid="kitchen-table-group"
               className="flex flex-col gap-2"
             >
               <div className="flex items-baseline justify-between gap-2 px-1">
                 <h3 className="font-heading font-bold text-[13px] leading-[18px] tracking-[0.06em] uppercase text-text">
-                  Table {group.table}
+                  {group.place}
                 </h3>
-                <span className="font-sans text-[11px] leading-[16px] text-muted">
-                  {atTable === 1 ? '1 order' : `${atTable} orders`}
-                  {atTable > group.orders.length ? ` · ${group.orders.length} here` : ''}
-                </span>
+                {group.table && (
+                  <span className="font-sans text-[11px] leading-[16px] text-muted">
+                    {atTable === 1 ? '1 order' : `${atTable} orders`}
+                    {atTable > group.orders.length ? ` · ${group.orders.length} here` : ''}
+                  </span>
+                )}
               </div>
               <AnimatePresence mode="popLayout" initial={false}>
                 {group.orders.map((order) => (

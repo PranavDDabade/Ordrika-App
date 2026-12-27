@@ -20,6 +20,7 @@ import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
 import { disconnectStaffSockets, emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
 import { deliverInviteEmail } from '../inviteEmailService.js';
+import { ORDER_TYPES } from '../orderService.js';
 import { buildOverviewExcelBuffer, formatOverviewCsv } from './reportExportService.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -349,6 +350,13 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
     dailyMap.set(dayKey, cur);
   }
 
+  const salesByOrderType = ORDER_TYPES.map((orderType) => ({ orderType, ordersCount: 0, netSalesPaise: 0 }));
+  for (const ord of revSummary.orders) {
+    const row = salesByOrderType.find((entry) => entry.orderType === ord.orderType);
+    row.ordersCount += 1;
+    row.netSalesPaise += Math.max(0, ord.totalPaise - (revSummary.refundByOrderId.get(String(ord.id)) || 0));
+  }
+
   const dailyBreakdown = Array.from(dailyMap.values()).sort((a, b) =>
     a.date.localeCompare(b.date)
   );
@@ -387,6 +395,7 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
       ordersCount,
       averageOrderValuePaise,
     },
+    salesByOrderType,
     salesByCategory,
     dailyBreakdown,
   };
@@ -403,6 +412,7 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
         select: {
           id: true,
           orderNumber: true,
+          orderType: true,
           tableNumber: true,
           status: true,
           paymentMethod: true,
