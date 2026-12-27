@@ -261,7 +261,22 @@ export async function getReportsOverview(req, res, next) {
     });
     if (req.query?.format === 'csv' && result.csv) {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="cafeflow-report-${new Date().toISOString().slice(0, 10)}.csv"`
+      );
       return res.status(200).send(result.csv);
+    }
+    if (req.query?.format === 'xlsx' && result.xlsxBuffer) {
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${result.filename || `cafeflow-report-${new Date().toISOString().slice(0, 10)}.xlsx`}"`
+      );
+      return res.status(200).send(result.xlsxBuffer);
     }
     return res.status(200).json({ ok: true, data: result });
   } catch (err) {

@@ -5,9 +5,8 @@ import { test, before, after } from 'node:test';
 import jwt from 'jsonwebtoken';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
 import { protect } from '../src/middleware/auth.js';
 import { requireRole, requireCafeAccess, requirePlatformRole } from '../src/middleware/rbac.js';
@@ -43,9 +42,9 @@ async function apiRequest(path, { method = 'GET', body, token } = {}) {
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
-  willowCafe = await Cafe.findOne({ slug: 'willow-and-oak' });
+  willowCafe = await prisma.cafe.findUnique({ where: { slug: 'willow-and-oak' } });
   assert.ok(willowCafe, 'Seeded Willow & Oak cafe must exist before running auth tests');
 
   const app = createApp({
@@ -105,10 +104,10 @@ before(async () => {
 
 after(async () => {
   if (createdUserIds.length > 0) {
-    await User.deleteMany({ _id: { $in: createdUserIds } });
+    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
   }
   if (createdCafeIds.length > 0) {
-    await Cafe.deleteMany({ _id: { $in: createdCafeIds } });
+    await prisma.cafe.deleteMany({ where: { id: { in: createdCafeIds } } });
   }
   if (server) {
     await new Promise((resolve) => server.close(resolve));
@@ -126,7 +125,7 @@ test('1. Valid owner login + minimal JWT payload + /api/auth/me', async () => {
   assert.equal(res.data.ok, true);
   assert.ok(res.data.data.token);
   assert.equal(res.data.data.user.role, 'owner');
-  assert.equal(res.data.data.user.cafeId, willowCafe._id.toString());
+  assert.equal(res.data.data.user.cafeId, willowCafe.id);
   assert.equal(res.data.data.user.passwordHash, undefined);
   assert.equal(res.data.data.user.activeSessions, undefined);
 
@@ -147,7 +146,7 @@ test('2. Valid manager login', async () => {
   });
   assert.equal(res.status, 200);
   assert.equal(res.data.data.user.role, 'manager');
-  assert.equal(res.data.data.user.cafeId, willowCafe._id.toString());
+  assert.equal(res.data.data.user.cafeId, willowCafe.id);
 });
 
 test('3. Valid kitchen login', async () => {
@@ -190,15 +189,17 @@ test('6. Unknown email rejected with 401', async () => {
 
 test('7. Suspended account rejected on login (403) and on protect if suspended mid-session (403)', async () => {
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
-  const suspendedUser = await User.create({
-    name: 'Suspended Test Staff',
-    email: `suspended-${Date.now()}@willow-demo.local`,
-    passwordHash,
-    role: 'waiter',
-    cafeId: willowCafe._id,
-    status: 'Suspended',
+  const suspendedUser = await prisma.user.create({
+    data: {
+      name: 'Suspended Test Staff',
+      email: `suspended-${Date.now()}@willow-demo.local`,
+      passwordHash,
+      role: 'waiter',
+      cafeId: willowCafe.id,
+      status: 'Suspended',
+    },
   });
-  createdUserIds.push(suspendedUser._id);
+  createdUserIds.push(suspendedUser.id);
 
   const loginRes = await apiRequest('/api/auth/login', {
     method: 'POST',
@@ -208,15 +209,17 @@ test('7. Suspended account rejected on login (403) and on protect if suspended m
   assert.match(loginRes.data.error.message, /suspended/i);
 
   // Also test suspending an active user after login
-  const activeTempUser = await User.create({
-    name: 'Active Then Suspended',
-    email: `revoke-suspend-${Date.now()}@willow-demo.local`,
-    passwordHash,
-    role: 'waiter',
-    cafeId: willowCafe._id,
-    status: 'Active',
+  const activeTempUser = await prisma.user.create({
+    data: {
+      name: 'Active Then Suspended',
+      email: `revoke-suspend-${Date.now()}@willow-demo.local`,
+      passwordHash,
+      role: 'waiter',
+      cafeId: willowCafe.id,
+      status: 'Active',
+    },
   });
-  createdUserIds.push(activeTempUser._id);
+  createdUserIds.push(activeTempUser.id);
 
   const activeLogin = await apiRequest('/api/auth/login', {
     method: 'POST',
@@ -224,7 +227,7 @@ test('7. Suspended account rejected on login (403) and on protect if suspended m
   });
   assert.equal(activeLogin.status, 200);
 
-  await User.updateOne({ _id: activeTempUser._id }, { $set: { status: 'Suspended' } });
+  await prisma.user.update({ where: { id: activeTempUser.id }, data: { status: 'Suspended' } });
   const meAfterSuspend = await apiRequest('/api/auth/me', { token: activeLogin.data.data.token });
   assert.equal(meAfterSuspend.status, 403);
 });
@@ -242,10 +245,10 @@ test('9. Invalid JWT rejected with 401', async () => {
 });
 
 test('10. Expired JWT rejected with 401', async () => {
-  const owner = await User.findOne({ email: 'owner@willow-demo.local' });
+  const owner = await prisma.user.findFirst({ where: { email: 'owner@willow-demo.local' } });
   const expiredToken = jwt.sign(
     {
-      userId: owner._id.toString(),
+      userId: owner.id,
       role: owner.role,
       sessionId: crypto.randomBytes(12).toString('hex'),
     },
@@ -266,9 +269,10 @@ test('11. Logout revokes token immediately and no raw JWT is stored in DB', asyn
   assert.equal(loginRes.status, 200);
   const token = loginRes.data.data.token;
 
-  const dbUserBefore = await User.findOne({ email: 'manager@willow-demo.local' }).select(
-    '+activeSessions'
-  );
+  const dbUserBefore = await prisma.user.findFirst({
+    where: { email: 'manager@willow-demo.local' },
+    select: { activeSessions: true },
+  });
   assert.ok(dbUserBefore.activeSessions.length >= 1);
   for (const s of dbUserBefore.activeSessions) {
     assert.notEqual(s.sessionIdHash, token);
@@ -288,24 +292,28 @@ test('11. Logout revokes token immediately and no raw JWT is stored in DB', asyn
 
 test('12. Cross-cafe access prevention', async () => {
   const suffix = Date.now();
-  const secondCafe = await Cafe.create({
-    name: 'Test Second Cafe',
-    slug: `test-second-cafe-${suffix}`,
-    contactEmail: `hello-${suffix}@secondcafe.local`,
-    status: 'Active',
+  const secondCafe = await prisma.cafe.create({
+    data: {
+      name: 'Test Second Cafe',
+      slug: `test-second-cafe-${suffix}`,
+      contactEmail: `hello-${suffix}@secondcafe.local`,
+      status: 'Active',
+    },
   });
-  createdCafeIds.push(secondCafe._id);
+  createdCafeIds.push(secondCafe.id);
 
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
-  const secondOwner = await User.create({
-    name: 'Second Cafe Owner',
-    email: `owner-${suffix}@secondcafe.local`,
-    passwordHash,
-    role: 'owner',
-    cafeId: secondCafe._id,
-    status: 'Active',
+  const secondOwner = await prisma.user.create({
+    data: {
+      name: 'Second Cafe Owner',
+      email: `owner-${suffix}@secondcafe.local`,
+      passwordHash,
+      role: 'owner',
+      cafeId: secondCafe.id,
+      status: 'Active',
+    },
   });
-  createdUserIds.push(secondOwner._id);
+  createdUserIds.push(secondOwner.id);
 
   const loginRes = await apiRequest('/api/auth/login', {
     method: 'POST',
@@ -315,21 +323,21 @@ test('12. Cross-cafe access prevention', async () => {
   const token = loginRes.data.data.token;
 
   // Attempt to access Willow & Oak's orders by param -> 403
-  const crossParamRes = await apiRequest(`/api/_test/cafes/${willowCafe._id}/orders`, { token });
+  const crossParamRes = await apiRequest(`/api/_test/cafes/${willowCafe.id}/orders`, { token });
   assert.equal(crossParamRes.status, 403);
   assert.match(crossParamRes.data.error.message, /cross-cafe/i);
 
   // Attempt to pass another cafeId in query -> 403
   const crossQueryRes = await apiRequest(
-    `/api/_test/cafe/reports?cafeId=${willowCafe._id.toString()}`,
+    `/api/_test/cafe/reports?cafeId=${willowCafe.id}`,
     { token }
   );
   assert.equal(crossQueryRes.status, 403);
 
   // Accessing own cafe works and uses authenticated cafeId
-  const ownRes = await apiRequest(`/api/_test/cafes/${secondCafe._id}/orders`, { token });
+  const ownRes = await apiRequest(`/api/_test/cafes/${secondCafe.id}/orders`, { token });
   assert.equal(ownRes.status, 200);
-  assert.equal(ownRes.data.cafeId, secondCafe._id.toString());
+  assert.equal(ownRes.data.cafeId, secondCafe.id);
 });
 
 test('13. Platform role separation (platform != cafe staff, cafe staff != platform)', async () => {
@@ -376,34 +384,40 @@ test('13. Platform role separation (platform != cafe staff, cafe staff != platfo
 
 test('14. Multi-cafe membership requires explicit cafe selection instead of picking arbitrarily', async () => {
   const suffix = Date.now();
-  const extraCafe = await Cafe.create({
-    name: 'Multi Membership Cafe',
-    slug: `multi-cafe-${suffix}`,
-    contactEmail: `hello-multi-${suffix}@cafe.local`,
-    status: 'Active',
+  const extraCafe = await prisma.cafe.create({
+    data: {
+      name: 'Multi Membership Cafe',
+      slug: `multi-cafe-${suffix}`,
+      contactEmail: `hello-multi-${suffix}@cafe.local`,
+      status: 'Active',
+    },
   });
-  createdCafeIds.push(extraCafe._id);
+  createdCafeIds.push(extraCafe.id);
 
   const sharedEmail = `shared-staff-${suffix}@cafeflow-test.local`;
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
 
-  const u1 = await User.create({
-    name: 'Shared Staff',
-    email: sharedEmail,
-    passwordHash,
-    role: 'manager',
-    cafeId: willowCafe._id,
-    status: 'Active',
+  const u1 = await prisma.user.create({
+    data: {
+      name: 'Shared Staff',
+      email: sharedEmail,
+      passwordHash,
+      role: 'manager',
+      cafeId: willowCafe.id,
+      status: 'Active',
+    },
   });
-  const u2 = await User.create({
-    name: 'Shared Staff',
-    email: sharedEmail,
-    passwordHash,
-    role: 'owner',
-    cafeId: extraCafe._id,
-    status: 'Active',
+  const u2 = await prisma.user.create({
+    data: {
+      name: 'Shared Staff',
+      email: sharedEmail,
+      passwordHash,
+      role: 'owner',
+      cafeId: extraCafe.id,
+      status: 'Active',
+    },
   });
-  createdUserIds.push(u1._id, u2._id);
+  createdUserIds.push(u1.id, u2.id);
 
   const ambiguousRes = await apiRequest('/api/auth/login', {
     method: 'POST',
@@ -418,23 +432,25 @@ test('14. Multi-cafe membership requires explicit cafe selection instead of pick
     body: { email: sharedEmail, password: DEMO_PASSWORD, cafeSlug: extraCafe.slug },
   });
   assert.equal(selectedRes.status, 200);
-  assert.equal(selectedRes.data.data.user.cafeId, extraCafe._id.toString());
+  assert.equal(selectedRes.data.data.user.cafeId, extraCafe.id);
   assert.equal(selectedRes.data.data.user.role, 'owner');
 });
 
 test('15. Invitation acceptance: expired token rejected, valid token activates once and invalidates token', async () => {
   const suffix = Date.now();
   const expiredInvite = User.generateRandomToken();
-  const expiredUser = await User.create({
-    name: 'Expired Invite User',
-    email: `expired-invite-${suffix}@willow-demo.local`,
-    role: 'waiter',
-    cafeId: willowCafe._id,
-    status: 'Invite pending',
-    inviteTokenHash: expiredInvite.tokenHash,
-    inviteExpiresAt: new Date(Date.now() - 60 * 1000),
+  const expiredUser = await prisma.user.create({
+    data: {
+      name: 'Expired Invite User',
+      email: `expired-invite-${suffix}@willow-demo.local`,
+      role: 'waiter',
+      cafeId: willowCafe.id,
+      status: 'Invite pending',
+      inviteTokenHash: expiredInvite.tokenHash,
+      inviteExpiresAt: new Date(Date.now() - 60 * 1000),
+    },
   });
-  createdUserIds.push(expiredUser._id);
+  createdUserIds.push(expiredUser.id);
 
   const expiredRes = await apiRequest('/api/auth/accept-invite', {
     method: 'POST',
@@ -444,16 +460,18 @@ test('15. Invitation acceptance: expired token rejected, valid token activates o
   assert.match(expiredRes.data.error.message, /expired/i);
 
   const validInvite = User.generateRandomToken();
-  const invitedUser = await User.create({
-    name: 'Valid Invite User',
-    email: `valid-invite-${suffix}@willow-demo.local`,
-    role: 'waiter',
-    cafeId: willowCafe._id,
-    status: 'Invite pending',
-    inviteTokenHash: validInvite.tokenHash,
-    inviteExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  const invitedUser = await prisma.user.create({
+    data: {
+      name: 'Valid Invite User',
+      email: `valid-invite-${suffix}@willow-demo.local`,
+      role: 'waiter',
+      cafeId: willowCafe.id,
+      status: 'Invite pending',
+      inviteTokenHash: validInvite.tokenHash,
+      inviteExpiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    },
   });
-  createdUserIds.push(invitedUser._id);
+  createdUserIds.push(invitedUser.id);
 
   // Cannot log in before accepting invite
   const pendingLogin = await apiRequest('/api/auth/login', {

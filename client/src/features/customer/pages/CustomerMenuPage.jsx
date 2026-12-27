@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
-import { AlertCircle, ChevronRight, SearchX, TicketPercent, X } from 'lucide-react';
+import { AlertCircle, ChevronRight, PlusCircle, SearchX, TicketPercent, Users, X } from 'lucide-react';
+import BillingPartyModal from '../components/BillingPartyModal.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
 import MenuSearch from '../components/MenuSearch.jsx';
 import CategoryBadges from '../components/CategoryBadges.jsx';
@@ -50,8 +51,12 @@ function MenuContent() {
     focusOrder,
     clearOrderSession,
     offers,
+    tableSession,
+    switchBillingParty,
   } = useCustomerSession();
   const t = useT();
+  const [partyModal, setPartyModal] = useState({ open: false, tab: 'current' });
+  const [startingBill, setStartingBill] = useState(false);
 
   const { cartItems, quantityByItemId, totalItems, totalPaise, cartReviewNotice, addItem, decrementLine, dismissCartReviewNotice } =
     useCustomerCart();
@@ -132,6 +137,58 @@ function MenuContent() {
               {t('menu.headline')}
             </h1>
           </div>
+
+          {tableSession?.status === 'active' && tableSession?.billingParty && (
+            <div className="w-full rounded-lg bg-surface border border-border px-3.5 py-2.5 flex items-center justify-between gap-2 shadow-card">
+              <div className="min-w-0 flex items-center gap-2.5">
+                <span className="w-8 h-8 rounded-full bg-secondary text-primary flex items-center justify-center shrink-0">
+                  <Users className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="font-sans font-semibold text-[13px] text-text truncate">
+                    {tableSession.billingParty.name}
+                    {tableSession.billingParty.isPaidLocked ? ' · Paid' : ''}
+                  </p>
+                  <p className="font-sans text-[11px] text-muted truncate">
+                    {tableSession.billingParty.isPaidLocked
+                      ? 'This bill is settled — start a new bill to order more'
+                      : `Join code: ${tableSession.billingParty.joinCode || '—'} · ${
+                          tableSession.billingParty.participantCount || 1
+                        } in group`}
+                  </p>
+                </div>
+              </div>
+              {tableSession.billingParty.isPaidLocked ? (
+                <button
+                  type="button"
+                  disabled={startingBill}
+                  onClick={async () => {
+                    setStartingBill(true);
+                    await switchBillingParty({ mode: 'new_bill', kind: 'group' });
+                    setStartingBill(false);
+                  }}
+                  className="shrink-0 px-3 py-1.5 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  {startingBill ? 'Starting…' : 'New bill'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPartyModal({ open: true, tab: 'current' })}
+                  className="shrink-0 px-3 py-1.5 rounded-full bg-secondary text-primary font-sans font-semibold text-[12px]"
+                >
+                  Group / Split
+                </button>
+              )}
+            </div>
+          )}
+
+          <BillingPartyModal
+            open={partyModal.open}
+            initialTab={partyModal.tab}
+            onClose={() => setPartyModal((prev) => ({ ...prev, open: false }))}
+          />
 
           <AnimatePresence initial={false}>
             {visibleOrders.map((session) => {

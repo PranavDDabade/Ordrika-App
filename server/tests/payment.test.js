@@ -4,15 +4,9 @@ import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
 import { Table } from '../src/models/Table.js';
-import { Order } from '../src/models/Order.js';
-import { Payment } from '../src/models/Payment.js';
-import { Counter } from '../src/models/Counter.js';
 
 const MOCK_RZP_CONFIG = Object.freeze({
   keyId: 'rzp_test_mock_key_id_001',
@@ -93,13 +87,15 @@ async function createIsolatedTableAndOrder({
   paymentMethod = 'razorpay',
 }) {
   const qrToken = crypto.randomBytes(24).toString('hex');
-  await Table.create({
-    cafeId: cafe._id,
-    number: tableNumber,
-    seats: 2,
-    area: 'Main floor',
-    status: 'Available',
-    qrTokenHash: Table.hashQrToken(qrToken),
+  await prisma.table.create({
+    data: {
+      cafeId: cafe.id,
+      number: tableNumber,
+      seats: 2,
+      area: 'Main floor',
+      status: 'Available',
+      qrTokenHash: Table.hashQrToken(qrToken),
+    },
   });
 
   const orderRes = await apiRequest(`/api/public/${cafe.slug}/orders`, {
@@ -108,7 +104,7 @@ async function createIsolatedTableAndOrder({
       qrToken,
       idempotencyKey: `pay-test-${cafe.slug}-${tableNumber}-${Date.now()}-${Math.random()}`,
       paymentMethod,
-      items: [{ menuItemId: item._id.toString(), quantity: 1 }],
+      items: [{ menuItemId: item.id, quantity: 1 }],
     },
   });
 
@@ -123,62 +119,71 @@ async function createIsolatedTableAndOrder({
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
-
-  // Sync Payment indexes so partial unique constraints are active
-  await Payment.syncIndexes();
+  await connectDB(env.databaseUrl);
 
   const ts = Date.now();
-  cafeA = await Cafe.create({
-    name: 'Payment Test Cafe A',
-    slug: `pay-cafe-a-${ts}`,
-    contactEmail: `pay-a-${ts}@cafeflow.local`,
-    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
-    taxRateBps: 0,
+  cafeA = await prisma.cafe.create({
+    data: {
+      name: 'Payment Test Cafe A',
+      slug: `pay-cafe-a-${ts}`,
+      contactEmail: `pay-a-${ts}@cafeflow.local`,
+      businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
+      taxRateBps: 0,
+    },
   });
-  createdCafeIds.push(cafeA._id);
+  createdCafeIds.push(cafeA.id);
 
-  cafeB = await Cafe.create({
-    name: 'Payment Test Cafe B',
-    slug: `pay-cafe-b-${ts}`,
-    contactEmail: `pay-b-${ts}@cafeflow.local`,
-    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
-    taxRateBps: 0,
+  cafeB = await prisma.cafe.create({
+    data: {
+      name: 'Payment Test Cafe B',
+      slug: `pay-cafe-b-${ts}`,
+      contactEmail: `pay-b-${ts}@cafeflow.local`,
+      businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
+      taxRateBps: 0,
+    },
   });
-  createdCafeIds.push(cafeB._id);
+  createdCafeIds.push(cafeB.id);
 
-  const catA = await Category.create({
-    cafeId: cafeA._id,
-    name: 'All Day',
-    slug: 'all-day',
-    displayOrder: 1,
-    visibility: 'Published',
+  const catA = await prisma.category.create({
+    data: {
+      cafeId: cafeA.id,
+      name: 'All Day',
+      slug: 'all-day',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
-  const catB = await Category.create({
-    cafeId: cafeB._id,
-    name: 'All Day',
-    slug: 'all-day',
-    displayOrder: 1,
-    visibility: 'Published',
+  const catB = await prisma.category.create({
+    data: {
+      cafeId: cafeB.id,
+      name: 'All Day',
+      slug: 'all-day',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
 
   // ₹290.00 = 29000 paise
-  cafeAItem = await MenuItem.create({
-    cafeId: cafeA._id,
-    categoryId: catA._id,
-    slug: 'signature-platter',
-    name: 'Signature platter',
-    pricePaise: 29000,
-    availability: 'Available',
+  cafeAItem = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeA.id,
+      categoryId: catA.id,
+      slug: 'signature-platter',
+      name: 'Signature platter',
+      pricePaise: 29000,
+      availability: 'Available',
+    },
   });
 
-  cafeBItem = await MenuItem.create({
-    cafeId: cafeB._id,
-    categoryId: catB._id,
-    slug: 'cafe-b-bowl',
-    name: 'Cafe B bowl',
-    pricePaise: 15000,
-    availability: 'Available',
+  cafeBItem = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeB.id,
+      categoryId: catB.id,
+      slug: 'cafe-b-bowl',
+      name: 'Cafe B bowl',
+      pricePaise: 15000,
+      availability: 'Available',
+    },
   });
 
   const app = createApp({
@@ -194,14 +199,14 @@ before(async () => {
 
 after(async () => {
   if (createdCafeIds.length > 0) {
-    await Promise.all([
-      Payment.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Order.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Counter.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Table.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      MenuItem.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Category.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Cafe.deleteMany({ _id: { $in: createdCafeIds } }),
+    await prisma.$transaction([
+      prisma.payment.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.order.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.counter.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.table.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.menuItem.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.category.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.cafe.deleteMany({ where: { id: { in: createdCafeIds } } }),
     ]);
   }
   if (server) {
@@ -520,9 +525,11 @@ test('14 & 15. Authorized-only and failed payments do not mark CafeFlow order Pa
   assert.equal(failVerify.data.data.paymentStatus, 'Pending');
   assert.equal(failVerify.data.data.paymentState, 'failed');
 
-  const dbFailedOrder = await Order.findOne({
-    cafeId: cafeA._id,
-    orderNumber: failedOrder.orderNumber,
+  const dbFailedOrder = await prisma.order.findFirst({
+    where: {
+      cafeId: cafeA.id,
+      orderNumber: failedOrder.orderNumber,
+    },
   });
   assert.equal(dbFailedOrder.status, 'new'); // Not cancelled automatically
   assert.equal(dbFailedOrder.paymentStatus, 'Pending');
@@ -625,8 +632,8 @@ test('17, 18, 19 & 20. Webhook signature verification, duplicate webhook event d
   assert.equal(staleFailRes.status, 200);
   assert.equal(staleFailRes.data.ignoredStaleFailure, true);
 
-  const dbOrder = await Order.findOne({ cafeId: cafeA._id, orderNumber });
-  const dbPayment = await Payment.findOne({ providerOrderId: rzpOrderId });
+  const dbOrder = await prisma.order.findFirst({ where: { cafeId: cafeA.id, orderNumber } });
+  const dbPayment = await prisma.payment.findFirst({ where: { providerOrderId: rzpOrderId } });
   assert.equal(dbOrder.paymentStatus, 'Paid');
   assert.equal(dbPayment.status, 'captured');
 });
@@ -752,8 +759,11 @@ test('22 & 23. Retry payment preserves full attempt history and blocks double-pa
   const rzpOrder2 = attempt2.data.data.razorpayOrderId;
   assert.notEqual(rzpOrder2, rzpOrder1);
 
-  const dbOrder = await Order.findOne({ cafeId: cafeA._id, orderNumber });
-  const history = await Payment.find({ orderId: dbOrder._id }).sort({ createdAt: 1 });
+  const dbOrder = await prisma.order.findFirst({ where: { cafeId: cafeA.id, orderNumber } });
+  const history = await prisma.payment.findMany({
+    where: { orderId: dbOrder.id },
+    orderBy: { createdAt: 'asc' },
+  });
   assert.equal(history.length, 2);
   assert.equal(history[0].status, 'failed');
   assert.equal(history[1].status, 'created');
@@ -816,13 +826,15 @@ test('22 & 23. Retry payment preserves full attempt history and blocks double-pa
   );
   assert.equal(postPaidCreate.status, 409);
 
-  const capturedCount = await Payment.countDocuments({
-    orderId: dbOrder._id,
-    status: 'captured',
+  const capturedCount = await prisma.payment.count({
+    where: {
+      orderId: dbOrder.id,
+      status: 'captured',
+    },
   });
   assert.equal(capturedCount, 1);
 
-  const finalOrder = await Order.findById(dbOrder._id);
+  const finalOrder = await prisma.order.findUnique({ where: { id: dbOrder.id } });
   assert.equal(finalOrder.totalPaise, 29000);
   assert.equal(finalOrder.paymentStatus, 'Paid');
 });

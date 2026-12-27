@@ -11,7 +11,7 @@ This guide documents how to run isolated, multi-session browser E2E verification
    - `VITE_SOCKET_URL=http://localhost:5050`
    - `VITE_TEST_PORT=5174`
 2. Copy `server/.env.test.example` to `server/.env.test` and configure:
-   - Dedicated `MONGODB_URI` pointing to an isolated test database (e.g., `cafeflow_e2e_test`, **never** the normal shared/dev database).
+   - Dedicated `DATABASE_URL` pointing to an isolated PostgreSQL test database (e.g., `postgresql://cafeflow:cafeflow@localhost:5432/cafeflow_e2e_test?schema=public`, **never** the normal shared/dev database).
    - `PORT=5050`, `NODE_ENV=test`, `CORS_ORIGIN=http://localhost:5174,http://127.0.0.1:5174`
    - Test-only `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, `E2E_FIXTURE_PASSWORD`
    - Razorpay **Test Mode** credentials (`RAZORPAY_KEY_ID=rzp_test_...`)

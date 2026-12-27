@@ -1,23 +1,28 @@
-import mongoose from 'mongoose';
-import { SecurityEvent } from '../../models/SecurityEvent.js';
+import { prisma } from '../../config/db.js';
+import { normalizeId } from '../../utils/id.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 import { formatRejection } from '../../utils/formatRejection.js';
 
 export const ADMIN_ROLES = Object.freeze(['owner', 'manager']);
 export const ACTIVE_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready', 'served']);
 
-// Eligible revenue rule:
-// - Excludes cancelled & rejected orders
-// - Razorpay counts ONLY when paymentStatus === 'Paid' (pending/failed/authorized excluded)
-// - pay_at_counter counts when Paid or completed
-export const ELIGIBLE_REVENUE_FILTER = Object.freeze({
-  status: { $nin: ['cancelled', 'rejected'] },
-  $or: [
+export const ELIGIBLE_REVENUE_WHERE = Object.freeze({
+  status: { notIn: ['cancelled', 'rejected'] },
+  OR: [
     { paymentMethod: 'razorpay', paymentStatus: 'Paid' },
     { paymentMethod: 'pay_at_counter', paymentStatus: 'Paid' },
     { paymentMethod: 'pay_at_counter', status: 'completed' },
   ],
 });
+
+export function isEligibleOrderRevenue(order) {
+  if (!order || order.status === 'cancelled' || order.status === 'rejected') return false;
+  if (order.paymentMethod === 'razorpay' && order.paymentStatus === 'Paid') return true;
+  if (order.paymentMethod === 'pay_at_counter' && (order.paymentStatus === 'Paid' || order.status === 'completed')) {
+    return true;
+  }
+  return false;
+}
 
 export function createAdminError(message, statusCode) {
   const err = new Error(message);
@@ -26,11 +31,7 @@ export function createAdminError(message, statusCode) {
 }
 
 export function toObjectId(id, label = 'ID') {
-  const str = String(id || '').trim();
-  if (!mongoose.Types.ObjectId.isValid(str)) {
-    throw createAdminError(`Invalid ${label}.`, 400);
-  }
-  return new mongoose.Types.ObjectId(str);
+  return normalizeId(id, label, 400);
 }
 
 export function parseOrderNumber(rawOrderNumber) {
@@ -112,15 +113,18 @@ export function slugify(text) {
 }
 
 export function formatAdminOrder(order) {
+  const id = String(order.id || order._id);
+  const customerDetails = order.customerDetails || {};
+  const timestamps = order.timestampsByStatus || {};
   return {
-    id: order._id.toString(),
+    id,
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
     customerDetails: {
-      name: order.customerDetails?.name || 'Guest',
+      name: customerDetails.name || 'Guest',
     },
     items: (order.items || []).map((item) => ({
-      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
+      menuItemId: item.menuItemId ? String(item.menuItemId) : null,
       name: item.nameSnapshot,
       unitPricePaise: item.unitPricePaise,
       quantity: item.quantity,
@@ -138,7 +142,7 @@ export function formatAdminOrder(order) {
     loyaltyPointsRedeemed: order.loyaltyPointsRedeemed || 0,
     loyaltyDiscountPaise: order.loyaltyDiscountPaise || 0,
     loyaltyPointsEarned: order.loyaltyPointsEarned ?? null,
-    customerPhoneLast4: order.customerDetails?.phone ? order.customerDetails.phone.slice(-4) : '',
+    customerPhoneLast4: customerDetails.phone ? customerDetails.phone.slice(-4) : '',
     rejection: formatRejection(order),
     taxPaise: order.taxPaise,
     totalPaise: order.totalPaise,
@@ -151,44 +155,50 @@ export function formatAdminOrder(order) {
     noteTag: order.noteTag || null,
     noteText: order.noteText || '',
     timestampsByStatus: {
-      receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
-      acceptedAt: order.timestampsByStatus?.acceptedAt || null,
-      preparingAt: order.timestampsByStatus?.preparingAt || null,
-      readyAt: order.timestampsByStatus?.readyAt || null,
-      servedAt: order.timestampsByStatus?.servedAt || null,
-      completedAt: order.timestampsByStatus?.completedAt || null,
-      cancelledAt: order.timestampsByStatus?.cancelledAt || null,
-      rejectedAt: order.timestampsByStatus?.rejectedAt || null,
+      receivedAt: timestamps.receivedAt || order.receivedAt || order.createdAt || null,
+      acceptedAt: timestamps.acceptedAt || null,
+      preparingAt: timestamps.preparingAt || null,
+      readyAt: timestamps.readyAt || order.readyAt || null,
+      servedAt: timestamps.servedAt || order.servedAt || null,
+      completedAt: timestamps.completedAt || order.completedAt || null,
+      cancelledAt: timestamps.cancelledAt || null,
+      rejectedAt: timestamps.rejectedAt || null,
     },
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
 }
 
-export async function recordAdminAudit({
-  cafeId,
-  workspaceName,
-  user,
-  action,
-  event,
-  orderId = null,
-  orderNumber = null,
-  tableNumber = '',
-  previousStatus = '',
-  newStatus = '',
-}) {
-  await SecurityEvent.create({
-    event,
+export async function recordAdminAudit(
+  {
+    cafeId,
+    workspaceName,
+    user,
     action,
-    userId: user._id,
-    userName: user.name,
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    workspaceName: workspaceName || 'Cafe workspace',
-    orderId,
-    orderNumber,
-    tableNumber,
-    previousStatus,
-    newStatus,
-    occurredAt: new Date(),
+    event,
+    orderId = null,
+    orderNumber = null,
+    tableNumber = '',
+    previousStatus = '',
+    newStatus = '',
+  },
+  tx = null
+) {
+  const client = tx || prisma;
+  await client.securityEvent.create({
+    data: {
+      event,
+      action,
+      userId: user?.id || user?._id || null,
+      userName: user?.name || 'Staff',
+      cafeId: String(cafeId),
+      workspaceName: workspaceName || 'Cafe workspace',
+      orderId: orderId ? String(orderId) : null,
+      orderNumber,
+      tableNumber,
+      previousStatus,
+      newStatus,
+      occurredAt: new Date(),
+    },
   });
 }

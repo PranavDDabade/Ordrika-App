@@ -12,7 +12,7 @@ const repoRoot = path.resolve(serverRoot, '..');
 
 async function main() {
   const env = loadAndVerifyTestEnv({ serverRoot });
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   try {
     const result = await cleanupE2EFixtures();

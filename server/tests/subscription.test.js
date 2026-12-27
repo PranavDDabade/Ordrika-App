@@ -5,20 +5,9 @@ import { after, before, test } from 'node:test';
 import { io as connectClient } from 'socket.io-client';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { Category } from '../src/models/Category.js';
-import { Counter } from '../src/models/Counter.js';
-import { Invoice } from '../src/models/Invoice.js';
-import { MenuItem } from '../src/models/MenuItem.js';
-import { Order } from '../src/models/Order.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
-import { Subscription } from '../src/models/Subscription.js';
-import { SubscriptionNotification } from '../src/models/SubscriptionNotification.js';
-import { SubscriptionPayment } from '../src/models/SubscriptionPayment.js';
-import { SubscriptionPlan } from '../src/models/SubscriptionPlan.js';
 import { Table } from '../src/models/Table.js';
 import { User } from '../src/models/User.js';
 import { ensureDefaultPlans } from '../src/services/subscription/defaultPlans.js';
@@ -135,14 +124,14 @@ async function registerCafe(label, email = `${label}-${stamp}@sub.local`) {
     cafeSlug: `sub-${label}-${stamp}`,
   });
   assert.equal(res.status, 201, JSON.stringify(res.body));
-  const cafe = await Cafe.findOne({ slug: `sub-${label}-${stamp}` });
-  cafeIds.push(cafe._id);
+  const cafe = await prisma.cafe.findUnique({ where: { slug: `sub-${label}-${stamp}` } });
+  cafeIds.push(cafe.id);
   return { cafe, token: res.data.token, email, user: res.data.user };
 }
 
-const subOf = (cafe) => Subscription.findOne({ cafeId: cafe._id });
+const subOf = (cafe) => prisma.subscription.findUnique({ where: { cafeId: cafe.id } });
 const endPeriod = (cafe) =>
-  Subscription.updateOne({ cafeId: cafe._id }, { $set: { renewalDate: new Date(Date.now() - 1000) } });
+  prisma.subscription.update({ where: { cafeId: cafe.id }, data: { renewalDate: new Date(Date.now() - 1000) } });
 
 async function buy(token, plan, billingCycle = 'monthly') {
   const order = await post('/api/subscriptions/create-order', token, { planId: plan.id, billingCycle });
@@ -155,40 +144,46 @@ async function buy(token, plan, billingCycle = 'monthly') {
 
 async function addStaff(cafe, role) {
   const email = `${role}-${cafe.slug}@sub.local`;
-  await User.create({
-    name: `${role} person`,
-    email,
-    passwordHash: await User.hashPassword(PASSWORD),
-    role,
-    cafeId: cafe._id,
-    status: 'Active',
+  await prisma.user.create({
+    data: {
+      name: `${role} person`,
+      email,
+      passwordHash: await User.hashPassword(PASSWORD),
+      role,
+      cafeId: cafe.id,
+      status: 'Active',
+    },
   });
   return login(email);
 }
 
 async function addMenuAndTable(cafe) {
-  const category = await Category.create({
-    cafeId: cafe._id, name: 'Coffee', slug: 'coffee', displayOrder: 1, visibility: 'Published',
+  const category = await prisma.category.create({
+    data: { cafeId: cafe.id, name: 'Coffee', slug: 'coffee', displayOrder: 1, visibility: 'Published' },
   });
-  const item = await MenuItem.create({
-    cafeId: cafe._id, categoryId: category._id, slug: 'latte', name: 'Latte', pricePaise: 10000, availability: 'Available',
+  const item = await prisma.menuItem.create({
+    data: { cafeId: cafe.id, categoryId: category.id, slug: 'latte', name: 'Latte', pricePaise: 10000, availability: 'Available' },
   });
-  await Cafe.updateOne({ _id: cafe._id }, { $set: { 'preferences.acceptOrdersOutsideHours': true } });
+  const current = await prisma.cafe.findUnique({ where: { id: cafe.id }, select: { preferences: true } });
+  await prisma.cafe.update({
+    where: { id: cafe.id },
+    data: { preferences: { ...(current?.preferences || {}), acceptOrdersOutsideHours: true } },
+  });
   const qr = crypto.randomBytes(24).toString('hex');
-  await Table.create({ cafeId: cafe._id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qr) });
+  await prisma.table.create({
+    data: { cafeId: cafe.id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qr) },
+  });
   return { item, qr };
 }
 const placeOrder = (cafe, { item, qr }, key = crypto.randomUUID()) =>
   api(`/api/public/${cafe.slug}/orders`, {
     method: 'POST',
     headers: { 'x-qr-token': qr },
-    body: { idempotencyKey: key, paymentMethod: 'pay_at_counter', items: [{ menuItemId: String(item._id), quantity: 1 }] },
+    body: { idempotencyKey: key, paymentMethod: 'pay_at_counter', items: [{ menuItemId: String(item.id), quantity: 1 }] },
   });
 
 before(async () => {
-  await connectDB(getEnv().mongodbUri);
-  // The unique indexes are part of what is being tested
-  await Promise.all([Subscription, SubscriptionPayment, SubscriptionNotification, SubscriptionPlan].map((m) => m.init()));
+  await connectDB(getEnv().databaseUrl);
   await ensureDefaultPlans();
 
   const app = createApp({
@@ -205,10 +200,10 @@ before(async () => {
 
   const passwordHash = await User.hashPassword(PASSWORD);
   for (const role of ['super_admin', 'support_admin']) {
-    const user = await User.create({
-      name: `Sub ${role}`, email: `${role}-${stamp}@sub.local`, passwordHash, role, cafeId: null, status: 'Active',
+    const user = await prisma.user.create({
+      data: { name: `Sub ${role}`, email: `${role}-${stamp}@sub.local`, passwordHash, role, cafeId: null, status: 'Active' },
     });
-    platformUserIds.push(user._id);
+    platformUserIds.push(user.id);
   }
   admin = await login(`super_admin-${stamp}@sub.local`);
   support = await login(`support_admin-${stamp}@sub.local`);
@@ -216,14 +211,25 @@ before(async () => {
 });
 
 after(async () => {
-  const byCafe = { cafeId: { $in: cafeIds } };
-  await Promise.all([
-    ...[Subscription, SubscriptionPayment, SubscriptionNotification, Invoice, Order, Table, MenuItem, Category, Counter, User, SecurityEvent]
-      .map((m) => m.deleteMany(byCafe)),
-    Cafe.deleteMany({ _id: { $in: cafeIds } }),
-    User.deleteMany({ _id: { $in: platformUserIds } }),
-    SecurityEvent.deleteMany({ userId: { $in: platformUserIds } }),
-    SubscriptionPlan.deleteMany({ _id: { $in: planIds } }),
+  const byCafe = { where: { cafeId: { in: cafeIds } } };
+  await prisma.$transaction([
+    prisma.subscriptionNotification.deleteMany(byCafe),
+    prisma.subscriptionPayment.deleteMany(byCafe),
+    prisma.invoice.deleteMany(byCafe),
+    prisma.subscription.deleteMany(byCafe),
+    prisma.order.deleteMany(byCafe),
+    prisma.table.deleteMany(byCafe),
+    prisma.menuItem.deleteMany(byCafe),
+    prisma.category.deleteMany(byCafe),
+    prisma.counter.deleteMany(byCafe),
+    prisma.securityEvent.deleteMany(byCafe),
+    prisma.user.deleteMany(byCafe),
+  ]);
+  await prisma.$transaction([
+    prisma.cafe.deleteMany({ where: { id: { in: cafeIds } } }),
+    prisma.user.deleteMany({ where: { id: { in: platformUserIds } } }),
+    prisma.securityEvent.deleteMany({ where: { userId: { in: platformUserIds } } }),
+    prisma.subscriptionPlan.deleteMany({ where: { id: { in: planIds } } }),
   ]);
   await new Promise((resolve) => ioServer.close(resolve));
   await disconnectDB();
@@ -267,7 +273,7 @@ test('signup starts exactly one 7-day trial with full access, and logging in aga
   assert.equal(user.cafe.status, 'Trial');
   const sub = await subOf(cafe);
   assert.equal(sub.status, 'Trial');
-  assert.equal(sub.trial.endsAt.getTime() - sub.trial.startedAt.getTime(), 7 * DAY);
+  assert.equal(new Date(sub.trial.endsAt).getTime() - new Date(sub.trial.startedAt).getTime(), 7 * DAY);
 
   const mine = await api('/api/subscriptions/my-subscription', { token });
   assert.equal(mine.data.subscription.statusCode, 'TRIAL');
@@ -279,10 +285,12 @@ test('signup starts exactly one 7-day trial with full access, and logging in aga
   await login(email);
   await login(email);
   assert.equal((await subOf(cafe)).renewalDate.getTime(), sub.renewalDate.getTime());
-  assert.equal(await Subscription.countDocuments({ cafeId: cafe._id }), 1);
+  assert.equal(await prisma.subscription.count({ where: { cafeId: cafe.id } }), 1);
   await assert.rejects(
-    Subscription.create({ cafeId: cafe._id, status: 'Trial', startDate: new Date(), renewalDate: new Date() }),
-    { code: 11000 }
+    prisma.subscription.create({
+      data: { cafeId: cafe.id, status: 'Trial', startDate: new Date(), renewalDate: new Date() },
+    }),
+    { code: 'P2002' }
   );
 });
 
@@ -345,11 +353,11 @@ test('an ended trial blocks owner, kitchen, waiter and new guest orders, but not
   await runSubscriptionJobs({ gatewayOptions: { razorpayGateway: gateway, razorpayConfig: config } });
   await runSubscriptionJobs({ gatewayOptions: { razorpayGateway: gateway, razorpayConfig: config } });
   assert.equal((await subOf(cafe)).status, 'Expired');
-  assert.equal((await Cafe.findById(cafe._id)).status, 'Past due');
-  assert.equal(await SubscriptionNotification.countDocuments({ cafeId: cafe._id, type: 'trial_expired' }), 1);
+  assert.equal((await prisma.cafe.findUnique({ where: { id: cafe.id } })).status, 'Past due');
+  assert.equal(await prisma.subscriptionNotification.count({ where: { cafeId: cafe.id, type: 'trial_expired' } }), 1);
   // Nothing was deleted
-  assert.equal(await MenuItem.countDocuments({ cafeId: cafe._id }), 1);
-  assert.equal(await Order.countDocuments({ cafeId: cafe._id }), 1);
+  assert.equal(await prisma.menuItem.count({ where: { cafeId: cafe.id } }), 1);
+  assert.equal(await prisma.order.count({ where: { cafeId: cafe.id } }), 1);
 
   await buy(freshToken, plans.starter);
   assert.equal((await api('/api/admin/dashboard', { token: freshToken })).status, 200);
@@ -358,7 +366,7 @@ test('an ended trial blocks owner, kitchen, waiter and new guest orders, but not
 
 test('trial reminders are sent once at 3 days and once at 1 day, even when jobs overlap', async () => {
   const { cafe, token } = await registerCafe('remind');
-  const count = () => SubscriptionNotification.countDocuments({ cafeId: cafe._id, type: 'trial_ending' });
+  const count = () => prisma.subscriptionNotification.count({ where: { cafeId: cafe.id, type: 'trial_ending' } });
   const { renewalDate } = await subOf(cafe);
   const run = (daysBefore) =>
     runSubscriptionJobs({
@@ -378,12 +386,14 @@ test('trial reminders are sent once at 3 days and once at 1 day, even when jobs 
 });
 
 test('a cafe from before subscriptions existed gets one trial instead of being locked out', async () => {
-  const cafe = await Cafe.create({ name: 'Old cafe', slug: `sub-old-${stamp}`, contactEmail: 'old@sub.local' });
-  cafeIds.push(cafe._id);
+  const cafe = await prisma.cafe.create({
+    data: { name: 'Old cafe', slug: `sub-old-${stamp}`, contactEmail: 'old@sub.local' },
+  });
+  cafeIds.push(cafe.id);
   const token = await addStaff(cafe, 'owner');
   const results = await Promise.all([1, 2, 3].map(() => api('/api/admin/dashboard', { token })));
   assert.deepEqual(results.map((r) => r.status), [200, 200, 200]);
-  assert.equal(await Subscription.countDocuments({ cafeId: cafe._id }), 1);
+  assert.equal(await prisma.subscription.count({ where: { cafeId: cafe.id } }), 1);
   await endPeriod(cafe);
   assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
 });
@@ -399,7 +409,7 @@ test('orders use the server price, ignore a client amount, and reuse an open che
   assert.equal(res.data.checkout.keyId, config.keyId);
   assert.equal(JSON.stringify(res.body).includes(config.keySecret), false);
   assert.equal(orders.get(res.data.checkout.razorpayOrderId).amount, 999900);
-  const saved = await SubscriptionPayment.findOne({ cafeId: cafe._id });
+  const saved = await prisma.subscriptionPayment.findFirst({ where: { cafeId: cafe.id } });
   assert.equal(saved.planSnapshot.name, 'Professional');
   assert.equal(saved.status, 'created');
 
@@ -439,11 +449,11 @@ test('only a valid signature with a matching captured payment activates the plan
   assert.ok(end >= addBillingCycle(new Date(before), 'monthly').getTime() - 5000);
   assert.equal((await api('/api/admin/dashboard', { token })).status, 200);
 
-  const paid = await SubscriptionPayment.findOne({ providerPaymentId: good.id });
+  const paid = await prisma.subscriptionPayment.findFirst({ where: { providerPaymentId: good.id } });
   assert.equal(paid.status, 'captured');
   assert.equal(paid.signatureVerified, true);
   assert.ok(paid.capturedAt && paid.ownerId && paid.subscriptionId);
-  assert.equal(await Invoice.countDocuments({ cafeId: cafe._id, status: 'Paid', amountPaise: 49900 }), 1);
+  assert.equal(await prisma.invoice.count({ where: { cafeId: cafe.id, status: 'Paid', amountPaise: 49900 } }), 1);
 });
 
 test('checkout, webhooks and retries reporting one payment at once extend the subscription once', async () => {
@@ -462,8 +472,8 @@ test('checkout, webhooks and retries reporting one payment at once extend the su
   assert.deepEqual(results.map((r) => r.status), [200, 200, 200, 200, 200], JSON.stringify(results.map((r) => r.body)));
   const sub = await subOf(cafe);
   assert.ok(sub.renewalDate.getTime() < Date.now() + 32 * DAY);
-  assert.equal(await Invoice.countDocuments({ cafeId: cafe._id }), 1);
-  assert.equal(await SubscriptionNotification.countDocuments({ cafeId: cafe._id, type: 'payment_success' }), 1);
+  assert.equal(await prisma.invoice.count({ where: { cafeId: cafe.id } }), 1);
+  assert.equal(await prisma.subscriptionNotification.count({ where: { cafeId: cafe.id, type: 'payment_success' } }), 1);
 
   const replay = await webhook('payment.captured', p, eventId);
   assert.equal(replay.body.duplicate, true);
@@ -505,7 +515,7 @@ test('failed and closed checkouts are recorded, give no access, and a retry work
   assert.equal(sub.status, 'Payment failed');
   assert.equal((await api('/api/subscriptions/access', { token })).data.statusCode, 'PAYMENT_FAILED');
   assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
-  assert.equal(await SubscriptionNotification.countDocuments({ cafeId: cafe._id, type: 'payment_failed' }), 1);
+  assert.equal(await prisma.subscriptionNotification.count({ where: { cafeId: cafe.id, type: 'payment_failed' } }), 1);
 
   const second = await post('/api/subscriptions/create-order', token, { planId: plans.starter.id, billingCycle: 'monthly' });
   assert.notEqual(second.data.checkout.razorpayOrderId, orderId);
@@ -548,8 +558,8 @@ test('a refund is recorded once and lowers the reported revenue', async () => {
   const extra = { refund: { entity: { id: 'rfnd_1', payment_id: payment.id, amount: payment.amount } } };
   const first = await webhook('refund.processed', entity, undefined, extra);
   await webhook('refund.processed', entity, first.eventId, extra);
-  assert.equal((await SubscriptionPayment.findOne({ cafeId: cafe._id })).status, 'refunded');
-  assert.equal(await Invoice.countDocuments({ cafeId: cafe._id, status: 'Refunded' }), 1);
+  assert.equal((await prisma.subscriptionPayment.findFirst({ where: { cafeId: cafe.id } })).status, 'refunded');
+  assert.equal(await prisma.invoice.count({ where: { cafeId: cafe.id, status: 'Refunded' } }), 1);
   const after = (await api('/api/platform/subscriptions/overview', { token: admin })).data.totalRevenuePaise;
   assert.equal(before - after, 49900);
   const list = await api(`/api/platform/subscriptions/payments?status=refunded&search=${payment.id}`, { token: admin });
@@ -614,7 +624,9 @@ test('plan features and limits are enforced on the server', async () => {
   const kitchen = await addStaff(cafe, 'kitchen');
   await buy(token, tiny);
   assert.equal((await api('/api/kitchen/orders', { token: kitchen })).code, 'FEATURE_NOT_IN_PLAN');
-  await Table.create({ cafeId: cafe._id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: crypto.randomBytes(8).toString('hex') });
+  await prisma.table.create({
+    data: { cafeId: cafe.id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: crypto.randomBytes(8).toString('hex') },
+  });
   assert.equal((await post('/api/admin/tables', token, { number: '02', seats: 2 })).code, 'PLAN_LIMIT_REACHED');
   assert.equal(
     (await post('/api/admin/staff/invitations', token, { name: 'A', email: 'a@sub.local', role: 'waiter' })).code,
@@ -636,7 +648,7 @@ test('cafes cannot see or use each other’s billing, and staff cannot buy or ch
     (await post('/api/subscriptions/payment-outcome', b.token, { razorpay_order_id: p.order_id, outcome: 'cancelled' })).status,
     404
   );
-  assert.equal((await api(`/api/subscriptions/my-subscription?cafeId=${a.cafe._id}`, { token: b.token })).status, 403);
+  assert.equal((await api(`/api/subscriptions/my-subscription?cafeId=${a.cafe.id}`, { token: b.token })).status, 403);
 
   const manager = await addStaff(a.cafe, 'manager');
   const waiter = await addStaff(a.cafe, 'waiter');
@@ -650,8 +662,8 @@ test('cafes cannot see or use each other’s billing, and staff cannot buy or ch
   // An owner cannot reach any admin control
   const sub = await subOf(b.cafe);
   for (const [method, path] of [
-    ['POST', `subscriptions/${sub._id}/extend`], ['POST', `subscriptions/${sub._id}/activate`],
-    ['PATCH', `subscriptions/${sub._id}`], ['PATCH', 'subscriptions/settings'], ['GET', 'subscriptions/overview'],
+    ['POST', `subscriptions/${sub.id}/extend`], ['POST', `subscriptions/${sub.id}/activate`],
+    ['PATCH', `subscriptions/${sub.id}`], ['PATCH', 'subscriptions/settings'], ['GET', 'subscriptions/overview'],
     ['GET', 'subscriptions/payments'], ['DELETE', `subscription-plans/${plans.starter.id}`],
   ]) {
     const body = method === 'GET' ? undefined : { days: 30, reason: 'please' };
@@ -698,7 +710,7 @@ test('super admin manages plans; buyers keep the name and price they paid', asyn
 test('manual actions need a reason, change access and are written to the audit log', async () => {
   const { cafe, token } = await registerCafe('manual');
   await endPeriod(cafe);
-  const id = String((await subOf(cafe))._id);
+  const id = String((await subOf(cafe)).id);
   const act = (action, body) => post(`/api/platform/subscriptions/${id}/${action}`, admin, body);
   const dashboard = async () => (await api('/api/admin/dashboard', { token })).status;
 
@@ -728,7 +740,7 @@ test('manual actions need a reason, change access and are written to the audit l
   assert.equal(comp.data.subscription.source, 'complimentary');
   assert.equal(await dashboard(), 200);
 
-  const logs = (await api(`/api/platform/subscriptions/audit-logs?cafeId=${cafe._id}`, { token: admin })).data.logs;
+  const logs = (await api(`/api/platform/subscriptions/audit-logs?cafeId=${cafe.id}`, { token: admin })).data.logs;
   const fraud = logs.find((l) => l.reason === 'Fraud');
   assert.equal(fraud.action, 'platform.subscription.cancelled');
   assert.equal(fraud.adminId, String(platformUserIds[0]));
@@ -749,7 +761,7 @@ test('overview, search, filters and trial length setting', async () => {
 
   for (const search of ['Owner numbers', `numbers-${stamp}@sub.local`, `sub-numbers-${stamp}`]) {
     const res = await api(`/api/platform/subscriptions?search=${encodeURIComponent(search)}&status=Active&billingCycle=yearly`, { token: admin });
-    assert.deepEqual(res.data.subscriptions.map((s) => s.cafeId), [String(cafe._id)], search);
+    assert.deepEqual(res.data.subscriptions.map((s) => s.cafeId), [String(cafe.id)], search);
     assert.equal(res.data.subscriptions[0].ownerName, 'Owner numbers');
     assert.equal(res.data.subscriptions[0].paymentStatus, 'captured');
   }
@@ -770,8 +782,10 @@ test('overview, search, filters and trial length setting', async () => {
 // ── Realtime ─────────────────────────────────────────────────────────────────
 test('connected staff are told when access ends and stop receiving live orders', async () => {
   // Created directly: the signup rate limit (20 per 15 minutes) is already used up by this file
-  const cafe = await Cafe.create({ name: 'Live cafe', slug: `sub-live-${stamp}`, contactEmail: 'live@sub.local' });
-  cafeIds.push(cafe._id);
+  const cafe = await prisma.cafe.create({
+    data: { name: 'Live cafe', slug: `sub-live-${stamp}`, contactEmail: 'live@sub.local' },
+  });
+  cafeIds.push(cafe.id);
   const token = await addStaff(cafe, 'owner');
   const menu = await addMenuAndTable(cafe);
   const kitchen = await addStaff(cafe, 'kitchen');
@@ -791,10 +805,10 @@ test('connected staff are told when access ends and stop receiving live orders',
     await placeOrder(cafe, menu);
     await until(() => orderEvents() === 1);
 
-    const id = (await subOf(cafe))._id;
+    const id = (await subOf(cafe)).id;
     await post(`/api/platform/subscriptions/${id}/suspend`, admin, { reason: 'Realtime test' });
     await until(() => seen.some((s) => s.event === 'subscription:updated' && s.payload.hasAccess === false));
-    const rooms = [...(await ioServer.in(`cafe:${cafe._id}:kitchen`).fetchSockets())];
+    const rooms = [...(await ioServer.in(`cafe:${cafe.id}:kitchen`).fetchSockets())];
     assert.equal(rooms.length, 0);
 
     await post(`/api/platform/subscriptions/${id}/reactivate`, admin, { reason: 'Realtime test' });

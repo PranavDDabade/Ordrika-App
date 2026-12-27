@@ -21,7 +21,7 @@ path.
 |---|---|
 | `TableSession` model | One open session per table. Holds the participants (hashed credentials), counts and close details. |
 | `tableSessionService` | Opens and joins sessions (safe under simultaneous scans), links orders, finds what blocks closing, closes sessions and writes the audit log. |
-| Order creation (`createPublicOrder`) | Reads the phone's credential, attaches the order to that guest's session and counts it in the same MongoDB transaction. The transaction fails if the session closed a moment earlier. |
+| Order creation (`createPublicOrder`) | Reads the phone's credential, attaches the order to that guest's session and counts it in the same PostgreSQL transaction. The transaction fails if the session closed a moment earlier. |
 | Places the table is freed | Waiter **Clear table**, the last order completed by staff, an admin setting the table to Available, and deleting a table all close the session. |
 | Socket.IO | One new guest event (`customer:join_table_session`). The server works out the rooms from the credentials and never trusts room names, session ids or order numbers from the client. |
 | Payments | Unchanged flow. `Payment`, `UpiPayment` and `BillPayment` also record `tableSessionId`, so a future shared or split bill can find a session's payments. |
@@ -42,37 +42,66 @@ Sessions close at the same moments, so the two always agree.
 - Prices, taxes, discounts, totals, order status and payment status are always worked out on the
   server.
 
-## 2. Database changes
+### Groups and independent bills
 
-### New collection `tablesessions`
+One table session can hold several **billing parties** (groups or single guests). Each has its own
+orders, bill and 8-character join code.
+
+- **Joining:** a new phone starts its own bill. With a friend's join code (or their share link or
+  QR) it joins that bill instead. A code only works in the session that created it.
+- **Privacy:** a phone sees and pays only its own group's bill. Without a guest credential, the bill
+  endpoints cover only orders that belong to no group, and never include names.
+- **Locking:** a bill locks when the *whole bill* is paid (online, by confirmed UPI, or settled by
+  staff) and nothing on it is unpaid. Paying for one order does not lock it. To order more after a
+  bill locks, guests start a new bill.
+- **Ordering while someone pays:** the new order stays on the bill, which remains open with only
+  that amount due.
+- **Switching bills:** the guest's own unpaid orders move with them. Paid orders and other members'
+  orders stay. Switching waits while staff are checking that guest's UPI payment.
+- **Settling:** staff cannot settle a bill while a UPI payment on it is unchecked; they confirm or
+  reject it first. Settling the last open bill frees the table and ends the session if every order
+  has been served.
+
+| Method & path | Who | What |
+|---|---|---|
+| `POST /api/public/:cafeSlug/table-session/party` | Guest | Body `{ joinCode }` joins a group; `{ mode: 'new_bill', kind, partyName }` starts a new bill. **404 `INVALID_JOIN_CODE`**, **409 `BILLING_PARTY_PAID`**, **409 `UPI_CHECK_PENDING`**. |
+| `GET /api/waiter/tables/:tableId/parties/:partyId/bill` | Waiter (also under `/api/admin`) | One group's bill. |
+| `POST /api/waiter/tables/:tableId/parties/:partyId/pay` | Waiter (also under `/api/admin`) | Marks everything unpaid on the bill as collected. **409 `UPI_CHECK_PENDING`**, **409 `NOTHING_TO_COLLECT`**. |
+
+Data: table `billing_parties`, plus `billing_party_id` on `table_session_participants`, `orders`,
+`bill_payments` and `upi_payments`.
+
+## 2. Database schema
+
+### New tables `table_sessions` & `table_session_participants`
 
 | Field | Type | Notes |
 |---|---|---|
-| `cafeId`, `tableId`, `tableNumber` | ObjectId, ObjectId, String | Owner cafe and table. |
-| `number` | Number | Short per-cafe number staff can read out, from the `Counter` named `tableSession`. |
+| `cafeId`, `tableId`, `tableNumber` | UUID, UUID, String | Owner cafe and table. |
+| `number` | Int | Short per-cafe number staff can read out, from the `Counter` named `tableSession`. |
 | `status` | `active` \| `closing` \| `closed` | `closing` means staff paused new orders. |
-| `isOpen` | `true` or absent | Present only while active or closing. |
-| `participants[]` | `{ participantId, tokenHash, displayName, joinedAt, lastSeenAt }` | `tokenHash` is a SHA-256 of a 256-bit random token (`select: false`). The raw token exists only on the phone. |
-| `orderCount` | Number | Incremented inside each order's transaction. |
-| `startedAt`, `lastActivityAt`, `closeRequestedAt`, `closedAt` | Date | |
+| `isOpen` | `true` or `null` | `true` only while active or closing (enforced by partial unique index). |
+| `participants` (`table_session_participants`) | `{ participantId, tokenHash, displayName, joinedAt, lastSeenAt }` | `tokenHash` is a SHA-256 of a 256-bit random token. The raw token exists only on the phone. |
+| `orderCount` | Int | Incremented inside each order's transaction. |
+| `startedAt`, `lastActivityAt`, `closeRequestedAt`, `closedAt` | DateTime | |
 | `closeReason` | `staff`, `override`, `cleared`, `completed`, `table_freed`, `expired`, `table_deleted` | |
 | `closedBy` | `{ userId, name, role }` | |
 | `overrideReason` | String | Required for an override. |
 
 Indexes:
-- **unique partial** `{ cafeId, tableId, isOpen }` where `isOpen: true` (one open session per table)
-- `{ cafeId, 'participants.tokenHash' }`
-- `{ cafeId, tableId, startedAt }`
-- `{ cafeId, status, lastActivityAt }`
+- **unique partial** `table_sessions_open_unique` on `(cafe_id, table_id)` where `is_open = true` (one open session per table)
+- `(cafe_id, token_hash)` on `table_session_participants`
+- `(cafe_id, table_id, started_at)`
+- `(cafe_id, status, last_activity_at)`
 
-### New fields on existing collections
+### Columns on existing tables
 
-| Collection | Fields |
+| Table | Columns |
 |---|---|
-| `orders` | `tableSessionId`, `participantId`, `participantLabel`, plus index `{ cafeId, tableSessionId, createdAt }` |
-| `payments`, `upipayments`, `billpayments` | `tableSessionId` |
+| `orders` | `table_session_id`, `participant_id`, `participant_label`, plus index `(cafe_id, table_session_id, created_at)` |
+| `payments`, `upi_payments`, `bill_payments` | `table_session_id` |
 
-All new fields default to `null` or `''`, so existing documents need no migration.
+All new columns default to `null` or `''`.
 
 ## 3. API
 
@@ -82,7 +111,7 @@ existing shape `{ ok: false, error: { message, code, details } }`.
 | Method & path | Who | What |
 |---|---|---|
 | `POST /api/public/:cafeSlug/table-session/join` | Guest. Body `{ displayName? }`; header `X-Table-Participant` optional | Joins or starts the table's session. A new phone gets **201** with `participantToken` (sent only once). A phone already in the session gets **200** with `rejoined: true` and no token. An old credential from a closed session joins the new session as a new guest. **409 `TABLE_SESSION_CLOSING`** while staff have paused orders; **409 `TABLE_SESSION_FULL`** at 30 phones. Rate limited per table. |
-| `GET /api/public/:cafeSlug/table-session` | Guest with `X-Table-Participant` | The session (number, status, table, phone count, own label) and **only this guest's orders**, each with its tracking token, so a phone that lost its storage gets them back. **401 `TABLE_SESSION_ENDED`** if the session closed. |
+| `GET /api/public/:cafeSlug/table-session` | Guest with `X-Table-Participant` | The session (number, status, table, phone count, own label, own bill) and **only the orders of this guest and their group**, each with its tracking token, so a phone that lost its storage gets them back. **401 `TABLE_SESSION_ENDED`** if the session closed. |
 | `POST /api/public/:cafeSlug/orders` | Guest | Unchanged, plus the optional `X-Table-Participant` header. With it, the order belongs to that guest (**401 `TABLE_SESSION_ENDED`** if the session closed, **409 `TABLE_SESSION_CLOSING`** if paused). Without it (older app versions), the order joins the table's open session with no guest attached. The idempotency key still prevents duplicates. |
 | `GET /api/waiter/tables` | Waiter | Each table now has `session`: number, status, guest and order counts, `totals { totalPaise, paidPaise, outstandingPaise }`, `counts { pending, preparing, ready, served, completed }`, `paymentStatus`. Open orders also carry `participantLabel`. |
 | `GET /api/waiter/tables/:tableId/session` | Waiter (own and unassigned tables only) | Every order in the session with the guest who placed it, the money, `canClose` and `blockers`. |
@@ -149,6 +178,9 @@ covers all 22 scenarios in 15 tests, over real HTTP and Socket.IO:
 - cross-cafe and cross-table isolation
 - unauthorised socket subscriptions
 
+`server/tests/multiGroupSession.test.js` (`npm run test:groups`) covers groups, join codes, separate
+bills, locking, switching bills and settling.
+
 ## 8. Manual test with two or three phones
 
 1. `npm run seed` in `server/`, then start the API and the client (see [HOW_TO_RUN.md](HOW_TO_RUN.md)).
@@ -207,13 +239,7 @@ covers all 22 scenarios in 15 tests, over real HTTP and Socket.IO:
    credential still work), so the order doesn't matter much.
 2. No data migration is needed. Existing orders keep `tableSessionId: null`, and a table's first
    scan after the deploy starts its first session.
-3. Indexes are built by Mongoose when the server starts (`autoIndex` is on by default). On a large
-   `orders` collection, the new `{ cafeId, tableSessionId, createdAt }` index builds in the
-   background. To check after the deploy:
-   ```js
-   db.tablesessions.getIndexes()   // includes cafeId_1_tableId_1_isOpen_1 (unique, partial)
-   db.orders.getIndexes()          // includes cafeId_1_tableSessionId_1_createdAt_1
-   ```
-4. MongoDB must run as a replica set (Atlas is), as order transactions already require.
+3. Schema and indexes are managed by Prisma migrations (`npx prisma migrate deploy` in `server/`).
+4. PostgreSQL natively provides ACID transactions for order creation and session updates.
 5. Rollback: the previous server version ignores the new fields and collection, so rolling back is
    safe. Drop `tablesessions` only if you won't redeploy.

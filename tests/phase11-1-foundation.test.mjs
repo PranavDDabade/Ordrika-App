@@ -6,7 +6,7 @@ import fs from 'node:fs';
 
 import {
   assertIsolatedTestConfig,
-  extractMongoDbName,
+  extractPostgresDbName,
   loadAndVerifyTestEnv,
 } from '../server/src/testing/testEnvGuard.js';
 import { E2E_FIXTURE_SPEC } from '../server/src/testing/e2eTestFixtures.js';
@@ -16,20 +16,20 @@ import {
   detectBrowserAutomationSupport,
 } from './e2e/browserSessionConfig.mjs';
 
-test('1. extractMongoDbName parses database name safely without leaking credentials', () => {
+test('1. extractPostgresDbName parses database name safely without leaking credentials', () => {
   assert.equal(
-    extractMongoDbName('mongodb+srv://user:secret@cluster.example.net/cafeflow_e2e_test?retryWrites=true'),
+    extractPostgresDbName('postgresql://user:secret@db.example.net:5432/cafeflow_e2e_test?sslmode=require'),
     'cafeflow_e2e_test'
   );
-  assert.equal(extractMongoDbName('mongodb://127.0.0.1:27017/cafeflow_e2e_test'), 'cafeflow_e2e_test');
-  assert.equal(extractMongoDbName('mongodb+srv://user:secret@cluster.example.net/?retryWrites=true'), '');
+  assert.equal(extractPostgresDbName('postgres://127.0.0.1:5432/cafeflow_e2e_test'), 'cafeflow_e2e_test');
+  assert.equal(extractPostgresDbName('postgresql://user:secret@db.example.net:5432/?sslmode=require'), '');
 });
 
 test('2. assertIsolatedTestConfig blocks dev port, shared/dev DBs, placeholders, and live Razorpay keys', () => {
   const validBase = {
     NODE_ENV: 'test',
     PORT: '5050',
-    MONGODB_URI: 'mongodb://127.0.0.1:27017/cafeflow_e2e_test',
+    DATABASE_URL: 'postgresql://cafeflow:cafeflow@127.0.0.1:5432/cafeflow_e2e_test',
     TEST_DB_NAME: 'cafeflow_e2e_test',
     RAZORPAY_KEY_ID: 'rzp_test_123456',
   };
@@ -50,7 +50,7 @@ test('2. assertIsolatedTestConfig blocks dev port, shared/dev DBs, placeholders,
     () =>
       assertIsolatedTestConfig({
         ...validBase,
-        MONGODB_URI: 'mongodb://127.0.0.1:27017/cafeflow',
+        DATABASE_URL: 'postgresql://cafeflow:cafeflow@127.0.0.1:5432/cafeflow',
       }),
     /non-isolated database/
   );
@@ -59,7 +59,7 @@ test('2. assertIsolatedTestConfig blocks dev port, shared/dev DBs, placeholders,
       assertIsolatedTestConfig(
         {
           ...validBase,
-          MONGODB_URI: 'mongodb://127.0.0.1:27017/shared_test',
+          DATABASE_URL: 'postgresql://cafeflow:cafeflow@127.0.0.1:5432/shared_test',
         },
         { devDbName: 'shared_test' }
       ),
@@ -69,7 +69,7 @@ test('2. assertIsolatedTestConfig blocks dev port, shared/dev DBs, placeholders,
     () =>
       assertIsolatedTestConfig({
         ...validBase,
-        MONGODB_URI: 'mongodb+srv://<username>:<password>@<cluster>.mongodb.net/cafeflow_e2e_test',
+        DATABASE_URL: 'postgresql://<username>:<password>@<host>:5432/cafeflow_e2e_test',
       }),
     /placeholder/
   );
@@ -88,7 +88,7 @@ test('3. loadAndVerifyTestEnv refuses fallback to .env when .env.test is missing
   try {
     fs.writeFileSync(
       path.join(tmpDir, '.env'),
-      'NODE_ENV=development\nPORT=5000\nMONGODB_URI=mongodb://127.0.0.1:27017/cafeflow\n',
+      'NODE_ENV=development\nPORT=5000\nDATABASE_URL=postgresql://cafeflow:cafeflow@127.0.0.1:5432/cafeflow\n',
       'utf8'
     );
     assert.throws(() => loadAndVerifyTestEnv({ serverRoot: tmpDir }), /Missing isolated test config/);

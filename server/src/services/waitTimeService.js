@@ -1,10 +1,9 @@
-import { Order } from '../models/Order.js';
+import { prisma } from '../config/db.js';
 
 const MIN_SAMPLES = 5;
 const SAMPLE_SIZE = 20;
 const CACHE_MS = 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
-// Recent orders reflect how busy the kitchen is now; the last week is the fallback
 const LOOKBACKS_MS = [3 * HOUR_MS, 7 * 24 * HOUR_MS];
 
 const cache = new Map();
@@ -17,22 +16,33 @@ export async function getEstimatedWaitMinutes(cafeId, now = Date.now()) {
 
   let minutes = null;
   for (const lookback of LOOKBACKS_MS) {
-    const orders = await Order.find({
-      cafeId,
-      'timestampsByStatus.readyAt': { $gte: new Date(now - lookback) },
-    })
-      .sort({ 'timestampsByStatus.readyAt': -1 })
-      .limit(SAMPLE_SIZE)
-      .select('timestampsByStatus paidAt paymentMethod createdAt')
-      .lean();
+    const orders = await prisma.order.findMany({
+      where: {
+        cafeId: key,
+        readyAt: { gte: new Date(now - lookback) },
+      },
+      orderBy: { readyAt: 'desc' },
+      take: SAMPLE_SIZE,
+      select: {
+        timestampsByStatus: true,
+        readyAt: true,
+        receivedAt: true,
+        paidAt: true,
+        paymentMethod: true,
+        createdAt: true,
+      },
+    });
 
     const waits = orders
       .map((order) => {
+        const ts = order.timestampsByStatus || {};
         const start =
           (order.paymentMethod === 'razorpay' && order.paidAt) ||
-          order.timestampsByStatus.receivedAt ||
+          ts.receivedAt ||
+          order.receivedAt ||
           order.createdAt;
-        return new Date(order.timestampsByStatus.readyAt) - new Date(start);
+        const readyAt = ts.readyAt || order.readyAt;
+        return new Date(readyAt) - new Date(start);
       })
       .filter((ms) => ms > 0 && ms < 3 * HOUR_MS)
       .sort((a, b) => a - b);

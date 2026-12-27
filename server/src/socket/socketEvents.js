@@ -3,6 +3,7 @@ import {
   PLATFORM_SUPPORT_ROOM,
   getAdminRoom,
   getAuthorizedStaffRooms,
+  getBillingPartyRoom,
   getCustomerMenuRoom,
   getKitchenRoom,
   getOrderRoom,
@@ -13,7 +14,8 @@ import {
   getWaiterRoom,
   getWaiterUserRoom,
 } from './socketRooms.js';
-import { Table } from '../models/Table.js';
+import { prisma } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
 import { evaluateSubscription } from '../services/subscription/subscriptionAccessService.js';
 
 let ioInstance = null;
@@ -73,9 +75,11 @@ export function serializeOrderCreatedPayload(order) {
     paymentStatus: order.paymentStatus,
     createdAt: order.createdAt ? new Date(order.createdAt).toISOString() : new Date().toISOString(),
     items: serializeOrderItems(order.items),
-    // Which guest at the table placed it ("Guest 2" or the name they chose); never contact details
+    // Which guest and billing party at the table placed it; never contact details
     participantLabel: order.participantLabel || '',
     tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
+    billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+    billingPartyLabel: order.billingPartyLabel || '',
   };
 }
 
@@ -99,13 +103,17 @@ export function serializeOrderStatusPayload(order, previousStatus) {
  */
 function emitToTableWaiters(cafeId, tableId, eventName, payload) {
   const send = (room) => safeEmitToRoom(room, eventName, payload);
-  if (!tableId) {
+  const tid = tableId ? String(tableId) : '';
+  const cid = cafeId ? String(cafeId) : '';
+  if (!tid || !isValidId(tid) || !isValidId(cid)) {
     send(getWaiterRoom(cafeId));
     return;
   }
-  Table.findOne({ _id: tableId, cafeId })
-    .select('assignedWaiterId')
-    .lean()
+  prisma.table
+    .findFirst({
+      where: { id: tid, cafeId: cid },
+      select: { assignedWaiterId: true },
+    })
     .then((table) =>
       send(
         table?.assignedWaiterId
@@ -123,11 +131,18 @@ export function emitOrderCreated({ cafeId, order }) {
   const payload = serializeOrderCreatedPayload(order);
   // The guest's other phones/tabs in the session follow this order from now on. They join the
   // order room (server-side) instead of getting a second copy of each event.
-  if (order.tableSessionId && order.participantId && ioInstance && !customEmitterOverride) {
+  if (order.tableSessionId && ioInstance && !customEmitterOverride) {
     try {
-      ioInstance
-        .in(getParticipantRoom(cafeId, order.tableSessionId, order.participantId))
-        .socketsJoin(getOrderRoom(cafeId, order.orderNumber));
+      if (order.participantId) {
+        ioInstance
+          .in(getParticipantRoom(cafeId, order.tableSessionId, order.participantId))
+          .socketsJoin(getOrderRoom(cafeId, order.orderNumber));
+      }
+      if (order.billingPartyId) {
+        ioInstance
+          .in(getBillingPartyRoom(cafeId, order.tableSessionId, order.billingPartyId))
+          .socketsJoin(getOrderRoom(cafeId, order.orderNumber));
+      }
     } catch (err) {
       console.error('[socket] Participant order join failed:', err.message);
     }
@@ -246,7 +261,7 @@ export function emitRefundUpdated({ cafeId, order }) {
 
 export function emitAssistanceCreated({ cafeId, request }) {
   const payload = {
-    requestId: request._id.toString(),
+    requestId: String(request.id || request._id),
     tableNumber: request.tableNumber,
     requestType: request.requestType || 'waiter_assistance',
     message: request.message || '',
@@ -260,7 +275,7 @@ export function emitAssistanceCreated({ cafeId, request }) {
 
 export function emitAssistanceAcknowledged({ cafeId, request }) {
   const payload = {
-    requestId: request._id.toString(),
+    requestId: String(request.id || request._id),
     tableNumber: request.tableNumber,
     requestType: request.requestType || 'waiter_assistance',
     status: request.status,
@@ -280,7 +295,7 @@ export function emitAssistanceAcknowledged({ cafeId, request }) {
 
 export function emitAssistanceResolved({ cafeId, request }) {
   const payload = {
-    requestId: request._id.toString(),
+    requestId: String(request.id || request._id),
     tableNumber: request.tableNumber,
     requestType: request.requestType || 'waiter_assistance',
     status: request.status,
@@ -293,11 +308,11 @@ export function emitAssistanceResolved({ cafeId, request }) {
 
 export function emitTableStatusUpdated({ cafeId, table }) {
   const payload = {
-    tableId: table._id.toString(),
+    tableId: String(table.id || table._id),
     tableNumber: table.number,
     status: table.status,
     area: table.area,
-    activeOrderId: table.activeOrderId ? table.activeOrderId.toString() : null,
+    activeOrderId: table.activeOrderId ? String(table.activeOrderId) : null,
     updatedAt: new Date().toISOString(),
   };
 
@@ -314,7 +329,7 @@ export function emitTableStatusUpdated({ cafeId, table }) {
 export function emitMenuUpdated({ cafeId, action, item = null }) {
   const payload = {
     action,
-    itemId: item?._id?.toString() || item?.id || null,
+    itemId: item?.id ? String(item.id) : item?._id?.toString() || null,
     availability: item?.availability || null,
     updatedAt: new Date().toISOString(),
   };
@@ -336,7 +351,7 @@ export function emitCategoriesUpdated({ cafeId, action }) {
 
 export function emitPlatformCafeStatusUpdated({ cafe }) {
   const payload = {
-    cafeId: cafe._id.toString(),
+    cafeId: String(cafe.id || cafe._id),
     slug: cafe.slug,
     name: cafe.name,
     status: cafe.status,
@@ -349,8 +364,8 @@ export function emitPlatformCafeStatusUpdated({ cafe }) {
 
 export function emitPlatformSubscriptionUpdated({ subscription }) {
   const payload = {
-    subscriptionId: subscription._id.toString(),
-    cafeId: subscription.cafeId?._id?.toString() || subscription.cafeId?.toString(),
+    subscriptionId: String(subscription.id || subscription._id),
+    cafeId: String(subscription.cafe?.id || subscription.cafeId?.id || subscription.cafeId?._id || subscription.cafeId),
     status: subscription.status,
     renewalDate: subscription.renewalDate ? new Date(subscription.renewalDate).toISOString() : null,
     updatedAt: new Date().toISOString(),
@@ -365,7 +380,7 @@ export function emitPlatformSubscriptionUpdated({ subscription }) {
  * live order events for staff who are already connected.
  */
 export async function emitSubscriptionChanged({ subscription }) {
-  const cafeId = String(subscription.cafeId?._id || subscription.cafeId);
+  const cafeId = String(subscription.cafe?.id || subscription.cafeId?.id || subscription.cafeId?._id || subscription.cafeId);
   const { hasAccess, statusCode } = evaluateSubscription(subscription);
   try {
     const staff = ioInstance ? await ioInstance.in(getSubscriptionRoom(cafeId)).fetchSockets() : [];
@@ -383,7 +398,7 @@ export async function emitSubscriptionChanged({ subscription }) {
 
 export function emitPlatformSubscriptionPlanUpdated({ plan }) {
   const payload = {
-    planId: plan._id.toString(),
+    planId: String(plan.id || plan._id),
     name: plan.name,
     slug: plan.slug,
     isActive: plan.isActive !== false,
@@ -398,9 +413,10 @@ export function emitPlatformSubscriptionPlanUpdated({ plan }) {
 
 function serializeUpiPayment(payment) {
   return {
-    id: payment._id.toString(),
+    id: String(payment.id || payment._id),
     scope: payment.scope,
     tableNumber: payment.tableNumber,
+    billingPartyId: payment.billingPartyId ? String(payment.billingPartyId) : null,
     orderNumbers: payment.orderNumbers || [],
     amountPaise: payment.amountPaise,
     reference: payment.reference,
@@ -453,13 +469,23 @@ export function emitUpiPaymentDecided({ cafeId, payment, orders = [] }) {
 }
 
 /**
- * The owner changed how guests order or pay. Open guest pages reload the cafe's settings, so a
- * page opened earlier does not keep offering a payment option that is gone.
+ * The owner changed how guests order, pay, or style the cafe. Open guest pages and staff
+ * workspaces receive the updated settings live without requiring a page reload.
  */
-export function emitCafeSettingsUpdated({ cafeId }) {
-  safeEmitToRoom(getCustomerMenuRoom(cafeId), 'cafe:settings_updated', {
+export function emitCafeSettingsUpdated({ cafeId, branding = null } = {}) {
+  if (!cafeId) return;
+  const payload = {
+    ...(branding ? { branding } : {}),
     updatedAt: new Date().toISOString(),
-  });
+  };
+  for (const room of [
+    getCustomerMenuRoom(cafeId),
+    getAdminRoom(cafeId),
+    getKitchenRoom(cafeId),
+    getWaiterRoom(cafeId),
+  ]) {
+    safeEmitToRoom(room, 'cafe:settings_updated', payload);
+  }
 }
 
 /** Staff-side summary of a session (no tokens); guests get formatGuestSessionPayload instead. */
@@ -467,10 +493,11 @@ function serializeStaffSession(session, tableId) {
   return {
     tableId: String(tableId || session.tableId),
     tableNumber: session.tableNumber,
-    sessionId: String(session._id),
+    sessionId: String(session.id || session._id),
     number: session.number,
     status: session.status,
     participantCount: (session.participants || []).length,
+    billingPartyCount: (session.billingParties || []).length,
     orderCount: session.orderCount || 0,
     closeReason: session.closeReason || '',
     updatedAt: new Date().toISOString(),
@@ -495,12 +522,12 @@ function emitSessionToStaff(cafeId, tableId, eventName, payload) {
 export function emitTableSessionUpdated({ cafeId, tableId, session, closeRequested = false }) {
   emitSessionToStaff(cafeId, tableId, 'table:session_updated', serializeStaffSession(session, tableId));
   safeEmitToRoom(
-    getTableSessionRoom(cafeId, session._id),
+    getTableSessionRoom(cafeId, session.id || session._id),
     'table:session_updated',
     formatGuestSessionPayload(session)
   );
   if (closeRequested) {
-    safeEmitToRoom(getTableSessionRoom(cafeId, session._id), 'table:close_requested', {
+    safeEmitToRoom(getTableSessionRoom(cafeId, session.id || session._id), 'table:close_requested', {
       ...formatGuestSessionPayload(session),
       requestedAt: new Date().toISOString(),
     });
@@ -513,7 +540,7 @@ export function emitTableParticipantJoined({ cafeId, tableId, session, participa
     (p) => p.participantId === participant?.participantId
   );
   const label = participant?.displayName || `Guest ${index + 1}`;
-  safeEmitToRoom(getTableSessionRoom(cafeId, session._id), 'table:participant_joined', {
+  safeEmitToRoom(getTableSessionRoom(cafeId, session.id || session._id), 'table:participant_joined', {
     ...formatGuestSessionPayload(session),
     label,
   });
@@ -529,7 +556,8 @@ export function emitTableParticipantJoined({ cafeId, tableId, session, participa
  * session never sends them anything again.
  */
 export function emitTableSessionClosed({ cafeId, tableId, session }) {
-  const room = getTableSessionRoom(cafeId, session._id);
+  const sid = session.id || session._id;
+  const room = getTableSessionRoom(cafeId, sid);
   safeEmitToRoom(room, 'table:session_closed', {
     ...formatGuestSessionPayload(session),
     closedAt: (session.closedAt ? new Date(session.closedAt) : new Date()).toISOString(),
@@ -539,8 +567,12 @@ export function emitTableSessionClosed({ cafeId, tableId, session }) {
     try {
       ioInstance.in(room).socketsLeave(room);
       for (const p of session.participants || []) {
-        const participantRoom = getParticipantRoom(cafeId, session._id, p.participantId);
+        const participantRoom = getParticipantRoom(cafeId, sid, p.participantId);
         ioInstance.in(participantRoom).socketsLeave(participantRoom);
+      }
+      for (const party of session.billingParties || []) {
+        const partyRoom = getBillingPartyRoom(cafeId, sid, party.id);
+        ioInstance.in(partyRoom).socketsLeave(partyRoom);
       }
     } catch (err) {
       console.error('[socket] Session room cleanup failed:', err.message);

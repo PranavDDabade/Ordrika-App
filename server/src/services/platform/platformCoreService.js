@@ -1,12 +1,6 @@
-import mongoose from 'mongoose';
+import { prisma, withTransaction } from '../../config/db.js';
 import { deliverInviteEmail } from '../inviteEmailService.js';
-import { Cafe } from '../../models/Cafe.js';
-import { Order } from '../../models/Order.js';
-import { Payment } from '../../models/Payment.js';
-import { SecurityEvent } from '../../models/SecurityEvent.js';
-import { Subscription } from '../../models/Subscription.js';
-import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
-import { User } from '../../models/User.js';
+import { generateRandomToken } from '../../models/User.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 import {
   createPlatformError,
@@ -26,71 +20,52 @@ const ALLOWED_CAFE_TRANSITIONS = Object.freeze({
 
 const SUPPORT_VISIBLE_USER_ROLES = ['owner', 'manager', 'kitchen', 'waiter', 'support_admin'];
 
-/**
- * Aggregates deduplicated captured Razorpay volume & refunds from Payment records.
- */
-export async function aggregateCapturedPayments(matchFilter = {}) {
-  const rows = await Payment.aggregate([
-    {
-      $match: {
-        status: { $in: ['captured', 'partially_refunded', 'refunded'] },
-        ...matchFilter,
-      },
-    },
-    // Deduplicate per orderId so no order can ever be double-counted
-    {
-      $group: {
-        _id: '$orderId',
-        grossPaise: { $first: '$amountPaise' },
-        status: { $first: '$status' },
-        rawRefundedPaise: { $first: '$refundedAmountPaise' },
-      },
-    },
-    {
-      $project: {
-        grossPaise: 1,
-        verifiedRefundPaise: {
-          $cond: [
-            { $eq: ['$status', 'refunded'] },
-            {
-              $cond: [
-                { $gt: ['$rawRefundedPaise', 0] },
-                '$rawRefundedPaise',
-                '$grossPaise',
-              ],
-            },
-            {
-              $min: ['$grossPaise', { $ifNull: ['$rawRefundedPaise', 0] }],
-            },
-          ],
-        },
-      },
-    },
-    {
-      $group: {
-        _id: null,
-        capturedCount: { $sum: 1 },
-        grossCapturedPaise: { $sum: '$grossPaise' },
-        verifiedRefundedPaise: { $sum: '$verifiedRefundPaise' },
-      },
-    },
-  ]);
-
-  const summary = rows[0] || {
-    capturedCount: 0,
-    grossCapturedPaise: 0,
-    verifiedRefundedPaise: 0,
-  };
-
-  return {
-    capturedCount: summary.capturedCount,
-    grossCapturedPaise: summary.grossCapturedPaise,
-    verifiedRefundedPaise: summary.verifiedRefundedPaise,
-    netCapturedPaise: Math.max(0, summary.grossCapturedPaise - summary.verifiedRefundedPaise),
-  };
+export function computeVerifiedRefundPaise(payment) {
+  const gross = payment.amountPaise || 0;
+  const raw = payment.refundedAmountPaise || 0;
+  if (payment.status === 'refunded') {
+    return raw > 0 ? raw : gross;
+  }
+  return Math.min(gross, raw);
 }
 
-// ─── PLATFORM OVERVIEW ────────────────────────────────────────────────────────
+export async function aggregateCapturedPayments(extraWhere = {}) {
+  const rows = await prisma.payment.findMany({
+    where: {
+      status: { in: ['captured', 'partially_refunded', 'refunded'] },
+      ...extraWhere,
+    },
+    select: {
+      orderId: true,
+      amountPaise: true,
+      status: true,
+      refundedAmountPaise: true,
+    },
+  });
+
+  const byOrder = new Map();
+  for (const row of rows) {
+    const key = String(row.orderId);
+    if (!byOrder.has(key)) byOrder.set(key, row);
+  }
+
+  let capturedCount = 0;
+  let grossCapturedPaise = 0;
+  let verifiedRefundedPaise = 0;
+
+  for (const p of byOrder.values()) {
+    capturedCount += 1;
+    grossCapturedPaise += p.amountPaise || 0;
+    verifiedRefundedPaise += computeVerifiedRefundPaise(p);
+  }
+
+  return {
+    capturedCount,
+    grossCapturedPaise,
+    verifiedRefundedPaise,
+    netCapturedPaise: Math.max(0, grossCapturedPaise - verifiedRefundedPaise),
+  };
+}
 
 export async function getPlatformOverview({ actor, now = new Date() }) {
   const { start: todayStart, end: todayEnd } = getDayBoundsInTimezone('UTC', now);
@@ -106,35 +81,38 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
     recentCafes,
     recentEventsRaw,
   ] = await Promise.all([
-    Cafe.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-    User.countDocuments(),
-    User.countDocuments({ status: { $in: ['Active', 'On shift', 'Off shift'] } }),
-    // Total from collection metadata: instant, instead of counting every order
-    Order.estimatedDocumentCount(),
-    Order.countDocuments({ createdAt: { $gte: todayStart, $lte: todayEnd } }),
-    Subscription.aggregate([
-      { $group: { _id: '$planId', count: { $sum: 1 } } },
-    ]),
-    Cafe.find().sort({ createdAt: -1 }).limit(5).select('name slug status location createdAt'),
-    SecurityEvent.find().sort({ occurredAt: -1 }).limit(15),
+    prisma.cafe.groupBy({ by: ['status'], _count: { _all: true } }),
+    prisma.user.count(),
+    prisma.user.count({ where: { status: { in: ['Active', 'On shift', 'Off shift'] } } }),
+    prisma.order.count(),
+    prisma.order.count({ where: { createdAt: { gte: todayStart, lte: todayEnd } } }),
+    prisma.subscription.groupBy({ by: ['planId'], _count: { _all: true } }),
+    prisma.cafe.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 5,
+      select: { id: true, name: true, slug: true, status: true, location: true, createdAt: true },
+    }),
+    prisma.securityEvent.findMany({ orderBy: { occurredAt: 'desc' }, take: 15 }),
   ]);
 
   const cafeCounts = { Active: 0, Suspended: 0, Trial: 0, 'Past due': 0 };
   let totalCafes = 0;
   for (const row of cafeStatusAgg) {
-    cafeCounts[row._id] = row.count;
-    totalCafes += row.count;
+    cafeCounts[row.status] = row._count._all;
+    totalCafes += row._count._all;
   }
 
-  const plans = await SubscriptionPlan.find().select('_id name slug monthlyPricePaise');
-  const planMap = new Map(plans.map((p) => [p._id.toString(), p]));
+  const plans = await prisma.subscriptionPlan.findMany({
+    select: { id: true, name: true, slug: true, monthlyPricePaise: true },
+  });
+  const planMap = new Map(plans.map((p) => [String(p.id), p]));
   const subscriptionsByPlan = subByPlanAgg.map((row) => {
-    const plan = row._id ? planMap.get(row._id.toString()) : null;
+    const plan = row.planId ? planMap.get(String(row.planId)) : null;
     return {
-      planId: row._id ? row._id.toString() : null,
+      planId: row.planId ? String(row.planId) : null,
       planName: plan?.name || 'Unknown',
       planSlug: plan?.slug || '',
-      count: row.count,
+      count: row._count._all,
     };
   });
 
@@ -144,7 +122,7 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
   )
     .slice(0, 10)
     .map((e) => ({
-      id: e._id.toString(),
+      id: e.id,
       event: e.event,
       action: e.action || '',
       workspaceName: e.workspaceName,
@@ -163,7 +141,7 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
     todaysOrders,
     subscriptionsByPlan,
     recentCafes: recentCafes.map((c) => ({
-      id: c._id.toString(),
+      id: c.id,
       name: c.name,
       slug: c.slug,
       status: c.status,
@@ -177,7 +155,7 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
   if (isSuperAdmin) {
     const [totalVol, todayVol] = await Promise.all([
       aggregateCapturedPayments({}),
-      aggregateCapturedPayments({ capturedAt: { $gte: todayStart, $lte: todayEnd } }),
+      aggregateCapturedPayments({ capturedAt: { gte: todayStart, lte: todayEnd } }),
     ]);
     response.totalCapturedVolume = totalVol;
     response.todaysCapturedVolume = todayVol;
@@ -186,19 +164,15 @@ export async function getPlatformOverview({ actor, now = new Date() }) {
   return response;
 }
 
-// ─── CAFE MANAGEMENT ──────────────────────────────────────────────────────────
-
 export async function listPlatformCafes({ query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20, 100);
-  const filter = {};
+  const where = {};
 
   if (query.search && String(query.search).trim() !== '') {
-    const escaped = String(query.search)
-      .trim()
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.$or = [
-      { name: { $regex: escaped, $options: 'i' } },
-      { slug: { $regex: escaped, $options: 'i' } },
+    const term = String(query.search).trim();
+    where.OR = [
+      { name: { contains: term, mode: 'insensitive' } },
+      { slug: { contains: term, mode: 'insensitive' } },
     ];
   }
 
@@ -207,69 +181,56 @@ export async function listPlatformCafes({ query = {} }) {
     if (!['Active', 'Trial', 'Past due', 'Suspended'].includes(status)) {
       throw createPlatformError(`Invalid cafe status filter "${status}".`, 400);
     }
-    filter.status = status;
+    where.status = status;
   }
 
   if (query.subscriptionStatus || query.planSlug) {
-    const subFilter = {};
+    const subWhere = {};
     if (query.subscriptionStatus) {
-      subFilter.status = String(query.subscriptionStatus).trim();
+      subWhere.status = String(query.subscriptionStatus).trim();
     }
     if (query.planSlug) {
-      const plan = await SubscriptionPlan.findOne({
-        slug: String(query.planSlug).trim().toLowerCase(),
-      }).select('_id');
+      const plan = await prisma.subscriptionPlan.findUnique({
+        where: { slug: String(query.planSlug).trim().toLowerCase() },
+        select: { id: true },
+      });
       if (!plan) {
         return {
           cafes: [],
           pagination: { page, limit, total: 0, totalPages: 1 },
         };
       }
-      subFilter.planId = plan._id;
+      subWhere.planId = plan.id;
     }
-    const matchingSubs = await Subscription.find(subFilter).select('cafeId');
-    filter._id = { $in: matchingSubs.map((s) => s.cafeId) };
+    where.subscription = { is: subWhere };
   }
 
-  const sortDir = query.sort === 'oldest' ? 1 : -1;
+  const sortDir = query.sort === 'oldest' ? 'asc' : 'desc';
 
   const [cafes, total] = await Promise.all([
-    Cafe.find(filter)
-      .sort({ createdAt: sortDir })
-      .skip(skip)
-      .limit(limit)
-      .populate({
-        path: 'subscriptionId',
-        select: 'status renewalDate planId',
-        populate: { path: 'planId', select: 'name slug monthlyPricePaise' },
-      }),
-    Cafe.countDocuments(filter),
+    prisma.cafe.findMany({
+      where,
+      orderBy: { createdAt: sortDir },
+      skip,
+      take: limit,
+      include: {
+        subscription: {
+          include: {
+            plan: { select: { id: true, name: true, slug: true, monthlyPricePaise: true } },
+          },
+        },
+        _count: { select: { users: true, orders: true } },
+      },
+    }),
+    prisma.cafe.count({ where }),
   ]);
-
-  const cafeIds = cafes.map((c) => c._id);
-  const [userCountsAgg, orderCountsAgg] = await Promise.all([
-    User.aggregate([
-      { $match: { cafeId: { $in: cafeIds } } },
-      { $group: { _id: '$cafeId', count: { $sum: 1 } } },
-    ]),
-    // Counted from the {cafeId, ...} index alone, without reading the orders themselves
-    Order.aggregate([
-      { $match: { cafeId: { $in: cafeIds } } },
-      { $project: { _id: 0, cafeId: 1 } },
-      { $group: { _id: '$cafeId', count: { $sum: 1 } } },
-    ]),
-  ]);
-
-  const userCountMap = new Map(userCountsAgg.map((r) => [r._id.toString(), r.count]));
-  const orderCountMap = new Map(orderCountsAgg.map((r) => [r._id.toString(), r.count]));
 
   return {
     cafes: cafes.map((cafe) => {
-      const sub =
-        cafe.subscriptionId && typeof cafe.subscriptionId === 'object' ? cafe.subscriptionId : null;
-      const plan = sub?.planId && typeof sub.planId === 'object' ? sub.planId : null;
+      const sub = cafe.subscription || null;
+      const plan = sub?.plan || null;
       return {
-        id: cafe._id.toString(),
+        id: cafe.id,
         name: cafe.name,
         slug: cafe.slug,
         status: cafe.status,
@@ -278,15 +239,15 @@ export async function listPlatformCafes({ query = {} }) {
         registeredAt: cafe.createdAt,
         subscription: sub
           ? {
-              id: sub._id.toString(),
+              id: sub.id,
               status: sub.status,
               planName: plan?.name || null,
               planSlug: plan?.slug || null,
               renewalDate: sub.renewalDate,
             }
           : null,
-        userCount: userCountMap.get(cafe._id.toString()) || 0,
-        orderCount: orderCountMap.get(cafe._id.toString()) || 0,
+        userCount: cafe._count?.users || 0,
+        orderCount: cafe._count?.orders || 0,
       };
     }),
     pagination: {
@@ -299,11 +260,16 @@ export async function listPlatformCafes({ query = {} }) {
 }
 
 export async function getPlatformCafeDetails({ cafeId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId).populate({
-    path: 'subscriptionId',
-    select: 'status startDate renewalDate planId',
-    populate: { path: 'planId', select: 'name slug monthlyPricePaise' },
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({
+    where: { id: cafeUuid },
+    include: {
+      subscription: {
+        include: {
+          plan: { select: { id: true, name: true, slug: true, monthlyPricePaise: true } },
+        },
+      },
+    },
   });
 
   if (!cafe) {
@@ -311,17 +277,20 @@ export async function getPlatformCafeDetails({ cafeId }) {
   }
 
   const [staffCount, orderCount, recentEvents] = await Promise.all([
-    User.countDocuments({ cafeId: cafe._id }),
-    Order.countDocuments({ cafeId: cafe._id }),
-    SecurityEvent.find({ cafeId: cafe._id }).sort({ occurredAt: -1 }).limit(10),
+    prisma.user.count({ where: { cafeId: cafe.id } }),
+    prisma.order.count({ where: { cafeId: cafe.id } }),
+    prisma.securityEvent.findMany({
+      where: { cafeId: cafe.id },
+      orderBy: { occurredAt: 'desc' },
+      take: 10,
+    }),
   ]);
 
-  const sub =
-    cafe.subscriptionId && typeof cafe.subscriptionId === 'object' ? cafe.subscriptionId : null;
+  const sub = cafe.subscription || null;
 
   return {
     cafe: {
-      id: cafe._id.toString(),
+      id: cafe.id,
       name: cafe.name,
       slug: cafe.slug,
       status: cafe.status,
@@ -335,11 +304,11 @@ export async function getPlatformCafeDetails({ cafeId }) {
       registeredAt: cafe.createdAt,
       subscription: sub
         ? {
-            id: sub._id.toString(),
+            id: sub.id,
             status: sub.status,
-            planName: sub.planId?.name || null,
-            planSlug: sub.planId?.slug || null,
-            monthlyPricePaise: sub.planId?.monthlyPricePaise ?? null,
+            planName: sub.plan?.name || null,
+            planSlug: sub.plan?.slug || null,
+            monthlyPricePaise: sub.plan?.monthlyPricePaise ?? null,
             startDate: sub.startDate,
             renewalDate: sub.renewalDate,
           }
@@ -347,7 +316,7 @@ export async function getPlatformCafeDetails({ cafeId }) {
       staffCount,
       orderCount,
       recentActivity: recentEvents.map((e) => ({
-        id: e._id.toString(),
+        id: e.id,
         event: e.event,
         action: e.action || '',
         occurredAt: e.occurredAt,
@@ -356,12 +325,8 @@ export async function getPlatformCafeDetails({ cafeId }) {
   };
 }
 
-/**
- * PATCH /api/platform/cafes/:cafeId/status (super_admin only)
- * Transitions cafe status cleanly and revokes cafe staff active sessions when suspended.
- */
 export async function updatePlatformCafeStatus({ cafeId, actor, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const nextStatus = typeof body.status === 'string' ? body.status.trim() : '';
   const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
 
@@ -372,7 +337,7 @@ export async function updatePlatformCafeStatus({ cafeId, actor, body = {} }) {
     );
   }
 
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createPlatformError('Cafe not found.', 404);
   }
@@ -390,59 +355,50 @@ export async function updatePlatformCafeStatus({ cafeId, actor, body = {} }) {
   }
 
   const prevStatus = cafe.status;
-  const session = await mongoose.startSession();
+  let updatedCafe = cafe;
 
-  try {
-    await session.withTransaction(async () => {
-      cafe.status = nextStatus;
-      if (nextStatus === 'Suspended') {
-        cafe.suspensionReason = reason;
-        cafe.suspendedAt = new Date();
-        // Immediately revoke active staff sessions for this cafe without deleting cafe data
-        await User.updateMany(
-          { cafeId: cafe._id },
-          { $set: { activeSessions: [] }, $inc: { tokenVersion: 1 } },
-          { session }
-        );
-      } else {
-        cafe.suspensionReason = '';
-        cafe.suspendedAt = null;
-      }
+  await withTransaction(async (tx) => {
+    const updateData =
+      nextStatus === 'Suspended'
+        ? { status: nextStatus, suspensionReason: reason, suspendedAt: new Date() }
+        : { status: nextStatus, suspensionReason: '', suspendedAt: null };
 
-      await cafe.save({ session });
+    updatedCafe = await tx.cafe.update({ where: { id: cafe.id }, data: updateData });
 
-      await recordPlatformAudit(
-        {
-          user: actor,
-          action: 'platform.cafe.status_updated',
-          event: `Platform changed cafe "${cafe.name}" status: ${prevStatus} -> ${nextStatus}`,
-          cafeId: cafe._id,
-          workspaceName: cafe.name,
-          previousStatus: prevStatus,
-          newStatus: nextStatus,
-        },
-        session
-      );
-    });
-  } finally {
-    await session.endSession();
-  }
+    if (nextStatus === 'Suspended') {
+      await tx.user.updateMany({
+        where: { cafeId: cafe.id },
+        data: { activeSessions: [], tokenVersion: { increment: 1 } },
+      });
+    }
 
-  emitPlatformCafeStatusUpdated({ cafe });
+    await recordPlatformAudit(
+      {
+        user: actor,
+        action: 'platform.cafe.status_updated',
+        event: `Platform changed cafe "${updatedCafe.name}" status: ${prevStatus} -> ${nextStatus}`,
+        cafeId: updatedCafe.id,
+        workspaceName: updatedCafe.name,
+        previousStatus: prevStatus,
+        newStatus: nextStatus,
+      },
+      tx
+    );
+  });
 
-  return getPlatformCafeDetails({ cafeId: cafe._id.toString() });
+  emitPlatformCafeStatusUpdated({ cafe: updatedCafe });
+
+  return getPlatformCafeDetails({ cafeId: updatedCafe.id });
 }
 
-// ─── PLATFORM USER MANAGEMENT ─────────────────────────────────────────────────
-
 function formatPlatformUser(userDoc, { restricted = false } = {}) {
-  const cafe = userDoc.cafeId && typeof userDoc.cafeId === 'object' ? userDoc.cafeId : null;
+  const cafe = userDoc.cafe || null;
   const out = {
-    id: userDoc._id.toString(),
+    id: String(userDoc.id || userDoc._id),
     name: userDoc.name,
     email: userDoc.email,
     role: userDoc.role,
-    cafeId: cafe ? cafe._id.toString() : userDoc.cafeId ? userDoc.cafeId.toString() : null,
+    cafeId: cafe ? cafe.id : userDoc.cafeId ? String(userDoc.cafeId) : null,
     workspaceName: cafe ? cafe.name : 'CafeFlow',
     status: userDoc.status,
     createdAt: userDoc.createdAt,
@@ -456,11 +412,10 @@ function formatPlatformUser(userDoc, { restricted = false } = {}) {
 export async function listPlatformUsers({ actor, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20, 100);
   const restricted = actor.role === 'support_admin';
-  const filter = {};
+  const where = {};
 
   if (restricted) {
-    // Support admin sees restricted user set (excludes super_admin accounts)
-    filter.role = { $in: SUPPORT_VISIBLE_USER_ROLES };
+    where.role = { in: SUPPORT_VISIBLE_USER_ROLES };
   }
 
   if (query.role && String(query.role).trim() !== '') {
@@ -468,30 +423,30 @@ export async function listPlatformUsers({ actor, query = {} }) {
     if (restricted && role === 'super_admin') {
       throw createPlatformError('Access denied for super_admin user records.', 403);
     }
-    filter.role = role;
+    where.role = role;
   }
 
   if (query.status && String(query.status).trim() !== '') {
-    filter.status = String(query.status).trim();
+    where.status = String(query.status).trim();
   }
 
   if (query.search && String(query.search).trim() !== '') {
-    const escaped = String(query.search)
-      .trim()
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.$or = [
-      { name: { $regex: escaped, $options: 'i' } },
-      { email: { $regex: escaped, $options: 'i' } },
+    const term = String(query.search).trim();
+    where.OR = [
+      { name: { contains: term, mode: 'insensitive' } },
+      { email: { contains: term, mode: 'insensitive' } },
     ];
   }
 
   const [users, total] = await Promise.all([
-    User.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('cafeId', '_id name slug'),
-    User.countDocuments(filter),
+    prisma.user.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+      include: { cafe: { select: { id: true, name: true, slug: true } } },
+    }),
+    prisma.user.count({ where }),
   ]);
 
   return {
@@ -509,7 +464,10 @@ export async function getPlatformUserDetails({ actor, userId }) {
   const targetId = toObjectId(userId, 'userId');
   const restricted = actor.role === 'support_admin';
 
-  const user = await User.findById(targetId).populate('cafeId', '_id name slug');
+  const user = await prisma.user.findUnique({
+    where: { id: targetId },
+    include: { cafe: { select: { id: true, name: true, slug: true } } },
+  });
   if (!user) {
     throw createPlatformError('User not found.', 404);
   }
@@ -521,10 +479,6 @@ export async function getPlatformUserDetails({ actor, userId }) {
   return { user: formatPlatformUser(user, { restricted }) };
 }
 
-/**
- * POST /api/platform/users/invitations (super_admin only)
- * Permits inviting platform support_admin users only; blocks owner/cafe-staff or unauthorized super_admin escalation.
- */
 export async function invitePlatformUser({ actor, body = {} }) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -550,22 +504,27 @@ export async function invitePlatformUser({ actor, body = {} }) {
     throw createPlatformError('Invalid platform role. Allowed role: support_admin.', 400);
   }
 
-  const existing = await User.findOne({ email, cafeId: null });
+  const existing = await prisma.user.findFirst({
+    where: { email, cafeId: null },
+    select: { id: true },
+  });
   if (existing) {
     throw createPlatformError('A platform user with this email already exists.', 409);
   }
 
-  const { rawToken, tokenHash } = User.generateRandomToken(32);
+  const { rawToken, tokenHash } = generateRandomToken(32);
   const inviteExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
-  const created = await User.create({
-    name,
-    email,
-    role: 'support_admin',
-    cafeId: null,
-    status: 'Invite pending',
-    inviteTokenHash: tokenHash,
-    inviteExpiresAt,
+  const created = await prisma.user.create({
+    data: {
+      name,
+      email,
+      role: 'support_admin',
+      cafeId: null,
+      status: 'Invite pending',
+      inviteTokenHash: tokenHash,
+      inviteExpiresAt,
+    },
   });
 
   await recordPlatformAudit({
@@ -590,9 +549,6 @@ export async function invitePlatformUser({ actor, body = {} }) {
   };
 }
 
-/**
- * PATCH /api/platform/users/:userId/status (super_admin only)
- */
 export async function updatePlatformUserStatus({ actor, userId, body = {} }) {
   const targetId = toObjectId(userId, 'userId');
   const status = typeof body.status === 'string' ? body.status.trim() : '';
@@ -601,14 +557,15 @@ export async function updatePlatformUserStatus({ actor, userId, body = {} }) {
     throw createPlatformError('Invalid user status. Allowed values: Active, Suspended.', 400);
   }
 
-  const target = await User.findById(targetId)
-    .select('+activeSessions')
-    .populate('cafeId', '_id name slug');
+  const target = await prisma.user.findUnique({
+    where: { id: targetId },
+    include: { cafe: { select: { id: true, name: true, slug: true } } },
+  });
   if (!target) {
     throw createPlatformError('User not found.', 404);
   }
 
-  if (String(target._id) === String(actor._id)) {
+  if (String(target.id) === String(actor.id || actor._id)) {
     throw createPlatformError('You cannot suspend or modify your own account status.', 403);
   }
 
@@ -624,21 +581,26 @@ export async function updatePlatformUserStatus({ actor, userId, body = {} }) {
   }
 
   const prevStatus = target.status;
-  target.status = status;
-  if (status === 'Suspended') {
-    target.revokeAllSessions();
-  }
-  await target.save();
+  const updated = await prisma.user.update({
+    where: { id: target.id },
+    data: {
+      status,
+      ...(status === 'Suspended'
+        ? { activeSessions: [], tokenVersion: { increment: 1 } }
+        : {}),
+    },
+    include: { cafe: { select: { id: true, name: true, slug: true } } },
+  });
 
   await recordPlatformAudit({
     user: actor,
     action: 'platform.user.status_updated',
-    event: `Platform changed user ${target.email} status: ${prevStatus} -> ${status}`,
-    cafeId: target.cafeId?._id || target.cafeId || null,
-    workspaceName: target.cafeId?.name || 'CafeFlow',
+    event: `Platform changed user ${updated.email} status: ${prevStatus} -> ${status}`,
+    cafeId: updated.cafe?.id || updated.cafeId || null,
+    workspaceName: updated.cafe?.name || 'CafeFlow',
     previousStatus: prevStatus,
     newStatus: status,
   });
 
-  return { user: formatPlatformUser(target) };
+  return { user: formatPlatformUser(updated) };
 }

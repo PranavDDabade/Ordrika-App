@@ -14,7 +14,7 @@ const serverRoot = path.resolve(__dirname, '../..');
 async function startTestServer() {
   const env = loadAndVerifyTestEnv({ serverRoot });
 
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
   await ensureDefaultPlans();
 
   const app = createApp({

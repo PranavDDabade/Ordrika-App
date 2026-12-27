@@ -1,5 +1,4 @@
-import { Cafe } from '../../models/Cafe.js';
-import { Subscription } from '../../models/Subscription.js';
+import { prisma } from '../../config/db.js';
 import { ensureDefaultPlans } from './defaultPlans.js';
 import { evaluateSubscription, getOrCreateSubscription } from './subscriptionAccessService.js';
 import { expireIfDue, reconcileOpenPayments } from './subscriptionBillingService.js';
@@ -9,27 +8,38 @@ import { DAY_MS } from './subscriptionHelpers.js';
 const TRIAL_REMINDER_DAYS = [1, 3];
 const PAID_REMINDER_DAYS = [1, 3, 7];
 
-/** Gives cafes that existed before subscriptions their one free trial. */
 async function addMissingSubscriptions() {
-  const withSubscription = await Subscription.distinct('cafeId');
-  const missing = await Cafe.find({ _id: { $nin: withSubscription } }).select('_id').limit(500);
-  for (const cafe of missing) await getOrCreateSubscription(cafe._id);
+  const missing = await prisma.cafe.findMany({
+    where: { subscription: { is: null } },
+    select: { id: true },
+    take: 500,
+  });
+  for (const cafe of missing) await getOrCreateSubscription(cafe.id);
   return missing.length;
 }
 
 async function expireEnded(now) {
-  const ended = await Subscription.find({
-    renewalDate: { $lte: now },
-    $or: [{ status: { $in: ['Trial', 'Active', 'Past due'] } }, { status: 'Cancelled', expiredAt: null }],
-  }).limit(500);
+  const ended = await prisma.subscription.findMany({
+    where: {
+      renewalDate: { lte: now },
+      OR: [
+        { status: { in: ['Trial', 'Active', 'Past due'] } },
+        { status: 'Cancelled', expiredAt: null },
+      ],
+    },
+    take: 500,
+  });
   for (const sub of ended) await expireIfDue(sub, now);
 }
 
 async function sendReminders(now) {
-  const ending = await Subscription.find({
-    status: { $in: ['Trial', 'Active', 'Past due'] },
-    renewalDate: { $gt: now, $lte: new Date(now.getTime() + 7 * DAY_MS) },
-  }).limit(1000);
+  const ending = await prisma.subscription.findMany({
+    where: {
+      status: { in: ['Trial', 'Active', 'Past due'] },
+      renewalDate: { gt: now, lte: new Date(now.getTime() + 7 * DAY_MS) },
+    },
+    take: 1000,
+  });
 
   for (const sub of ending) {
     const { daysRemaining, isTrial } = evaluateSubscription(sub, now);
@@ -43,13 +53,11 @@ async function sendReminders(now) {
       message: isTrial
         ? `Your free trial expires ${when}.${threshold === 1 ? ' Subscribe now to avoid interruption.' : ''}`
         : `Your subscription expires ${when}. Renew now to avoid interruption.`,
-      // The end date is part of the key, so the next period gets its own reminders
-      dedupeKey: `sub:${sub._id}:reminder:${threshold}:${sub.renewalDate.toISOString()}`,
+      dedupeKey: `sub:${sub.id}:reminder:${threshold}:${new Date(sub.renewalDate).toISOString()}`,
     });
   }
 }
 
-/** One full pass. Every step is idempotent, so overlapping runs and several servers are safe. */
 export async function runSubscriptionJobs({ gatewayOptions = {}, now = new Date() } = {}) {
   await addMissingSubscriptions();
   await expireEnded(now);
@@ -57,7 +65,6 @@ export async function runSubscriptionJobs({ gatewayOptions = {}, now = new Date(
   await reconcileOpenPayments({ gatewayOptions, now });
 }
 
-/** Creates the starting plans, then checks subscriptions now and every few minutes. */
 export function startSubscriptionJobs({ intervalMs = 5 * 60 * 1000 } = {}) {
   let running = false;
   const run = async () => {

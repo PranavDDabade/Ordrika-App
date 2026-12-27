@@ -1,5 +1,4 @@
-import { Table } from '../models/Table.js';
-import { User } from '../models/User.js';
+import { prisma } from '../config/db.js';
 import {
   accessAllows,
   getCafeAccess,
@@ -45,7 +44,6 @@ export function requireFeature(key, level = 'basic') {
 export function limitBasicReportRange(req, _res, next) {
   if (accessAllows(req.subscriptionAccess, 'sales_reports', 'advanced')) return next();
   const start = req.query?.startDate ? new Date(`${req.query.startDate}T00:00:00Z`).getTime() : NaN;
-  // One extra day so a cafe ahead of UTC never loses its oldest day
   if (Number.isFinite(start) && start < Date.now() - 32 * DAY_MS) {
     return next(featureError(req.subscriptionAccess, 'sales_reports', 'advanced'));
   }
@@ -53,11 +51,16 @@ export function limitBasicReportRange(req, _res, next) {
 }
 
 const LIMIT_COUNTERS = {
-  maxTables: { label: 'tables', count: (cafeId) => Table.countDocuments({ cafeId }) },
+  maxTables: {
+    label: 'tables',
+    count: (cafeId) => prisma.table.count({ where: { cafeId: String(cafeId) } }),
+  },
   maxStaff: {
     label: 'staff members',
     count: (cafeId) =>
-      User.countDocuments({ cafeId, role: { $ne: 'owner' }, status: { $ne: 'Suspended' } }),
+      prisma.user.count({
+        where: { cafeId: String(cafeId), role: { not: 'owner' }, status: { not: 'Suspended' } },
+      }),
   },
 };
 

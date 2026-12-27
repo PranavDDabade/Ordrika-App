@@ -1,6 +1,6 @@
 # CafeFlow
 
-Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, and platform admin application built with React, Vite, Tailwind CSS, Node.js, Express, MongoDB, and Socket.IO.
+Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, and platform admin application built with React, Vite, Tailwind CSS, Node.js, Express, PostgreSQL (Prisma), and Socket.IO.
 
 ## Repository Structure
 
@@ -37,10 +37,10 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 │   ├── src/
 │   │   ├── server.js               # HTTP + Socket.IO entrypoint
 │   │   ├── app.js                  # Express middleware & routes
-│   │   ├── config/                 # Environment & MongoDB setup
+│   │   ├── config/                 # Environment & PostgreSQL (Prisma) setup
 │   │   ├── controllers/            # Route handlers
 │   │   ├── middleware/             # JWT auth, RBAC, rate limiting
-│   │   ├── models/                 # Mongoose schemas
+│   │   ├── models/                 # Domain helpers & Prisma-backed model utilities
 │   │   ├── routes/                 # API route definitions
 │   │   ├── seed/                   # Demo seed script
 │   │   ├── services/               # Business logic (orders, QR, payments, admin, platform)
@@ -88,7 +88,7 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 
 **Subscriptions:** 7-day free trial at signup, monthly and yearly plans paid through Razorpay, and plan, payment and cafe management for super admins at `/platform/subscriptions`. See [docs/SUBSCRIPTIONS.md](docs/SUBSCRIPTIONS.md).
 
-Uploaded images are stored in MongoDB (max 1 MB each, resized in the browser first) and served from `/api/assets/:id`.
+Uploaded images are stored in PostgreSQL (`bytea`, max 1 MB each, resized in the browser first) and served from `/api/assets/:id`.
 
 ## How Ordering Works
 

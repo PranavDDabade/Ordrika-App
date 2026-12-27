@@ -1,121 +1,112 @@
 import crypto from 'node:crypto';
 import { getEnv } from '../config/env.js';
 import { encryptQrToken } from '../utils/tokenCrypto.js';
-import { connectDB, disconnectDB } from '../config/db.js';
-import { Cafe } from '../models/Cafe.js';
-import { User } from '../models/User.js';
-import { Category } from '../models/Category.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { Table } from '../models/Table.js';
-import { Order } from '../models/Order.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
-import { SubscriptionPlan } from '../models/SubscriptionPlan.js';
-import { Subscription } from '../models/Subscription.js';
-import { Invoice } from '../models/Invoice.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
-import { Counter } from '../models/Counter.js';
-import { Coupon } from '../models/Coupon.js';
+import { connectDB, disconnectDB, prisma } from '../config/db.js';
+import { hashPassword } from '../models/User.js';
+import { hashQrToken } from '../models/Table.js';
+import { hashTrackingToken } from '../models/Order.js';
 import { DEFAULT_PLANS } from '../services/subscription/defaultPlans.js';
 import { addBillingCycle } from '../services/subscription/subscriptionHelpers.js';
 
-// Development-only demo password (overridable via SEED_DEMO_PASSWORD)
 const DEV_DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
 async function seed() {
   const env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
-  // 1. Subscription plans (integer minor units in *Paise fields matching frontend prices)
-  const planSpecs = DEFAULT_PLANS;
-
+  // 1. Subscription plans
   const plansBySlug = {};
-  for (const spec of planSpecs) {
-    const plan = await SubscriptionPlan.findOneAndUpdate(
-      { slug: spec.slug },
-      { $set: spec },
-      { new: true, upsert: true, runValidators: true }
-    );
+  for (const spec of DEFAULT_PLANS) {
+    const plan = await prisma.subscriptionPlan.upsert({
+      where: { slug: spec.slug },
+      create: spec,
+      update: spec,
+    });
     plansBySlug[spec.slug] = plan;
   }
 
   // 2. Demo Cafe: Willow & Oak
-  const cafe = await Cafe.findOneAndUpdate(
-    { slug: 'willow-and-oak' },
-    {
-      $set: {
-        name: 'Willow & Oak',
-        slug: 'willow-and-oak',
-        publicUrl: 'willow.cafeflow.app',
-        contactEmail: 'hello@willowandoak.co',
-        location: 'Brooklyn, New York',
-        address: '128 Atlantic Ave, Brooklyn, NY 11201',
-        timezone: 'America / New York (EST)',
-        status: 'Active',
-        businessHours: {
-          weekday: '7:00 am – 8:00 pm',
-          weekend: '8:00 am – 9:00 pm',
-        },
-        preferences: {
-          acceptNewOrders: true,
-          // The demo cafe must accept test orders at any time of day.
-          acceptOrdersOutsideHours: true,
-          tableService: true,
-          guestCheckout: true,
-          kitchenAutoAccept: false,
-          soundAlerts: true,
-          dailySummary: true,
-        },
-        wifiName: 'WillowGuest',
-        openUntilLabel: 'Open until 8 pm',
-        seasonalPromo: {
-          title: 'Your morning, made better.',
-          subtitle: 'Coffee + any toast · save 15%',
-        },
-        // Demo extras: loyalty on, WhatsApp updates on (logged to the console until Twilio is set up)
-        loyalty: { enabled: true, pointsPer100Rupees: 50, minRedeemPoints: 5, maxRedeemPercent: 50 },
-        notifications: { whatsappEnabled: true, smsEnabled: false },
-        // Direct UPI starts off; the owner adds their UPI ID under Settings → Payments & tax
-        upi: { enabled: false, vpa: '', payeeName: '' },
-      },
+  const cafeData = {
+    name: 'Willow & Oak',
+    slug: 'willow-and-oak',
+    publicUrl: 'willow.cafeflow.app',
+    contactEmail: 'hello@willowandoak.co',
+    phone: '+91 22 4890 1122',
+    gstin: '27AABCU9603R1ZM',
+    location: 'Brooklyn, New York',
+    address: '128 Atlantic Ave, Brooklyn, NY 11201',
+    timezone: 'America / New York (EST)',
+    status: 'Active',
+    businessHours: {
+      weekday: '7:00 am – 8:00 pm',
+      weekend: '8:00 am – 9:00 pm',
     },
-    { new: true, upsert: true, runValidators: true }
-  );
+    preferences: {
+      acceptNewOrders: true,
+      acceptOrdersOutsideHours: true,
+      tableService: true,
+      guestCheckout: true,
+      requireCustomerDetails: false,
+      payBeforeCooking: false,
+      paymentMethods: 'both',
+      kitchenAutoAccept: false,
+      soundAlerts: true,
+      dailySummary: true,
+    },
+    wifiName: 'WillowGuest',
+    openUntilLabel: 'Open until 8 pm',
+    seasonalPromo: {
+      title: 'Your morning, made better.',
+      subtitle: 'Coffee + any toast · save 15%',
+    },
+    loyalty: { enabled: true, pointsPer100Rupees: 50, minRedeemPoints: 5, maxRedeemPercent: 50 },
+    notifications: { whatsappEnabled: true, smsEnabled: false },
+    upi: { enabled: false, vpa: '', payeeName: '', qrAssetId: null },
+  };
+
+  let cafe = await prisma.cafe.upsert({
+    where: { slug: 'willow-and-oak' },
+    create: cafeData,
+    update: cafeData,
+  });
 
   // 3. Cafe Subscription
   const subscriptionStart = new Date();
-  const subscription = await Subscription.findOneAndUpdate(
-    { cafeId: cafe._id },
-    {
-      $set: {
-        cafeId: cafe._id,
-        planId: plansBySlug.professional._id,
-        billingCycle: 'monthly',
-        source: 'admin',
-        planSnapshot: {
-          name: plansBySlug.professional.name,
-          slug: plansBySlug.professional.slug,
-          pricePaise: plansBySlug.professional.monthlyPricePaise,
-        },
-        cancelledAt: null,
-        terminatedAt: null,
-        expiredAt: null,
-        status: 'Active',
-        startDate: subscriptionStart,
-        renewalDate: addBillingCycle(subscriptionStart, 'monthly'),
-        billingDetails: {
-          contactEmail: 'hello@willowandoak.co',
-          cardLast4: '4242',
-          brand: 'Visa',
-          autoRetry: true,
-        },
-      },
+  const subData = {
+    cafeId: cafe.id,
+    planId: plansBySlug.professional.id,
+    billingCycle: 'monthly',
+    source: 'admin',
+    planSnapshot: {
+      name: plansBySlug.professional.name,
+      slug: plansBySlug.professional.slug,
+      pricePaise: plansBySlug.professional.monthlyPricePaise,
     },
-    { new: true, upsert: true, runValidators: true }
-  );
+    cancelledAt: null,
+    terminatedAt: null,
+    expiredAt: null,
+    status: 'Active',
+    startDate: subscriptionStart,
+    renewalDate: addBillingCycle(subscriptionStart, 'monthly'),
+    billingDetails: {
+      contactEmail: 'hello@willowandoak.co',
+      cardLast4: '4242',
+      brand: 'Visa',
+      autoRetry: true,
+    },
+  };
 
-  if (!cafe.subscriptionId || String(cafe.subscriptionId) !== String(subscription._id)) {
-    cafe.subscriptionId = subscription._id;
-    await cafe.save();
+  const subscription = await prisma.subscription.upsert({
+    where: { cafeId: cafe.id },
+    create: subData,
+    update: subData,
+  });
+
+  if (!cafe.subscriptionId || cafe.subscriptionId !== subscription.id) {
+    cafe = await prisma.cafe.update({
+      where: { id: cafe.id },
+      data: { subscriptionId: subscription.id },
+    });
   }
 
   // 4. Categories
@@ -128,15 +119,15 @@ async function seed() {
 
   const categoriesBySlug = {};
   for (const spec of categorySpecs) {
-    const category = await Category.findOneAndUpdate(
-      { cafeId: cafe._id, slug: spec.slug },
-      { $set: { ...spec, cafeId: cafe._id } },
-      { new: true, upsert: true, runValidators: true }
-    );
+    const category = await prisma.category.upsert({
+      where: { cafeId_slug: { cafeId: cafe.id, slug: spec.slug } },
+      create: { ...spec, cafeId: cafe.id },
+      update: spec,
+    });
     categoriesBySlug[spec.slug] = category;
   }
 
-  // 5. Menu items (matching frontend menuData.js & adminDashboardData.js)
+  // 5. Menu items
   const menuSpecs = [
     {
       slug: 'avocado-toast',
@@ -205,7 +196,6 @@ async function seed() {
       dietType: 'veg',
       badges: [{ label: 'Dairy-free', tone: 'secondary' }],
       addOns: [],
-      // Demo: a counted item so guests see "Only 4 left" and the kitchen Stock tab has data
       stockQuantity: 4,
     },
     {
@@ -241,50 +231,55 @@ async function seed() {
   const itemsBySlug = {};
   for (const spec of menuSpecs) {
     const { categorySlug, ...rest } = spec;
-    const item = await MenuItem.findOneAndUpdate(
-      { cafeId: cafe._id, slug: spec.slug },
-      {
-        $set: {
-          stockQuantity: null,
-          soldOutReason: '',
-          ...rest,
-          cafeId: cafe._id,
-          categoryId: categoriesBySlug[categorySlug]._id,
-        },
-      },
-      { new: true, upsert: true, runValidators: true }
-    );
+    const payload = {
+      stockQuantity: null,
+      soldOutReason: '',
+      ...rest,
+      cafeId: cafe.id,
+      categoryId: categoriesBySlug[categorySlug].id,
+    };
+    const item = await prisma.menuItem.upsert({
+      where: { cafeId_slug: { cafeId: cafe.id, slug: spec.slug } },
+      create: payload,
+      update: payload,
+    });
     itemsBySlug[spec.slug] = item;
   }
 
-  // 5b. Demo coupon shown to guests on the menu
-  await Coupon.findOneAndUpdate(
-    { cafeId: cafe._id, code: 'WELCOME10' },
-    {
-      $set: {
-        cafeId: cafe._id,
-        code: 'WELCOME10',
-        description: 'First visit treat',
-        type: 'percent',
-        value: 1000,
-        maxDiscountPaise: 500,
-        minOrderPaise: 1500,
-        active: true,
-        showToGuests: true,
-      },
-      $setOnInsert: { usedCount: 0 },
+  // 5b. Demo coupon
+  await prisma.coupon.upsert({
+    where: { cafeId_code: { cafeId: cafe.id, code: 'WELCOME10' } },
+    create: {
+      cafeId: cafe.id,
+      code: 'WELCOME10',
+      description: 'First visit treat',
+      type: 'percent',
+      value: 1000,
+      maxDiscountPaise: 500,
+      minOrderPaise: 1500,
+      active: true,
+      showToGuests: true,
+      usedCount: 0,
     },
-    { upsert: true, runValidators: true }
-  );
+    update: {
+      description: 'First visit treat',
+      type: 'percent',
+      value: 1000,
+      maxDiscountPaise: 500,
+      minOrderPaise: 1500,
+      active: true,
+      showToGuests: true,
+    },
+  });
 
-  // 6. Demo Users (development-only synthetic credentials)
-  const devPasswordHash = await User.hashPassword(DEV_DEMO_PASSWORD);
+  // 6. Demo Users
+  const devPasswordHash = await hashPassword(DEV_DEMO_PASSWORD);
   const userSpecs = [
     {
       name: 'Demo Owner',
       email: 'owner@willow-demo.local',
       role: 'owner',
-      cafeId: cafe._id,
+      cafeId: cafe.id,
       status: 'Active',
       shiftDetails: { floor: 'All', shiftHours: 'Full access' },
     },
@@ -292,7 +287,7 @@ async function seed() {
       name: 'Demo Manager',
       email: 'manager@willow-demo.local',
       role: 'manager',
-      cafeId: cafe._id,
+      cafeId: cafe.id,
       status: 'Active',
       shiftDetails: { floor: 'Main floor', shiftHours: '7:00 am – 3:00 pm' },
     },
@@ -300,7 +295,7 @@ async function seed() {
       name: 'Demo Kitchen',
       email: 'kitchen@willow-demo.local',
       role: 'kitchen',
-      cafeId: cafe._id,
+      cafeId: cafe.id,
       status: 'On shift',
       shiftDetails: { floor: 'Kitchen', shiftHours: '7:00 am – 3:00 pm' },
     },
@@ -308,7 +303,7 @@ async function seed() {
       name: 'Demo Waiter',
       email: 'waiter@willow-demo.local',
       role: 'waiter',
-      cafeId: cafe._id,
+      cafeId: cafe.id,
       status: 'On shift',
       shiftDetails: { floor: 'Main floor', shiftHours: '8:00 am – 4:00 pm' },
     },
@@ -324,25 +319,28 @@ async function seed() {
 
   const usersByRole = {};
   for (const spec of userSpecs) {
-    const user = await User.findOneAndUpdate(
-      { email: spec.email, cafeId: spec.cafeId },
-      {
-        $set: {
-          name: spec.name,
-          role: spec.role,
-          status: spec.status,
-          shiftDetails: spec.shiftDetails,
-        },
-        $setOnInsert: {
-          passwordHash: devPasswordHash,
-        },
-      },
-      { new: true, upsert: true, runValidators: true }
-    );
+    let user;
+    if (spec.cafeId === null) {
+      const existing = await prisma.user.findFirst({ where: { email: spec.email, cafeId: null } });
+      user = existing
+        ? await prisma.user.update({
+            where: { id: existing.id },
+            data: { name: spec.name, role: spec.role, status: spec.status, shiftDetails: spec.shiftDetails },
+          })
+        : await prisma.user.create({
+            data: { ...spec, passwordHash: devPasswordHash },
+          });
+    } else {
+      user = await prisma.user.upsert({
+        where: { email_cafeId: { email: spec.email, cafeId: spec.cafeId } },
+        create: { ...spec, passwordHash: devPasswordHash },
+        update: { name: spec.name, role: spec.role, status: spec.status, shiftDetails: spec.shiftDetails },
+      });
+    }
     usersByRole[spec.role] = user;
   }
 
-  // 7. 18 Tables (12 Main floor, 6 Patio)
+  // 7. 18 Tables
   const availableTableNumbers = new Set(['03', '06', '09', '12', '15', '17']);
   const tablesByNumber = {};
   for (let i = 1; i <= 18; i += 1) {
@@ -354,51 +352,56 @@ async function seed() {
       env.nodeEnv === 'production'
         ? crypto.randomBytes(24).toString('hex')
         : `dev-qr-${cafe.slug}-table-${num}`;
-    const qrTokenHash = Table.hashQrToken(rawSeedQrToken);
+    const qrTokenHash = hashQrToken(rawSeedQrToken);
+    const qrConfig = {
+      destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${num}`,
+      printFormat: 'Table tent · A6',
+      brandColor: '#173F35',
+      version: 1,
+      scansToday: num === '08' ? 24 : num === '09' ? 18 : 0,
+      lastGeneratedAt: '2026-12-10T10:00:00.000Z',
+      revokedAt: null,
+    };
 
-    const table = await Table.findOneAndUpdate(
-      { cafeId: cafe._id, number: num },
-      {
-        $set: {
-          cafeId: cafe._id,
-          number: num,
-          seats,
-          area,
-          status,
-          assignedWaiterId: usersByRole.waiter._id,
-          qrConfig: {
-            destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${num}`,
-            printFormat: 'Table tent · A6',
-            brandColor: '#173F35',
-            version: 1,
-            scansToday: num === '08' ? 24 : num === '09' ? 18 : 0,
-            lastGeneratedAt: new Date('2026-12-10T10:00:00.000Z'),
-            revokedAt: null,
-          },
-        },
-        $setOnInsert: {
-          qrTokenHash,
-        },
+    const tableId = crypto.randomUUID();
+    let table = await prisma.table.upsert({
+      where: { cafeId_number: { cafeId: cafe.id, number: num } },
+      create: {
+        id: tableId,
+        cafeId: cafe.id,
+        number: num,
+        seats,
+        area,
+        status,
+        assignedWaiterId: usersByRole.waiter.id,
+        qrTokenHash,
+        qrTokenEncrypted: encryptQrToken(rawSeedQrToken, { cafeId: cafe.id, tableId }),
+        qrConfig,
       },
-      { new: true, upsert: true, runValidators: true }
-    );
-    // Keep a re-showable copy of the seed token, only while it is still the table's
-    // current token (never overwrites a QR an admin regenerated later).
-    await Table.updateOne(
-      { _id: table._id, qrTokenHash, qrTokenEncrypted: null },
-      {
-        $set: {
+      update: {
+        seats,
+        area,
+        status,
+        assignedWaiterId: usersByRole.waiter.id,
+        qrConfig,
+      },
+    });
+
+    if (table.qrTokenHash === qrTokenHash && !table.qrTokenEncrypted) {
+      table = await prisma.table.update({
+        where: { id: table.id },
+        data: {
           qrTokenEncrypted: encryptQrToken(rawSeedQrToken, {
-            cafeId: cafe._id,
-            tableId: table._id,
+            cafeId: cafe.id,
+            tableId: table.id,
           }),
         },
-      }
-    );
+      });
+    }
     tablesByNumber[num] = table;
   }
 
-  // 8. Demo Orders (#1039 - #1046 matching kitchenOrdersData.js)
+  // 8. Demo Orders
   const orderSpecs = [
     {
       orderNumber: 1046,
@@ -497,7 +500,7 @@ async function seed() {
     const itemSnapshots = spec.items.map(({ slug, qty }) => {
       const menuItem = itemsBySlug[slug];
       return {
-        menuItemId: menuItem._id,
+        menuItemId: menuItem.id,
         nameSnapshot: menuItem.name,
         unitPricePaise: menuItem.pricePaise,
         quantity: qty,
@@ -511,71 +514,76 @@ async function seed() {
     const taxPaise = Math.round(subtotalPaise * 0.08);
     const totalPaise = subtotalPaise + taxPaise;
     const idempotencyKey = `seed-${cafe.slug}-${spec.orderNumber}`;
-    const trackingTokenHash = Order.hashTrackingToken(`dev-track-${cafe.slug}-${spec.orderNumber}`);
+    const trackingTokenHash = hashTrackingToken(`dev-track-${cafe.slug}-${spec.orderNumber}`);
 
     const now = new Date();
-    const order = await Order.findOneAndUpdate(
-      { cafeId: cafe._id, orderNumber: spec.orderNumber },
-      {
-        $set: {
-          cafeId: cafe._id,
-          orderNumber: spec.orderNumber,
-          tableId: tablesByNumber[spec.tableNumber]._id,
-          tableNumber: spec.tableNumber,
-          customerDetails: { name: 'Demo Guest', email: 'guest@willow-demo.local' },
-          items: itemSnapshots,
-          subtotalPaise,
-          taxPaise,
-          totalPaise,
-          paymentMethod: 'pay_at_counter',
-          paymentStatus: 'Pending',
-          status: spec.status,
-          noteTag: spec.noteTag,
-          noteText: spec.noteText,
-          waiterId: usersByRole.waiter._id,
-          waiterNotifiedAt: spec.waiterNotifiedAt || null,
-          timestampsByStatus: {
-            receivedAt: now,
-            acceptedAt: spec.status !== 'new' ? now : null,
-            preparingAt: spec.status === 'preparing' || spec.status === 'ready' ? now : null,
-            readyAt: spec.status === 'ready' ? now : null,
-          },
-        },
-        $setOnInsert: {
-          idempotencyKey,
-          trackingTokenHash,
-        },
+    const timestamps = {
+      receivedAt: now.toISOString(),
+      acceptedAt: spec.status !== 'new' ? now.toISOString() : null,
+      preparingAt: spec.status === 'preparing' || spec.status === 'ready' ? now.toISOString() : null,
+      readyAt: spec.status === 'ready' ? now.toISOString() : null,
+    };
+
+    const sharedFields = {
+      tableId: tablesByNumber[spec.tableNumber].id,
+      tableNumber: spec.tableNumber,
+      customerDetails: { name: 'Demo Guest', email: 'guest@willow-demo.local', phone: '' },
+      items: itemSnapshots,
+      subtotalPaise,
+      taxPaise,
+      totalPaise,
+      paymentMethod: 'pay_at_counter',
+      paymentStatus: 'Pending',
+      status: spec.status,
+      noteTag: spec.noteTag,
+      noteText: spec.noteText,
+      waiterId: usersByRole.waiter.id,
+      waiterNotifiedAt: spec.waiterNotifiedAt || null,
+      receivedAt: now,
+      readyAt: spec.status === 'ready' ? now : null,
+      timestampsByStatus: timestamps,
+    };
+
+    const order = await prisma.order.upsert({
+      where: { cafeId_orderNumber: { cafeId: cafe.id, orderNumber: spec.orderNumber } },
+      create: {
+        cafeId: cafe.id,
+        orderNumber: spec.orderNumber,
+        idempotencyKey,
+        trackingTokenHash,
+        ...sharedFields,
       },
-      { new: true, upsert: true, runValidators: true }
-    );
+      update: sharedFields,
+    });
     ordersByNumber[spec.orderNumber] = order;
   }
 
-  // Link Table 08 activeOrderId -> #1042
-  await Table.updateOne(
-    { _id: tablesByNumber['08']._id },
-    { $set: { activeOrderId: ordersByNumber[1042]._id } }
-  );
+  await prisma.table.update({
+    where: { id: tablesByNumber['08'].id },
+    data: { activeOrderId: ordersByNumber[1042].id },
+  });
 
-  // 9. Counter (keep atomic sequence >= 1046)
-  await Counter.findOneAndUpdate(
-    { cafeId: cafe._id, name: 'orderNumber' },
-    { $max: { seq: 1046 } },
-    { new: true, upsert: true }
-  );
+  // 9. Counter (>= 1046)
+  await prisma.$executeRaw`
+    INSERT INTO counters (id, cafe_id, name, seq, created_at, updated_at)
+    VALUES (${crypto.randomUUID()}::uuid, ${cafe.id}::uuid, 'orderNumber', 1046, NOW(), NOW())
+    ON CONFLICT (cafe_id, name)
+    DO UPDATE SET seq = GREATEST(counters.seq, 1046), updated_at = NOW()
+  `;
 
-  // 10. Assistance request on Table 08 (only insert if none pending)
-  const existingAssist = await AssistanceRequest.findOne({
-    cafeId: cafe._id,
-    tableNumber: '08',
-    status: 'pending',
+  // 10. Assistance request on Table 08
+  const existingAssist = await prisma.assistanceRequest.findFirst({
+    where: { cafeId: cafe.id, tableNumber: '08', status: 'pending' },
+    select: { id: true },
   });
   if (!existingAssist) {
-    await AssistanceRequest.create({
-      cafeId: cafe._id,
-      tableId: tablesByNumber['08']._id,
-      tableNumber: '08',
-      status: 'pending',
+    await prisma.assistanceRequest.create({
+      data: {
+        cafeId: cafe.id,
+        tableId: tablesByNumber['08'].id,
+        tableNumber: '08',
+        status: 'pending',
+      },
     });
   }
 
@@ -604,44 +612,40 @@ async function seed() {
     },
   ];
   for (const inv of invoiceSpecs) {
-    await Invoice.findOneAndUpdate(
-      { invoiceNumber: inv.invoiceNumber },
-      {
-        $set: {
-          ...inv,
-          cafeId: cafe._id,
-          subscriptionId: subscription._id,
-        },
-      },
-      { upsert: true, runValidators: true }
-    );
+    await prisma.invoice.upsert({
+      where: { invoiceNumber: inv.invoiceNumber },
+      create: { ...inv, cafeId: cafe.id, subscriptionId: subscription.id },
+      update: { ...inv, cafeId: cafe.id, subscriptionId: subscription.id },
+    });
   }
 
-  // 12. Security Events (idempotent check)
-  const existingEventCount = await SecurityEvent.countDocuments();
+  // 12. Security Events
+  const existingEventCount = await prisma.securityEvent.count();
   if (existingEventCount === 0) {
-    await SecurityEvent.insertMany([
-      {
-        event: 'Role updated · Manager',
-        userId: usersByRole.manager._id,
-        userName: usersByRole.manager.name,
-        cafeId: cafe._id,
-        workspaceName: cafe.name,
-        occurredAt: new Date('2026-12-18T12:32:00.000Z'),
-      },
-      {
-        event: 'Two-factor authentication enabled',
-        userId: usersByRole.super_admin._id,
-        userName: usersByRole.super_admin.name,
-        cafeId: null,
-        workspaceName: 'CafeFlow',
-        occurredAt: new Date('2026-12-18T11:48:00.000Z'),
-      },
-    ]);
+    await prisma.securityEvent.createMany({
+      data: [
+        {
+          event: 'Role updated · Manager',
+          userId: usersByRole.manager.id,
+          userName: usersByRole.manager.name,
+          cafeId: cafe.id,
+          workspaceName: cafe.name,
+          occurredAt: new Date('2026-12-18T12:32:00.000Z'),
+        },
+        {
+          event: 'Two-factor authentication enabled',
+          userId: usersByRole.super_admin.id,
+          userName: usersByRole.super_admin.name,
+          cafeId: null,
+          workspaceName: 'CafeFlow',
+          occurredAt: new Date('2026-12-18T11:48:00.000Z'),
+        },
+      ],
+    });
   }
 
   console.log('[seed] Idempotent seed completed for Willow & Oak:', {
-    cafeId: cafe._id.toString(),
+    cafeId: cafe.id,
     plans: Object.keys(plansBySlug).length,
     categories: Object.keys(categoriesBySlug).length,
     menuItems: Object.keys(itemsBySlug).length,

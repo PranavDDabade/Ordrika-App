@@ -1,11 +1,15 @@
-import mongoose from 'mongoose';
-import { TableSession } from '../models/TableSession.js';
-import { Table } from '../models/Table.js';
-import { Order } from '../models/Order.js';
-import { Counter } from '../models/Counter.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
-import { UpiPayment } from '../models/UpiPayment.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
+import { getNextSequence } from '../models/Counter.js';
+import {
+  decryptBillingPartyCode,
+  generateBillingPartyCode,
+  generateParticipantCredential,
+  hashJoinCode,
+  hashParticipantToken,
+  normalizeJoinCode,
+} from '../models/TableSession.js';
 import {
   emitTableParticipantJoined,
   emitTableSessionClosed,
@@ -13,13 +17,10 @@ import {
   emitTableStatusUpdated,
 } from '../socket/socketEvents.js';
 
-// A session nobody has used for this long belongs to guests who left without staff closing it
 export const TABLE_SESSION_IDLE_MS = 12 * 60 * 60 * 1000;
-// Generous for a big group, small enough that one QR photo cannot flood a session
 export const MAX_SESSION_PARTICIPANTS = 30;
 const OPEN_STATUSES = ['active', 'closing'];
 const TERMINAL_ORDER_STATUSES = ['completed', 'cancelled', 'rejected'];
-// Orders that never needed paying, or were paid or refunded
 const SETTLED_PAYMENT_STATUSES = ['Paid', 'Refunded', 'Partially refunded'];
 
 function sessionError(message, statusCode, code, details) {
@@ -30,7 +31,6 @@ function sessionError(message, statusCode, code, details) {
   return err;
 }
 
-/** Thrown when a phone's participant credential no longer opens a session (closed or unknown). */
 export function sessionEndedError() {
   return sessionError(
     'Your table session has ended. Scan the table QR code again to start a new one.',
@@ -42,27 +42,72 @@ export function sessionEndedError() {
 export function participantLabel(session, participant) {
   if (!participant) return '';
   if (participant.displayName) return participant.displayName;
-  const index = (session.participants || []).findIndex(
-    (p) => p.participantId === participant.participantId
-  );
-  return `Guest ${index >= 0 ? index + 1 : (session.participants || []).length + 1}`;
+  const participants = session?.participants || [];
+  const index = participants.findIndex((p) => p.participantId === participant.participantId);
+  return `Guest ${index >= 0 ? index + 1 : participants.length + 1}`;
 }
 
-/** What a guest's phone may see about its session: no other guests' identities or orders. */
-export function formatSessionForGuest(session, participant = null) {
+export function partyDisplayName(party) {
+  if (!party) return '';
+  return party.name || `Bill ${party.partyNumber}`;
+}
+
+function normalizePartyName(raw) {
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/[^\p{L}\p{N} .'-]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 40);
+}
+
+function normalizePartyKind(raw) {
+  return raw === 'individual' ? 'individual' : 'group';
+}
+
+export function formatSessionForGuest(session, participant = null, explicitParty = null) {
+  const participants = session?.participants || [];
+  const party =
+    explicitParty ||
+    participant?.billingParty ||
+    (participant?.billingPartyId && Array.isArray(session?.billingParties)
+      ? session.billingParties.find((bp) => String(bp.id) === String(participant.billingPartyId))
+      : null);
+  const partyParticipants = party
+    ? participants.filter((p) => String(p.billingPartyId) === String(party.id))
+    : [];
   return {
     number: session.number,
     status: session.status,
     tableNumber: session.tableNumber,
     startedAt: session.startedAt,
-    participantCount: (session.participants || []).length,
+    participantCount: participants.length,
     ...(participant
       ? {
           participant: {
             participantId: participant.participantId,
             label: participantLabel(session, participant),
             displayName: participant.displayName || '',
+            billingPartyId: party ? String(party.id) : participant.billingPartyId || null,
             joinedAt: participant.joinedAt,
+          },
+        }
+      : {}),
+    ...(party
+      ? {
+          billingParty: {
+            id: String(party.id),
+            partyNumber: party.partyNumber,
+            name: partyDisplayName(party),
+            kind: party.kind || 'group',
+            joinCode: decryptBillingPartyCode(party),
+            paymentStatus: party.paymentStatus || 'unpaid',
+            isPaidLocked: Boolean(party.isPaidLocked),
+            paidAt: party.paidAt || null,
+            participantCount: partyParticipants.length,
+            participants: partyParticipants.map((p) => ({
+              label: participantLabel(session, p),
+            })),
           },
         }
       : {}),
@@ -71,16 +116,20 @@ export function formatSessionForGuest(session, participant = null) {
 
 export function formatSessionForStaff(session) {
   if (!session) return null;
+  const participants = session.participants || [];
+  const parties = session.billingParties || [];
   return {
-    sessionId: String(session._id),
+    sessionId: String(session.id || session._id),
     number: session.number,
     status: session.status,
     tableNumber: session.tableNumber,
     startedAt: session.startedAt,
     closeRequestedAt: session.closeRequestedAt || null,
-    participantCount: (session.participants || []).length,
-    participants: (session.participants || []).map((p) => ({
+    participantCount: participants.length,
+    billingPartyCount: parties.length,
+    participants: participants.map((p) => ({
       participantId: p.participantId,
+      billingPartyId: p.billingPartyId ? String(p.billingPartyId) : null,
       label: participantLabel(session, p),
       joinedAt: p.joinedAt,
     })),
@@ -90,7 +139,6 @@ export function formatSessionForStaff(session) {
 
 function normalizeDisplayName(raw) {
   if (typeof raw !== 'string') return '';
-  // Letters, numbers, spaces and simple punctuation only; it is shown to staff
   return raw
     .replace(/[^\p{L}\p{N} .'-]/gu, '')
     .replace(/\s+/g, ' ')
@@ -98,26 +146,128 @@ function normalizeDisplayName(raw) {
     .slice(0, 40);
 }
 
-export function findOpenSession({ cafeId, tableId }, dbSession = null) {
-  return TableSession.findOne({ cafeId, tableId, isOpen: true }).session(dbSession);
+export function findOpenSession({ cafeId, tableId }, tx = null) {
+  const client = tx || prisma;
+  return client.tableSession.findFirst({
+    where: { cafeId: String(cafeId), tableId: String(tableId), isOpen: true },
+    include: {
+      participants: { orderBy: { joinedAt: 'asc' } },
+      billingParties: { orderBy: { partyNumber: 'asc' } },
+    },
+  });
 }
 
-async function nextSessionNumber(cafeId) {
-  const counter = await Counter.findOneAndUpdate(
-    { cafeId, name: 'tableSession' },
-    { $inc: { seq: 1 } },
-    { new: true, upsert: true }
+export async function createBillingPartyRecord(
+  { cafeId, tableId, sessionId, kind = 'group', name = '' },
+  tx = null
+) {
+  const client = tx || prisma;
+  const cleanKind = normalizePartyKind(kind);
+  const cleanName = normalizePartyName(name);
+  const partyNumber = await getNextSequence(
+    String(cafeId),
+    `billingParty:${String(sessionId)}`,
+    client,
+    0
   );
-  return counter.seq;
+  const { codeHash, codeEncrypted } = generateBillingPartyCode({
+    cafeId,
+    tableId,
+    sessionId,
+  });
+  return client.billingParty.create({
+    data: {
+      cafeId: String(cafeId),
+      tableId: String(tableId),
+      tableSessionId: String(sessionId),
+      partyNumber,
+      name: cleanName || (cleanKind === 'individual' ? `Guest Bill ${partyNumber}` : `Bill ${partyNumber}`),
+      kind: cleanKind,
+      joinCodeHash: codeHash,
+      joinCodeEncrypted: codeEncrypted,
+    },
+  });
 }
 
 /**
- * Returns the table's open session, starting one if there is none. Safe under simultaneous
- * first scans: the unique partial index lets exactly one insert win, and the others read it.
+ * Makes payments, new orders and group switches on the same bill wait for each other. Call inside
+ * a transaction, before changing the bill's orders. Ids are sorted so two callers cannot deadlock.
  */
+export async function lockBillingParties(billingPartyIds, tx) {
+  const ids = [...new Set((billingPartyIds || []).filter(Boolean).map(String))].sort();
+  for (const id of ids) {
+    await tx.$queryRaw`SELECT id FROM billing_parties WHERE id = ${id}::uuid FOR NO KEY UPDATE`;
+  }
+}
+
+/**
+ * Recalculates a bill's payment status from its orders. `settledAsBill` is set when the whole bill
+ * was paid (not one order): only that locks the bill, and never while an order is still unpaid.
+ */
+export async function syncBillingPartyPaymentState(
+  billingPartyId,
+  tx = null,
+  { settledAsBill = false } = {}
+) {
+  if (!billingPartyId) return null;
+  const client = tx || prisma;
+  const partyId = String(billingPartyId);
+  const party = await client.billingParty.findUnique({ where: { id: partyId } });
+  if (!party) return null;
+
+  const orders = await client.order.findMany({
+    where: {
+      billingPartyId: partyId,
+      status: { notIn: ['cancelled', 'rejected'] },
+    },
+    select: {
+      id: true,
+      totalPaise: true,
+      paymentStatus: true,
+      paymentMethod: true,
+      status: true,
+    },
+  });
+
+  const billable = orders.filter(
+    (o) => o.paymentMethod === 'pay_at_counter' || SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus)
+  );
+  const totalPaise = billable.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+  const paidPaise = billable
+    .filter((o) => SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus))
+    .reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+  const allOrdersSettled =
+    billable.length > 0 &&
+    billable.every((o) => SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus)) &&
+    paidPaise >= totalPaise;
+
+  const shouldLockPaid = allOrdersSettled && (settledAsBill || party.isPaidLocked);
+  const nextStatus = allOrdersSettled
+    ? 'paid'
+    : paidPaise > 0
+      ? 'partial'
+      : 'unpaid';
+
+  return client.billingParty.update({
+    where: { id: partyId },
+    data: {
+      paymentStatus: nextStatus,
+      isPaidLocked: shouldLockPaid,
+      paidAt: allOrdersSettled ? party.paidAt || new Date() : null,
+    },
+  });
+}
+
+async function nextSessionNumber(cafeId, tx = null) {
+  return getNextSequence(cafeId, 'tableSession', tx, 0);
+}
+
 export async function getOrOpenSession({ cafe, table }) {
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const existing = await findOpenSession({ cafeId: cafe._id, tableId: table._id });
+    const existing = await findOpenSession({ cafeId, tableId });
     if (existing) {
       const idleFor = Date.now() - new Date(existing.lastActivityAt || existing.startedAt).getTime();
       const tableIsFree = !table.activeOrderId;
@@ -128,77 +278,259 @@ export async function getOrOpenSession({ cafe, table }) {
       return { session: existing, created: false };
     }
 
-    const number = await nextSessionNumber(cafe._id);
+    const number = await nextSessionNumber(cafeId);
     try {
       const now = new Date();
-      const created = await TableSession.create({
-        cafeId: cafe._id,
-        tableId: table._id,
-        tableNumber: table.number,
-        number,
-        status: 'active',
-        isOpen: true,
-        startedAt: now,
-        lastActivityAt: now,
+      const created = await prisma.tableSession.create({
+        data: {
+          cafeId,
+          tableId,
+          tableNumber: table.number,
+          number,
+          status: 'active',
+          isOpen: true,
+          startedAt: now,
+          lastActivityAt: now,
+        },
+        include: {
+          participants: { orderBy: { joinedAt: 'asc' } },
+          billingParties: { orderBy: { partyNumber: 'asc' } },
+        },
       });
-      emitTableSessionUpdated({ cafeId: cafe._id, tableId: table._id, session: created });
+      emitTableSessionUpdated({ cafeId, tableId, session: created });
       return { session: created, created: true };
     } catch (err) {
-      if (err?.code !== 11000) throw err;
-      // Another phone opened it a moment earlier: join that one
+      if (!isUniqueViolation(err)) throw err;
     }
   }
   throw sessionError('Could not open the table session. Please try again.', 503);
 }
 
-/** Finds the participant a raw credential belongs to in this table's open session, or nulls. */
 export async function resolveParticipant({ cafe, table, rawParticipantToken }) {
   const raw = typeof rawParticipantToken === 'string' ? rawParticipantToken.trim() : '';
   if (!/^[a-f0-9]{64}$/.test(raw)) return { session: null, participant: null };
-  const tokenHash = TableSession.hashParticipantToken(raw);
-  const session = await TableSession.findOne({
-    cafeId: cafe._id,
-    tableId: table._id,
-    isOpen: true,
-    'participants.tokenHash': tokenHash,
-  }).select('+participants.tokenHash');
-  if (!session) return { session: null, participant: null };
-  const participant = session.participants.find((p) => p.tokenHash === tokenHash) || null;
+  const tokenHash = hashParticipantToken(raw);
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+
+  const participantRow = await prisma.tableSessionParticipant.findFirst({
+    where: {
+      cafeId,
+      tokenHash,
+      session: {
+        cafeId,
+        tableId,
+        isOpen: true,
+      },
+    },
+    include: {
+      billingParty: true,
+      session: {
+        include: {
+          participants: { orderBy: { joinedAt: 'asc' } },
+          billingParties: { orderBy: { partyNumber: 'asc' } },
+        },
+      },
+    },
+  });
+
+  if (!participantRow?.session) return { session: null, participant: null };
+  const session = participantRow.session;
+  const participant =
+    session.participants.find((p) => p.participantId === participantRow.participantId) || null;
+  if (participant) {
+    participant.billingParty = participantRow.billingParty || null;
+  }
   return { session, participant };
 }
 
-/**
- * POST /api/public/:cafeSlug/table-session/join
- * A phone that scanned the table QR joins the open session (starting it if needed). A phone that
- * already belongs to the session gets the same identity back; a credential from an earlier,
- * closed session never reaches the new one: that phone joins as a new participant instead.
- */
-export async function joinTableSession({ cafe, table, rawParticipantToken, displayName }) {
+async function cleanupUnusedParty(partyId, tx) {
+  if (!partyId) return;
+  const [remainingMembers, remainingOrders] = await Promise.all([
+    tx.tableSessionParticipant.count({ where: { billingPartyId: String(partyId) } }),
+    tx.order.count({ where: { billingPartyId: String(partyId) } }),
+  ]);
+  if (remainingMembers === 0 && remainingOrders === 0) {
+    await tx.billingParty.deleteMany({ where: { id: String(partyId) } });
+  }
+}
+
+/** Takes a guest's own unpaid orders along when they switch bills, so nobody else is left with them. */
+async function moveUnpaidOrders({ sessionId, participantId, fromPartyId, toParty }, tx) {
+  const unpaid = await tx.order.findMany({
+    where: {
+      tableSessionId: String(sessionId),
+      participantId,
+      billingPartyId: String(fromPartyId),
+      paymentStatus: { notIn: SETTLED_PAYMENT_STATUSES },
+      status: { notIn: ['cancelled', 'rejected'] },
+    },
+    select: { id: true, upi: true },
+  });
+  if (unpaid.some((o) => o.upi?.status === 'claimed')) {
+    throw sessionError(
+      'Staff are still checking your UPI payment. You can switch bills once it is confirmed.',
+      409,
+      'UPI_CHECK_PENDING'
+    );
+  }
+  if (unpaid.length === 0) return;
+  await tx.order.updateMany({
+    where: { id: { in: unpaid.map((o) => o.id) } },
+    data: { billingPartyId: String(toParty.id), billingPartyLabel: partyDisplayName(toParty) },
+  });
+}
+
+function assertPartyOpen(party) {
+  if (party.isPaidLocked) {
+    throw sessionError(
+      'This group bill has already been paid. Start a new bill instead.',
+      409,
+      'BILLING_PARTY_PAID'
+    );
+  }
+}
+
+async function findPartyByJoinCode({ cafeId, sessionId, joinCode }, tx) {
+  const normalized = normalizeJoinCode(joinCode);
+  if (!normalized) {
+    throw sessionError('Enter a valid group joining code (6–12 characters).', 400, 'INVALID_JOIN_CODE');
+  }
+  const codeHash = hashJoinCode({ cafeId, sessionId, joinCode: normalized });
+  const party = await tx.billingParty.findFirst({
+    where: { tableSessionId: String(sessionId), joinCodeHash: codeHash },
+  });
+  if (!party) {
+    throw sessionError('Group joining code was not found for this table.', 404, 'INVALID_JOIN_CODE');
+  }
+  assertPartyOpen(party);
+  return party;
+}
+
+export async function joinTableSession({
+  cafe,
+  table,
+  rawParticipantToken,
+  displayName,
+  mode = '',
+  joinCode = '',
+  partyName = '',
+  kind = 'group',
+}) {
   const name = normalizeDisplayName(displayName);
+  const cleanJoinCode = typeof joinCode === 'string' ? joinCode.trim() : '';
+  const wantNewBill = mode === 'new_bill';
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
 
   const known = await resolveParticipant({ cafe, table, rawParticipantToken });
   if (known.session && known.participant) {
-    const $set = {
-      'participants.$.lastSeenAt': new Date(),
-      lastActivityAt: new Date(),
-      ...(name ? { 'participants.$.displayName': name } : {}),
-    };
-    const updated = await TableSession.findOneAndUpdate(
-      {
-        _id: known.session._id,
-        isOpen: true,
-        'participants.participantId': known.participant.participantId,
-      },
-      { $set },
-      { new: true }
-    );
+    const now = new Date();
+    const switchingParty = Boolean(cleanJoinCode || wantNewBill);
+    if (switchingParty && known.session.status !== 'active') {
+      throw sessionError(
+        'Staff are closing this table. Please ask them if you would like to order.',
+        409,
+        'TABLE_SESSION_CLOSING'
+      );
+    }
+
+    const updated = await withTransaction(async (tx) => {
+      const open = await tx.tableSession.findFirst({
+        where: { id: known.session.id, isOpen: true },
+        select: { id: true, status: true },
+      });
+      if (!open) return null;
+
+      let targetPartyId = known.participant.billingPartyId || null;
+      const previousPartyId = targetPartyId;
+      let targetParty = null;
+
+      if (cleanJoinCode) {
+        const found = await findPartyByJoinCode(
+          { cafeId, sessionId: open.id, joinCode: cleanJoinCode },
+          tx
+        );
+        targetParty = found;
+        targetPartyId = found.id;
+      } else if (wantNewBill || !targetPartyId) {
+        const createdParty = await createBillingPartyRecord(
+          {
+            cafeId,
+            tableId,
+            sessionId: open.id,
+            kind,
+            name: partyName || name,
+          },
+          tx
+        );
+        targetParty = createdParty;
+        targetPartyId = createdParty.id;
+      }
+
+      const movingBill =
+        previousPartyId && targetParty && String(previousPartyId) !== String(targetPartyId);
+      if (movingBill) {
+        await lockBillingParties([previousPartyId, targetPartyId], tx);
+        // The other bill may have been paid while this phone waited for the lock
+        const current = await tx.billingParty.findUnique({ where: { id: String(targetPartyId) } });
+        if (!current) throw sessionError('That bill is no longer open. Please try again.', 409);
+        assertPartyOpen(current);
+        await moveUnpaidOrders(
+          {
+            sessionId: open.id,
+            participantId: known.participant.participantId,
+            fromPartyId: previousPartyId,
+            toParty: current,
+          },
+          tx
+        );
+      }
+
+      await tx.tableSessionParticipant.update({
+        where: {
+          sessionId_participantId: {
+            sessionId: known.session.id,
+            participantId: known.participant.participantId,
+          },
+        },
+        data: {
+          lastSeenAt: now,
+          ...(name ? { displayName: name } : {}),
+          ...(targetPartyId ? { billingPartyId: targetPartyId } : {}),
+        },
+      });
+
+      if (movingBill) {
+        await syncBillingPartyPaymentState(previousPartyId, tx);
+        await syncBillingPartyPaymentState(targetPartyId, tx);
+        await cleanupUnusedParty(previousPartyId, tx);
+      }
+
+      return tx.tableSession.update({
+        where: { id: known.session.id },
+        data: { lastActivityAt: now },
+        include: {
+          participants: { orderBy: { joinedAt: 'asc' } },
+          billingParties: { orderBy: { partyNumber: 'asc' } },
+        },
+      });
+    });
+
     if (updated) {
       const participant = updated.participants.find(
         (p) => p.participantId === known.participant.participantId
       );
+      const billingParty = updated.billingParties.find(
+        (bp) => String(bp.id) === String(participant?.billingPartyId)
+      );
+      if (switchingParty) {
+        emitTableSessionUpdated({ cafeId, tableId, session: updated });
+      }
       return {
         session: updated,
         participant,
+        billingParty,
         participantToken: null,
         rejoined: true,
       };
@@ -215,66 +547,80 @@ export async function joinTableSession({ cafe, table, rawParticipantToken, displ
       );
     }
 
-    const credential = TableSession.generateParticipantCredential();
+    const credential = generateParticipantCredential();
     const now = new Date();
-    const updated = await TableSession.findOneAndUpdate(
-      {
-        _id: session._id,
-        isOpen: true,
-        status: 'active',
-        [`participants.${MAX_SESSION_PARTICIPANTS - 1}`]: { $exists: false },
-      },
-      {
-        $push: {
-          participants: {
-            participantId: credential.participantId,
-            tokenHash: credential.tokenHash,
-            displayName: name,
-            joinedAt: now,
-            lastSeenAt: now,
-          },
-        },
-        $set: { lastActivityAt: now },
-      },
-      { new: true }
-    );
 
-    if (updated) {
-      const participant = updated.participants.find(
-        (p) => p.participantId === credential.participantId
-      );
-      emitTableParticipantJoined({
-        cafeId: cafe._id,
-        tableId: table._id,
-        session: updated,
-        participant,
+    const outcome = await withTransaction(async (tx) => {
+      const current = await tx.tableSession.findFirst({
+        where: { id: session.id, isOpen: true, status: 'active' },
+        include: { participants: { orderBy: { joinedAt: 'asc' } } },
       });
-      return {
-        session: updated,
-        participant,
-        participantToken: credential.rawToken,
-        rejoined: false,
-      };
-    }
+      if (!current) return { retry: true };
+      if (current.participants.length >= MAX_SESSION_PARTICIPANTS) {
+        return { full: true };
+      }
 
-    const current = await TableSession.findById(session._id).lean();
-    if (current?.isOpen && current.status === 'active') {
+      const party = cleanJoinCode
+        ? await findPartyByJoinCode({ cafeId, sessionId: current.id, joinCode: cleanJoinCode }, tx)
+        : await createBillingPartyRecord(
+            { cafeId, tableId, sessionId: current.id, kind, name: partyName || name },
+            tx
+          );
+
+      await tx.tableSessionParticipant.create({
+        data: {
+          sessionId: current.id,
+          cafeId,
+          billingPartyId: party.id,
+          participantId: credential.participantId,
+          tokenHash: credential.tokenHash,
+          displayName: name,
+          joinedAt: now,
+          lastSeenAt: now,
+        },
+      });
+
+      const updated = await tx.tableSession.update({
+        where: { id: current.id },
+        data: { lastActivityAt: now },
+        include: {
+          participants: { orderBy: { joinedAt: 'asc' } },
+          billingParties: { orderBy: { partyNumber: 'asc' } },
+        },
+      });
+      return { updated, party };
+    });
+
+    if (outcome.full) {
       throw sessionError(
         'This table already has the most phones that can join. Please ask a staff member.',
         409,
         'TABLE_SESSION_FULL'
       );
     }
-    // Closed or closing in the meantime: try again against the table's current session
+    if (outcome.updated) {
+      const participant = outcome.updated.participants.find(
+        (p) => p.participantId === credential.participantId
+      );
+      emitTableParticipantJoined({
+        cafeId,
+        tableId,
+        session: outcome.updated,
+        participant,
+      });
+      emitTableSessionUpdated({ cafeId, tableId, session: outcome.updated });
+      return {
+        session: outcome.updated,
+        participant,
+        billingParty: outcome.party,
+        participantToken: credential.rawToken,
+        rejoined: false,
+      };
+    }
   }
   throw sessionError('Could not join the table session. Please try again.', 503);
 }
 
-/**
- * Which session (and guest) a new order belongs to. With a participant credential the order
- * goes to that guest's session, which must still be open; without one (older app versions) it
- * goes to the table's open session with no guest attached.
- */
 export async function resolveOrderSession({ cafe, table, rawParticipantToken }) {
   const hasToken = typeof rawParticipantToken === 'string' && rawParticipantToken.trim() !== '';
   if (hasToken) {
@@ -287,10 +633,33 @@ export async function resolveOrderSession({ cafe, table, rawParticipantToken }) 
         'TABLE_SESSION_CLOSING'
       );
     }
+    let party = participant.billingParty;
+    if (!party) {
+      party = await createBillingPartyRecord({
+        cafeId: cafe.id || cafe._id,
+        tableId: table.id || table._id,
+        sessionId: session.id,
+        kind: 'group',
+        name: participantLabel(session, participant),
+      });
+      await prisma.tableSessionParticipant.update({
+        where: { id: participant.id },
+        data: { billingPartyId: party.id },
+      });
+    }
+    if (party.isPaidLocked) {
+      throw sessionError(
+        'This bill has already been paid. Start a new bill to place another order.',
+        409,
+        'BILLING_PARTY_PAID'
+      );
+    }
     return {
       session,
       participantId: participant.participantId,
       participantLabel: participantLabel(session, participant),
+      billingPartyId: String(party.id),
+      billingPartyLabel: partyDisplayName(party),
     };
   }
 
@@ -302,20 +671,22 @@ export async function resolveOrderSession({ cafe, table, rawParticipantToken }) 
       'TABLE_SESSION_CLOSING'
     );
   }
-  return { session, participantId: null, participantLabel: '' };
+  return {
+    session,
+    participantId: null,
+    participantLabel: '',
+    billingPartyId: null,
+    billingPartyLabel: '',
+  };
 }
 
-/**
- * Counts an order against its session inside the order's transaction. Fails if the session
- * closed in the meantime, so no order is ever attached to a closed session.
- */
-export async function recordSessionOrder(sessionId, dbSession) {
-  const result = await TableSession.updateOne(
-    { _id: sessionId, isOpen: true, status: 'active' },
-    { $inc: { orderCount: 1 }, $set: { lastActivityAt: new Date() } },
-    { session: dbSession }
-  );
-  if (result.matchedCount === 0) {
+export async function recordSessionOrder(sessionId, tx) {
+  const client = tx || prisma;
+  const result = await client.tableSession.updateMany({
+    where: { id: String(sessionId), isOpen: true, status: 'active' },
+    data: { orderCount: { increment: 1 }, lastActivityAt: new Date() },
+  });
+  if (result.count === 0) {
     throw sessionError(
       'This table session just closed. Scan the table QR code again to order.',
       409,
@@ -324,54 +695,79 @@ export async function recordSessionOrder(sessionId, dbSession) {
   }
 }
 
-/** Closes one session record (atomically, once) and tells staff and the guests' phones. */
-async function closeSessionRecord(session, { reason, user = null, overrideReason = '' }, dbSession = null) {
-  const closed = await TableSession.findOneAndUpdate(
-    { _id: session._id, isOpen: true },
-    {
-      $set: {
+async function closeSessionRecord(session, { reason, user = null, overrideReason = '' }, tx = null) {
+  const sid = String(session.id || session._id);
+  const closed = await withTransaction(async (innerTx) => {
+    const claimed = await innerTx.tableSession.updateMany({
+      where: { id: sid, isOpen: true },
+      data: {
         status: 'closed',
+        isOpen: null,
         closedAt: new Date(),
         closeReason: reason,
         overrideReason: overrideReason || '',
         closedBy: {
-          userId: user?._id || null,
+          userId: user?.id || user?._id ? String(user.id || user._id) : null,
           name: user?.name || '',
           role: user?.role || '',
         },
       },
-      $unset: { isOpen: 1 },
-    },
-    { new: true, ...(dbSession ? { session: dbSession } : {}) }
-  );
+    });
+    if (claimed.count !== 1) return null;
+    return innerTx.tableSession.findUnique({
+      where: { id: sid },
+      include: {
+        participants: { orderBy: { joinedAt: 'asc' } },
+        billingParties: { orderBy: { partyNumber: 'asc' } },
+      },
+    });
+  }, tx);
+
   if (closed) {
     emitTableSessionClosed({ cafeId: closed.cafeId, tableId: closed.tableId, session: closed });
   }
   return closed;
 }
 
-/**
- * Closes the table's open session, if any, after the caller has already handled its orders:
- * staff cleared the table, the last order was completed, or the table was freed by hand.
- */
-export async function closeOpenSessionForTable({ cafeId, tableId, reason, user = null }, dbSession = null) {
-  const session = await findOpenSession({ cafeId, tableId }, dbSession);
+export async function closeOpenSessionForTable({ cafeId, tableId, reason, user = null }, tx = null) {
+  const session = await findOpenSession({ cafeId, tableId }, tx);
   if (!session) return null;
-  return closeSessionRecord(session, { reason, user }, dbSession);
+  return closeSessionRecord(session, { reason, user }, tx);
 }
 
-/** Everything that keeps a session from closing normally. Empty when it can close. */
 export async function findCloseBlockers(session) {
-  const orders = await Order.find({ cafeId: session.cafeId, tableSessionId: session._id })
-    .select('orderNumber status paymentMethod paymentStatus totalPaise participantLabel upi')
-    .lean();
+  const sessionId = String(session.id || session._id);
+  const [orders, parties] = await Promise.all([
+    prisma.order.findMany({
+      where: { cafeId: session.cafeId, tableSessionId: sessionId },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        totalPaise: true,
+        participantLabel: true,
+        billingPartyId: true,
+        billingPartyLabel: true,
+        upi: true,
+      },
+    }),
+    prisma.billingParty.findMany({
+      where: { tableSessionId: sessionId },
+      select: { id: true, partyNumber: true, name: true },
+    }),
+  ]);
+  const partyMap = new Map(parties.map((p) => [String(p.id), partyDisplayName(p)]));
 
   const blockers = [];
   for (const order of orders) {
     const unpaidOnline =
       order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid' && order.status === 'new';
-    // An online order nobody paid for never reached the kitchen and expires by itself
     if (unpaidOnline) continue;
+
+    const pId = order.billingPartyId ? String(order.billingPartyId) : null;
+    const pLabel = (pId && partyMap.get(pId)) || order.billingPartyLabel || '';
 
     if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
       blockers.push({
@@ -379,7 +775,9 @@ export async function findCloseBlockers(session) {
         orderNumber: order.orderNumber,
         status: order.status,
         participantLabel: order.participantLabel || '',
-        message: `Order #${order.orderNumber} is still ${order.status}.`,
+        billingPartyId: pId,
+        billingPartyLabel: pLabel,
+        message: `Order #${order.orderNumber}${pLabel ? ` (${pLabel})` : ''} is still ${order.status}.`,
       });
       continue;
     }
@@ -389,25 +787,36 @@ export async function findCloseBlockers(session) {
         type: 'payment_pending',
         orderNumber: order.orderNumber,
         participantLabel: order.participantLabel || '',
+        billingPartyId: pId,
+        billingPartyLabel: pLabel,
         amountPaise: order.totalPaise,
-        message: `Order #${order.orderNumber} is not paid yet.`,
+        message: `Order #${order.orderNumber}${pLabel ? ` (${pLabel})` : ''} is not paid yet.`,
       });
     }
   }
 
-  const [openUpiClaims, openRequests] = await Promise.all([
-    UpiPayment.countDocuments({
-      cafeId: session.cafeId,
-      status: 'claimed',
-      orderIds: { $in: orders.map((o) => o._id) },
-    }),
-    AssistanceRequest.countDocuments({
-      cafeId: session.cafeId,
-      tableId: session.tableId,
-      status: { $in: ['pending', 'acknowledged'] },
-      createdAt: { $gte: session.startedAt },
+  const orderIdSet = new Set(orders.map((o) => String(o.id)));
+  const [claimedUpiList, openRequests] = await Promise.all([
+    orderIdSet.size > 0
+      ? prisma.upiPayment.findMany({
+          where: { cafeId: session.cafeId, status: 'claimed' },
+          select: { id: true, orderIds: true },
+        })
+      : Promise.resolve([]),
+    prisma.assistanceRequest.count({
+      where: {
+        cafeId: session.cafeId,
+        tableId: session.tableId,
+        status: { in: ['pending', 'acknowledged'] },
+        createdAt: { gte: session.startedAt },
+      },
     }),
   ]);
+
+  const openUpiClaims = claimedUpiList.filter(
+    (u) => Array.isArray(u.orderIds) && u.orderIds.some((oid) => orderIdSet.has(String(oid)))
+  ).length;
+
   if (openUpiClaims > 0) {
     blockers.push({
       type: 'upi_unchecked',
@@ -426,76 +835,340 @@ export async function findCloseBlockers(session) {
 }
 
 async function loadStaffTable({ cafeId, user, tableId }) {
-  if (!mongoose.Types.ObjectId.isValid(String(tableId || ''))) {
+  if (!isValidId(String(tableId || ''))) {
     throw sessionError('Invalid table ID.', 400);
   }
-  const table = await Table.findOne({ _id: tableId, cafeId });
+  const table = await prisma.table.findFirst({
+    where: { id: String(tableId).trim(), cafeId: String(cafeId) },
+  });
   if (!table) throw sessionError('Table not found.', 404);
-  // Imported lazily: waiterService depends on modules that import this one
   const { assertTableInScope, getWaiterTableIds } = await import('./waiterService.js');
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), table._id);
+  assertTableInScope(await getWaiterTableIds({ cafeId, user }), table.id);
   return table;
 }
 
 async function auditSession({ cafeId, cafeName, user, table, action, reason = '', newStatus = '' }) {
-  await SecurityEvent.create({
-    event: 'table_session',
-    userId: user?._id || null,
-    userName: user?.name || 'Staff',
-    cafeId,
-    workspaceName: cafeName || 'Cafe workspace',
-    occurredAt: new Date(),
-    action,
-    tableNumber: table.number,
-    newStatus,
-    reason: String(reason || '').slice(0, 300),
+  await prisma.securityEvent.create({
+    data: {
+      event: 'table_session',
+      userId: user?.id || user?._id || null,
+      userName: user?.name || 'Staff',
+      cafeId: String(cafeId),
+      workspaceName: cafeName || 'Cafe workspace',
+      occurredAt: new Date(),
+      action,
+      tableNumber: table.number,
+      newStatus,
+      reason: String(reason || '').slice(0, 300),
+    },
   });
 }
 
-/**
- * GET /api/waiter/tables/:tableId/session
- * The table's open session with every order in it, which guest placed each, and the money.
- */
+function formatStaffOrderItem(o) {
+  return {
+    orderNumber: o.orderNumber,
+    status: o.status,
+    paymentMethod: o.paymentMethod,
+    paymentStatus: o.paymentStatus,
+    upiStatus: o.upi?.status || 'none',
+    subtotalPaise: o.subtotalPaise || 0,
+    discountPaise: (o.discountPaise || 0) + (o.loyaltyDiscountPaise || 0),
+    taxPaise: o.taxPaise || 0,
+    totalPaise: o.totalPaise,
+    participantId: o.participantId || null,
+    participantLabel: o.participantLabel || '',
+    billingPartyId: o.billingPartyId ? String(o.billingPartyId) : null,
+    billingPartyLabel: o.billingPartyLabel || '',
+    customerName: o.customerDetails?.name || o.participantLabel || 'Guest',
+    createdAt: o.createdAt,
+    items: (o.items || []).map((i) => {
+      const qty = Math.max(1, Number(i.quantity || 1));
+      const unitPricePaise = Number.isInteger(i.unitPricePaise)
+        ? i.unitPricePaise
+        : Math.round((i.lineTotalPaise || 0) / qty);
+      return {
+        name: i.nameSnapshot,
+        quantity: i.quantity,
+        unitPricePaise,
+        lineTotalPaise: i.lineTotalPaise || 0,
+        selectedAddOns: (i.selectedAddOns || []).map((a) => ({ label: a.label })),
+      };
+    }),
+  };
+}
+
+/** What staff see: a bill with money still due is never shown as paid. */
+export function partyPaymentStatus(party, summary) {
+  return party.isPaidLocked && summary.totals.outstandingPaise === 0 ? 'paid' : summary.paymentStatus;
+}
+
+function buildStaffBillingParties(session, visibleOrders) {
+  const parties = session.billingParties || [];
+  const participants = session.participants || [];
+  const result = parties.map((party) => {
+    const pid = String(party.id);
+    const partyParticipants = participants
+      .filter((p) => String(p.billingPartyId) === pid)
+      .map((p) => ({
+        participantId: p.participantId,
+        label: participantLabel(session, p),
+        joinedAt: p.joinedAt,
+      }));
+    const partyOrders = visibleOrders.filter((o) => String(o.billingPartyId) === pid);
+    const summary = summarizeSessionOrders(partyOrders);
+    const activeCounted = partyOrders.filter((o) => !['cancelled', 'rejected'].includes(o.status));
+    const sumField = (f) => activeCounted.reduce((sum, o) => sum + (o[f] || 0), 0);
+
+    return {
+      id: pid,
+      partyNumber: party.partyNumber,
+      name: partyDisplayName(party),
+      kind: party.kind || 'group',
+      joinCode: decryptBillingPartyCode(party),
+      paymentStatus: partyPaymentStatus(party, summary),
+      isPaidLocked: Boolean(party.isPaidLocked),
+      paidAt: party.paidAt || null,
+      participantCount: partyParticipants.length,
+      participants: partyParticipants,
+      orderCount: partyOrders.length,
+      orders: partyOrders.map(formatStaffOrderItem),
+      totals: {
+        subtotalPaise: sumField('subtotalPaise'),
+        discountPaise: sumField('discountPaise') + sumField('loyaltyDiscountPaise'),
+        taxPaise: sumField('taxPaise'),
+        ...summary.totals,
+      },
+      counts: summary.counts,
+    };
+  });
+
+  // Include any legacy/unassigned orders (if placed without a participant token)
+  const unassigned = visibleOrders.filter((o) => !o.billingPartyId);
+  if (unassigned.length > 0) {
+    const summary = summarizeSessionOrders(unassigned);
+    result.push({
+      id: 'unassigned',
+      partyNumber: 0,
+      name: 'Table orders',
+      kind: 'group',
+      joinCode: '',
+      paymentStatus: summary.paymentStatus,
+      isPaidLocked: false,
+      paidAt: null,
+      participantCount: 0,
+      participants: [],
+      orderCount: unassigned.length,
+      orders: unassigned.map(formatStaffOrderItem),
+      totals: {
+        subtotalPaise: unassigned.reduce((s, o) => s + (o.subtotalPaise || 0), 0),
+        discountPaise: unassigned.reduce(
+          (s, o) => s + (o.discountPaise || 0) + (o.loyaltyDiscountPaise || 0),
+          0
+        ),
+        taxPaise: unassigned.reduce((s, o) => s + (o.taxPaise || 0), 0),
+        ...summary.totals,
+      },
+      counts: summary.counts,
+    });
+  }
+  return result;
+}
+
 export async function getStaffTableSession({ cafeId, user, tableId }) {
   const table = await loadStaffTable({ cafeId, user, tableId });
-  const session = await findOpenSession({ cafeId, tableId: table._id });
-  if (!session) return { table: { tableId: String(table._id), number: table.number }, session: null };
+  const session = await findOpenSession({ cafeId, tableId: table.id });
+  if (!session) return { table: { tableId: String(table.id), number: table.number }, session: null };
 
-  const orders = await Order.find({ cafeId, tableSessionId: session._id })
-    .sort({ createdAt: 1 })
-    .select(
-      'orderNumber status paymentMethod paymentStatus totalPaise participantId participantLabel items createdAt upi'
-    )
-    .lean();
-  // Unpaid online orders never reached the kitchen, so staff do not see them
+  const orders = await prisma.order.findMany({
+    where: { cafeId: String(cafeId), tableSessionId: session.id },
+    orderBy: { createdAt: 'asc' },
+    select: {
+      id: true,
+      orderNumber: true,
+      status: true,
+      paymentMethod: true,
+      paymentStatus: true,
+      subtotalPaise: true,
+      discountPaise: true,
+      loyaltyDiscountPaise: true,
+      taxPaise: true,
+      totalPaise: true,
+      customerDetails: true,
+      participantId: true,
+      participantLabel: true,
+      billingPartyId: true,
+      billingPartyLabel: true,
+      items: true,
+      createdAt: true,
+      upi: true,
+    },
+  });
+
   const visible = orders.filter(
     (o) => o.paymentMethod === 'pay_at_counter' || SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus)
   );
   const blockers = await findCloseBlockers(session);
+  const billingParties = buildStaffBillingParties(session, visible);
   return {
-    table: { tableId: String(table._id), number: table.number },
+    table: { tableId: String(table.id), number: table.number },
     session: {
       ...formatSessionForStaff(session),
       ...summarizeSessionOrders(visible),
-      orders: visible.map((o) => ({
-        orderNumber: o.orderNumber,
-        status: o.status,
-        paymentMethod: o.paymentMethod,
-        paymentStatus: o.paymentStatus,
-        upiStatus: o.upi?.status || 'none',
-        totalPaise: o.totalPaise,
-        participantId: o.participantId || null,
-        participantLabel: o.participantLabel || '',
-        createdAt: o.createdAt,
-        items: (o.items || []).map((i) => ({ name: i.nameSnapshot, quantity: i.quantity })),
-      })),
+      billingParties,
+      orders: visible.map(formatStaffOrderItem),
       canClose: blockers.length === 0,
       blockers,
     },
   };
 }
 
-/** Counts and money for a session's orders (cancelled and rejected orders do not count). */
+export async function getStaffBillingPartyBill({ cafeId, user, tableId, partyId }) {
+  const table = await loadStaffTable({ cafeId, user, tableId });
+  const session = await findOpenSession({ cafeId, tableId: table.id });
+  if (!session) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
+  if (!isValidId(String(partyId || ''))) {
+    throw sessionError('Invalid billing party ID.', 400);
+  }
+  const party = (session.billingParties || []).find((bp) => String(bp.id) === String(partyId).trim());
+  if (!party) throw sessionError('Billing group not found in this table session.', 404);
+
+  const [cafe, orders] = await Promise.all([
+    prisma.cafe.findUnique({
+      where: { id: String(cafeId) },
+      select: { name: true, address: true, location: true, phone: true, gstin: true, taxRateBps: true },
+    }),
+    prisma.order.findMany({
+      where: {
+        cafeId: String(cafeId),
+        tableSessionId: session.id,
+        billingPartyId: party.id,
+        status: { notIn: ['cancelled', 'rejected'] },
+        OR: [
+          { paymentMethod: 'pay_at_counter' },
+          { paymentStatus: { in: SETTLED_PAYMENT_STATUSES } },
+        ],
+      },
+      orderBy: [{ createdAt: 'asc' }, { orderNumber: 'asc' }],
+    }),
+  ]);
+  const summary = summarizeSessionOrders(orders);
+  const sum = (field) => orders.reduce((t, o) => t + (o[field] || 0), 0);
+
+  return {
+    bill: {
+      tableNumber: table.number,
+      billingPartyId: String(party.id),
+      billingPartyName: partyDisplayName(party),
+      joinCode: decryptBillingPartyCode(party),
+      paymentStatus: partyPaymentStatus(party, summary),
+      isPaidLocked: Boolean(party.isPaidLocked),
+      cafeName: cafe?.name || '',
+      cafeAddress: cafe?.address || cafe?.location || '',
+      cafePhone: cafe?.phone || '',
+      cafeGstin: cafe?.gstin || '',
+      taxRateBps: Number.isInteger(cafe?.taxRateBps) ? cafe.taxRateBps : 0,
+      orders: orders.map(formatStaffOrderItem),
+      subtotalPaise: sum('subtotalPaise'),
+      discountPaise: sum('discountPaise') + sum('loyaltyDiscountPaise'),
+      taxPaise: sum('taxPaise'),
+      totalPaise: sum('totalPaise'),
+      paidPaise: summary.totals.paidPaise,
+      outstandingPaise: summary.totals.outstandingPaise,
+    },
+  };
+}
+
+export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, partyId }) {
+  const table = await loadStaffTable({ cafeId, user, tableId });
+  const session = await findOpenSession({ cafeId, tableId: table.id });
+  if (!session) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
+  if (!isValidId(String(partyId || ''))) {
+    throw sessionError('Invalid billing party ID.', 400);
+  }
+  const party = (session.billingParties || []).find((bp) => String(bp.id) === String(partyId).trim());
+  if (!party) throw sessionError('Billing group not found in this table session.', 404);
+
+  const cid = String(cafeId);
+  const now = new Date();
+  const updatedOrders = [];
+  let releasedTable = null;
+  const { releaseTableForPaidOrders } = await import('./orderService.js');
+  const { afterOrderStatusChange } = await import('./orderSideEffectsService.js');
+
+  await withTransaction(async (tx) => {
+    await lockBillingParties([party.id], tx);
+    const unpaid = await tx.order.findMany({
+      where: {
+        cafeId: cid,
+        tableSessionId: session.id,
+        billingPartyId: party.id,
+        paymentMethod: 'pay_at_counter',
+        paymentStatus: 'Pending',
+        status: { notIn: ['cancelled', 'rejected'] },
+      },
+    });
+    if (unpaid.length === 0) {
+      throw sessionError('There is nothing left to collect on this bill.', 409, 'NOTHING_TO_COLLECT');
+    }
+    if (unpaid.some((o) => o.upi?.status === 'claimed')) {
+      throw sessionError(
+        'This guest says they paid by UPI. Confirm or reject that payment first.',
+        409,
+        'UPI_CHECK_PENDING'
+      );
+    }
+    for (const ord of unpaid) {
+      const nextStatus = ord.status === 'served' ? 'completed' : ord.status;
+      const updated = await tx.order.update({
+        where: { id: ord.id },
+        data: {
+          paymentStatus: 'Paid',
+          paidAt: now,
+          ...(nextStatus === 'completed'
+            ? {
+                status: 'completed',
+                completedAt: now,
+                timestampsByStatus: { ...(ord.timestampsByStatus || {}), completedAt: now.toISOString() },
+              }
+            : {}),
+        },
+      });
+      updatedOrders.push(updated);
+    }
+    await syncBillingPartyPaymentState(party.id, tx, { settledAsBill: true });
+    releasedTable = await releaseTableForPaidOrders(updatedOrders, tx);
+  });
+
+  const { emitPaymentCaptured, emitOrderStatusUpdated } = await import('../socket/socketEvents.js');
+  for (const ord of updatedOrders) {
+    emitPaymentCaptured({
+      cafeId: cid,
+      order: ord,
+      payment: { amountPaise: ord.totalPaise, currency: 'INR', capturedAt: now },
+    });
+    if (ord.status === 'completed') {
+      emitOrderStatusUpdated({ cafeId: cid, order: ord, previousStatus: 'served' });
+      await afterOrderStatusChange({ order: ord });
+    }
+  }
+  if (releasedTable) emitTableStatusUpdated({ cafeId: cid, table: releasedTable });
+  const refreshed = await findOpenSession({ cafeId: cid, tableId: table.id });
+  if (refreshed) {
+    emitTableSessionUpdated({ cafeId: cid, tableId: table.id, session: refreshed });
+  }
+  await auditSession({
+    cafeId: cid,
+    cafeName,
+    user,
+    table,
+    action: 'table.party.paid',
+    newStatus: 'paid',
+    reason: `Settled ${partyDisplayName(party)} (${updatedOrders.length} orders)`,
+  });
+
+  return getStaffTableSession({ cafeId: cid, user, tableId: table.id });
+}
+
 export function summarizeSessionOrders(orders = []) {
   const counted = orders.filter((o) => !['cancelled', 'rejected'].includes(o.status));
   const totalPaise = counted.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
@@ -521,33 +1194,37 @@ export function summarizeSessionOrders(orders = []) {
   };
 }
 
-/** Frees the table once no open order holds it, so the next guests start fresh. */
 async function freeTableIfIdle({ cafeId, table }) {
-  const openOrder = await Order.exists({
-    cafeId,
-    tableId: table._id,
-    status: { $nin: TERMINAL_ORDER_STATUSES },
-    $or: [{ paymentMethod: 'pay_at_counter' }, { paymentStatus: 'Paid' }],
+  const openOrder = await prisma.order.findFirst({
+    where: {
+      cafeId: String(cafeId),
+      tableId: table.id,
+      OR: [
+        {
+          status: { notIn: TERMINAL_ORDER_STATUSES },
+          OR: [{ paymentMethod: 'pay_at_counter' }, { paymentStatus: 'Paid' }],
+        },
+        {
+          paymentMethod: 'pay_at_counter',
+          paymentStatus: 'Pending',
+          status: { notIn: ['cancelled', 'rejected'] },
+        },
+      ],
+    },
+    select: { id: true },
   });
   if (openOrder) return null;
-  const freed = await Table.findOneAndUpdate(
-    { _id: table._id, cafeId },
-    { $set: { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() } },
-    { new: true }
-  );
+  const freed = await prisma.table.update({
+    where: { id: table.id },
+    data: { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() },
+  });
   if (freed) emitTableStatusUpdated({ cafeId, table: freed });
   return freed;
 }
 
-/**
- * POST /api/waiter/tables/:tableId/session/close
- * Closes the session once every order is finished and paid, no UPI payment is waiting to be
- * checked and no waiter call is open. Owners and managers may close it anyway (override) with a
- * reason, which is written to the audit log; waiters may not.
- */
 export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, body = {} }) {
   const table = await loadStaffTable({ cafeId, user, tableId });
-  const session = await findOpenSession({ cafeId, tableId: table._id });
+  const session = await findOpenSession({ cafeId, tableId: table.id });
   if (!session) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
 
   const override = body?.override === true;
@@ -555,12 +1232,9 @@ export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, 
   const blockers = await findCloseBlockers(session);
 
   if (blockers.length > 0 && !override) {
-    throw sessionError(
-      'This table cannot close yet.',
-      409,
-      'TABLE_SESSION_HAS_BLOCKERS',
-      { blockers }
-    );
+    throw sessionError('This table cannot close yet.', 409, 'TABLE_SESSION_HAS_BLOCKERS', {
+      blockers,
+    });
   }
   if (override) {
     if (!['owner', 'manager'].includes(user?.role)) {
@@ -579,11 +1253,14 @@ export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, 
   if (!closed) throw sessionError('This table session was already closed.', 409, 'NO_OPEN_SESSION');
 
   if (override) {
-    // Guests are gone: their waiter calls must not follow the next group
-    await AssistanceRequest.updateMany(
-      { cafeId, tableId: table._id, status: { $in: ['pending', 'acknowledged'] } },
-      { $set: { status: 'resolved', resolvedAt: new Date() } }
-    );
+    await prisma.assistanceRequest.updateMany({
+      where: {
+        cafeId: String(cafeId),
+        tableId: table.id,
+        status: { in: ['pending', 'acknowledged'] },
+      },
+      data: { status: 'resolved', resolvedAt: new Date() },
+    });
   }
   await freeTableIfIdle({ cafeId, table });
 
@@ -603,27 +1280,31 @@ export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, 
   return { session: formatSessionForStaff(closed), closeReason: closed.closeReason, blockers };
 }
 
-/**
- * POST /api/waiter/tables/:tableId/session/closing  { closing: true | false }
- * "Last orders": stops new orders and new phones joining while the group settles up, and tells
- * the guests' phones. Sending closing: false lets the table order again.
- */
 export async function setTableSessionClosing({ cafeId, cafeName, user, tableId, body = {} }) {
   const table = await loadStaffTable({ cafeId, user, tableId });
   const closing = body?.closing !== false;
-  const updated = await TableSession.findOneAndUpdate(
-    { cafeId, tableId: table._id, isOpen: true, status: closing ? 'active' : 'closing' },
-    closing
-      ? { $set: { status: 'closing', closeRequestedAt: new Date() } }
-      : { $set: { status: 'active', closeRequestedAt: null, lastActivityAt: new Date() } },
-    { new: true }
-  );
-  if (!updated) {
-    const open = await findOpenSession({ cafeId, tableId: table._id });
+  const fromStatus = closing ? 'active' : 'closing';
+
+  const result = await prisma.tableSession.updateMany({
+    where: {
+      cafeId: String(cafeId),
+      tableId: table.id,
+      isOpen: true,
+      status: fromStatus,
+    },
+    data: closing
+      ? { status: 'closing', closeRequestedAt: new Date() }
+      : { status: 'active', closeRequestedAt: null, lastActivityAt: new Date() },
+  });
+
+  if (result.count === 0) {
+    const open = await findOpenSession({ cafeId, tableId: table.id });
     if (!open) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
     return { session: formatSessionForStaff(open) };
   }
-  emitTableSessionUpdated({ cafeId, tableId: table._id, session: updated, closeRequested: closing });
+
+  const updated = await findOpenSession({ cafeId, tableId: table.id });
+  emitTableSessionUpdated({ cafeId, tableId: table.id, session: updated, closeRequested: closing });
   await auditSession({
     cafeId,
     cafeName,
@@ -636,14 +1317,19 @@ export async function setTableSessionClosing({ cafeId, cafeName, user, tableId, 
   return { session: formatSessionForStaff(updated) };
 }
 
-/** The open session of each given table, keyed by table id (for table lists). */
 export async function findOpenSessionsByTable(cafeId, tableIds) {
   if (!tableIds?.length) return new Map();
-  const sessions = await TableSession.find({
-    cafeId,
-    tableId: { $in: tableIds },
-    isOpen: true,
-  }).lean();
+  const sessions = await prisma.tableSession.findMany({
+    where: {
+      cafeId: String(cafeId),
+      tableId: { in: tableIds.map(String) },
+      isOpen: true,
+    },
+    include: {
+      participants: { orderBy: { joinedAt: 'asc' } },
+      billingParties: { orderBy: { partyNumber: 'asc' } },
+    },
+  });
   return new Map(sessions.map((s) => [String(s.tableId), s]));
 }
 

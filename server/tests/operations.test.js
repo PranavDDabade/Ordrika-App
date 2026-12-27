@@ -5,16 +5,8 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { getEnv } from '../src/config/env.js';
-import { AssistanceRequest } from '../src/models/AssistanceRequest.js';
-import { BillPayment } from '../src/models/BillPayment.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
-import { Order } from '../src/models/Order.js';
-import { Payment } from '../src/models/Payment.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { Table } from '../src/models/Table.js';
 import { User } from '../src/models/User.js';
 import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
@@ -89,14 +81,16 @@ async function api(path, { method = 'GET', body, token } = {}) {
 
 async function newTable(number, assignedWaiterId = null) {
   const qrToken = crypto.randomBytes(24).toString('hex');
-  const table = await Table.create({
-    cafeId: cafe._id,
-    number,
-    seats: 4,
-    area: 'Main floor',
-    status: 'Available',
-    assignedWaiterId,
-    qrTokenHash: Table.hashQrToken(qrToken),
+  const table = await prisma.table.create({
+    data: {
+      cafeId: cafe.id,
+      number,
+      seats: 4,
+      area: 'Main floor',
+      status: 'Available',
+      assignedWaiterId,
+      qrTokenHash: Table.hashQrToken(qrToken),
+    },
   });
   return { table, qrToken };
 }
@@ -110,7 +104,7 @@ async function place(tableKey, extra = {}) {
       tableNumber: table.number,
       idempotencyKey: crypto.randomUUID(),
       paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: String(item._id), quantity: 1 }],
+      items: [{ menuItemId: String(item.id), quantity: 1 }],
       ...extra,
     },
   });
@@ -128,31 +122,36 @@ const setPayment = (payment) =>
 
 before(async () => {
   const env = getEnv();
-  await connectDB(env.mongodbUri);
-  await Promise.all([Payment.syncIndexes(), Order.syncIndexes()]);
+  await connectDB(env.databaseUrl);
   const ts = Date.now();
 
-  cafe = await Cafe.create({
-    name: 'Operations Cafe',
-    slug: `operations-${ts}`,
-    contactEmail: `ops-${ts}@cafeflow.local`,
-    status: 'Active',
-    preferences: { acceptOrdersOutsideHours: true },
+  cafe = await prisma.cafe.create({
+    data: {
+      name: 'Operations Cafe',
+      slug: `operations-${ts}`,
+      contactEmail: `ops-${ts}@cafeflow.local`,
+      status: 'Active',
+      preferences: { acceptOrdersOutsideHours: true },
+    },
   });
-  const category = await Category.create({
-    cafeId: cafe._id,
-    name: 'All',
-    slug: 'all',
-    displayOrder: 1,
-    visibility: 'Published',
+  const category = await prisma.category.create({
+    data: {
+      cafeId: cafe.id,
+      name: 'All',
+      slug: 'all',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
-  item = await MenuItem.create({
-    cafeId: cafe._id,
-    categoryId: category._id,
-    slug: 'toast',
-    name: 'Toast',
-    pricePaise: 10000,
-    availability: 'Available',
+  item = await prisma.menuItem.create({
+    data: {
+      cafeId: cafe.id,
+      categoryId: category.id,
+      slug: 'toast',
+      name: 'Toast',
+      pricePaise: 10000,
+      availability: 'Available',
+    },
   });
 
   const passwordHash = await User.hashPassword(PASSWORD);
@@ -162,18 +161,20 @@ before(async () => {
     ['waiterA', 'waiter'],
     ['waiterB', 'waiter'],
   ]) {
-    users[key] = await User.create({
-      name: `Ops ${key}`,
-      email: `${key.toLowerCase()}-ops-${ts}@cafeflow.local`,
-      passwordHash,
-      role,
-      cafeId: cafe._id,
-      status: role === 'waiter' ? 'On shift' : 'Active',
+    users[key] = await prisma.user.create({
+      data: {
+        name: `Ops ${key}`,
+        email: `${key.toLowerCase()}-ops-${ts}@cafeflow.local`,
+        passwordHash,
+        role,
+        cafeId: cafe.id,
+        status: role === 'waiter' ? 'On shift' : 'Active',
+      },
     });
   }
 
-  tables.a = await newTable('A1', users.waiterA._id);
-  tables.b = await newTable('B1', users.waiterB._id);
+  tables.a = await newTable('A1', users.waiterA.id);
+  tables.b = await newTable('B1', users.waiterB.id);
   tables.open = await newTable('O1');
 
   const app = createApp({
@@ -201,19 +202,19 @@ after(async () => {
   setSocketEmitterOverride(null);
   if (server) await new Promise((resolve) => server.close(resolve));
   if (cafe) {
-    const cafeId = cafe._id;
-    await Promise.all([
-      Payment.deleteMany({ cafeId }),
-      BillPayment.deleteMany({ cafeId }),
-      Order.deleteMany({ cafeId }),
-      AssistanceRequest.deleteMany({ cafeId }),
-      SecurityEvent.deleteMany({ cafeId }),
-      Table.deleteMany({ cafeId }),
-      MenuItem.deleteMany({ cafeId }),
-      Category.deleteMany({ cafeId }),
-      User.deleteMany({ cafeId }),
+    const cafeId = cafe.id;
+    await prisma.$transaction([
+      prisma.payment.deleteMany({ where: { cafeId } }),
+      prisma.billPayment.deleteMany({ where: { cafeId } }),
+      prisma.order.deleteMany({ where: { cafeId } }),
+      prisma.assistanceRequest.deleteMany({ where: { cafeId } }),
+      prisma.securityEvent.deleteMany({ where: { cafeId } }),
+      prisma.table.deleteMany({ where: { cafeId } }),
+      prisma.menuItem.deleteMany({ where: { cafeId } }),
+      prisma.category.deleteMany({ where: { cafeId } }),
+      prisma.user.deleteMany({ where: { cafeId } }),
     ]);
-    await Cafe.deleteOne({ _id: cafeId });
+    await prisma.cafe.delete({ where: { id: cafeId } });
   }
   await disconnectDB();
 });
@@ -228,7 +229,7 @@ test('a waiter sees only their own tables and unassigned ones', async () => {
   const orders = {};
   for (const key of ['a', 'b', 'open']) {
     orders[key] = (await placeOk(key)).order.orderNumber;
-    await Order.updateOne({ cafeId: cafe._id, orderNumber: orders[key] }, { $set: { status: 'ready' } });
+    await prisma.order.updateMany({ where: { cafeId: cafe.id, orderNumber: orders[key] }, data: { status: 'ready' } });
     const call = await api(`/api/public/${cafe.slug}/assistance`, {
       method: 'POST',
       body: { qrToken: tables[key].qrToken, tableNumber: tables[key].table.number, requestType: 'water' },
@@ -261,15 +262,15 @@ test('a waiter sees only their own tables and unassigned ones', async () => {
     body: {},
   });
   assert.equal(serve.status, 403);
-  assert.equal((await Order.findOne({ cafeId: cafe._id, orderNumber: orders.b })).status, 'ready');
-  const clear = await api(`/api/waiter/tables/${tables.b.table._id}/clear`, {
+  assert.equal((await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: orders.b } })).status, 'ready');
+  const clear = await api(`/api/waiter/tables/${tables.b.table.id}/clear`, {
     method: 'POST',
     token: tokens.waiterA,
     body: {},
   });
   assert.equal(clear.status, 403);
-  const callB = await AssistanceRequest.findOne({ cafeId: cafe._id, tableNumber: 'B1' });
-  const ack = await api(`/api/waiter/assistance/${callB._id}/acknowledge`, {
+  const callB = await prisma.assistanceRequest.findFirst({ where: { cafeId: cafe.id, tableNumber: 'B1' } });
+  const ack = await api(`/api/waiter/assistance/${callB.id}/acknowledge`, {
     method: 'PATCH',
     token: tokens.waiterA,
   });
@@ -304,12 +305,12 @@ test('waiter alerts go to the assigned waiter, or to everyone for unassigned tab
       .filter((e) => e.event === 'waiter:assistance_created' && e.payload.tableNumber === tableNumber)
       .map((e) => e.room)
       .filter((room) => room.includes(':waiter'));
-  assert.deepEqual(rooms('A1'), [getWaiterUserRoom(cafe._id, users.waiterA._id)]);
-  assert.deepEqual(rooms('O1'), [getWaiterRoom(cafe._id)]);
+  assert.deepEqual(rooms('A1'), [getWaiterUserRoom(cafe.id, users.waiterA.id)]);
+  assert.deepEqual(rooms('O1'), [getWaiterRoom(cafe.id)]);
 });
 
 test('managers still see every table on the waiter view', async () => {
-  const all = await Table.countDocuments({ cafeId: cafe._id });
+  const all = await prisma.table.count({ where: { cafeId: cafe.id } });
   const res = await api('/api/admin/tables', { token: tokens.manager });
   assert.equal(res.status, 200);
   assert.equal(res.body.data.tables.length, all);
@@ -416,7 +417,7 @@ test('a guest can pay the whole table bill online', async () => {
   });
   assert.equal(verify.status, 200, JSON.stringify(verify.body));
   assert.equal(verify.body.data.bill.orders.length, 0, 'nothing left to pay');
-  const paidOrders = await Order.find({ cafeId: cafe._id, tableId: table._id });
+  const paidOrders = await prisma.order.findMany({ where: { cafeId: cafe.id, tableId: table.id } });
   assert.ok(paidOrders.every((o) => o.paymentStatus === 'Paid' && String(o.billPaymentId)));
   assert.ok(emitted.some((e) => e.event === 'payment:captured' && e.room.endsWith(':admin')));
 
@@ -445,18 +446,23 @@ test('a lost bill payment is picked up, and anything paid in cash meanwhile is r
   const amount = start.body.data.amount;
 
   // The waiter takes cash for one order before the online payment is recorded
-  await Order.updateOne({ cafeId: cafe._id, orderNumber: a.order.orderNumber }, { $set: { paymentStatus: 'Paid' } });
+  await prisma.order.updateMany({
+    where: { cafeId: cafe.id, orderNumber: a.order.orderNumber },
+    data: { paymentStatus: 'Paid' },
+  });
   payAtRazorpay(start.body.data.razorpayOrderId, amount);
   const refundsBefore = rzp.refunds.length;
 
   const refresh = await api(`/api/public/${cafe.slug}/bill/payment/refresh`, { method: 'POST', body: { qrToken } });
   assert.equal(refresh.status, 200, JSON.stringify(refresh.body));
   assert.equal(refresh.body.data.changed, true);
-  const orderB = await Order.findOne({ cafeId: cafe._id, orderNumber: b.order.orderNumber });
+  const orderB = await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: b.order.orderNumber } });
   assert.equal(orderB.paymentStatus, 'Paid');
   assert.equal(rzp.refunds.length, refundsBefore + 1);
   assert.equal(rzp.refunds.at(-1).amount, a.order.totalPaise);
-  const record = await BillPayment.findOne({ tableId: table._id, providerOrderId: start.body.data.razorpayOrderId });
+  const record = await prisma.billPayment.findFirst({
+    where: { tableId: table.id, providerOrderId: start.body.data.razorpayOrderId },
+  });
   assert.equal(record.status, 'captured');
   assert.equal(record.refundedAmountPaise, a.order.totalPaise);
 });

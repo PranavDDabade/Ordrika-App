@@ -65,7 +65,11 @@ function CheckoutContent() {
     offers,
     refreshCafeSettings,
     ensureTableParticipant,
+    tableSession,
+    switchBillingParty,
   } = useCustomerSession();
+  const [billLockedError, setBillLockedError] = useState(false);
+  const [startingNewBill, setStartingNewBill] = useState(false);
   const t = useT();
 
   // Payment options come from the owner's settings, which may have changed since the QR scan
@@ -403,6 +407,7 @@ function CheckoutContent() {
 
       await runRazorpayFlow(createdSession);
     } catch (err) {
+      setBillLockedError(err?.data?.error?.code === 'BILLING_PARTY_PAID');
       setErrorMessage(err?.message || t('checkout.submitFailed'));
       // A refused payment method usually means the owner changed the options: show the new ones
       if (err?.status === 409) refreshCafeSettings?.();
@@ -556,6 +561,35 @@ function CheckoutContent() {
             >
               {cartReviewNotice}
             </motion.p>
+          )}
+          {(tableSession?.billingParty?.isPaidLocked || billLockedError) && !pendingOrder && (
+            <motion.div
+              key="bill-paid-locked"
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: 'auto' }}
+              exit={{ opacity: 0, height: 0 }}
+              className="rounded-lg bg-warning px-4 py-3 flex flex-col gap-2"
+            >
+              <p className="font-sans text-[13px] leading-[19px] text-text">
+                Your current bill is already paid. Start a new bill before placing another order.
+              </p>
+              <button
+                type="button"
+                disabled={startingNewBill}
+                onClick={async () => {
+                  setStartingNewBill(true);
+                  const res = await switchBillingParty({ mode: 'new_bill', kind: 'group' });
+                  setStartingNewBill(false);
+                  if (res?.ok) {
+                    setBillLockedError(false);
+                    setErrorMessage('');
+                  }
+                }}
+                className="self-start h-9 px-4 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] disabled:opacity-50"
+              >
+                {startingNewBill ? 'Creating new bill…' : 'Start a new bill'}
+              </button>
+            </motion.div>
           )}
           {errorMessage && (
             <motion.div

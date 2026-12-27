@@ -1,34 +1,50 @@
-import mongoose from 'mongoose';
+import { PrismaClient } from '@prisma/client';
 
-let listenersRegistered = false;
+const globalForPrisma = globalThis;
 
-export async function connectDB(mongodbUri) {
-  if (!mongodbUri) {
-    throw new Error('connectDB requires a valid MongoDB connection URI.');
-  }
-
-  if (!listenersRegistered) {
-    mongoose.connection.on('connected', () => {
-      console.log('[db] MongoDB connected');
-    });
-    mongoose.connection.on('error', (err) => {
-      console.error('[db] MongoDB connection error:', err.message);
-    });
-    mongoose.connection.on('disconnected', () => {
-      console.warn('[db] MongoDB disconnected');
-    });
-    listenersRegistered = true;
-  }
-
-  await mongoose.connect(mongodbUri, {
-    serverSelectionTimeoutMS: 5000,
+export const prisma =
+  globalForPrisma.__cafeflowPrisma ||
+  new PrismaClient({
+    log:
+      process.env.NODE_ENV === 'development'
+        ? ['warn', 'error']
+        : process.env.NODE_ENV === 'test'
+          ? [{ emit: 'event', level: 'query' }, 'error']
+          : ['error'],
   });
 
-  return mongoose.connection;
+if (process.env.NODE_ENV !== 'production') {
+  globalForPrisma.__cafeflowPrisma = prisma;
+}
+
+let connected = false;
+
+export function isDbConnected() {
+  return connected;
+}
+
+export async function connectDB(databaseUrl) {
+  if (databaseUrl && process.env.DATABASE_URL !== databaseUrl) {
+    process.env.DATABASE_URL = databaseUrl;
+  }
+  await prisma.$connect();
+  await prisma.$queryRaw`SELECT 1`;
+  connected = true;
+  console.log('[db] PostgreSQL connected');
+  return prisma;
 }
 
 export async function disconnectDB() {
-  if (mongoose.connection.readyState !== 0) {
-    await mongoose.connection.close();
+  connected = false;
+  await prisma.$disconnect();
+}
+
+/**
+ * Runs `fn(tx)` inside a PostgreSQL transaction, or reuses an existing `tx` when nested.
+ */
+export async function withTransaction(fn, existingTx = null, options = { maxWait: 5000, timeout: 15000 }) {
+  if (existingTx) {
+    return fn(existingTx);
   }
+  return prisma.$transaction((tx) => fn(tx), options);
 }

@@ -31,16 +31,16 @@ To lock a new feature: add it to `FEATURE_CATALOG` in `server/src/utils/planFeat
 
 `Trial`, `Active`, `Past due`, `Pending`, `Payment failed`, `Cancelled`, `Expired`, `Suspended`. The API also returns them as `statusCode` (`TRIAL`, `ACTIVE`, `PAYMENT_FAILED`, …).
 
-## MongoDB collections
+## PostgreSQL tables (Prisma)
 
-| Model | Purpose | Main fields | Unique indexes |
+| Model | Purpose | Main fields | Unique constraints / indexes |
 |---|---|---|---|
-| `Subscription` (extended) | One record per cafe | `cafeId`, `planId`, `status`, `billingCycle`, `source` (trial, payment, admin, complimentary), `startDate`, `renewalDate` (when access ends), `planSnapshot`, `trial`, `cancellations[]`, `terminatedAt`, `suspendedAt` | `cafeId`; `trial.ownerEmail` |
-| `SubscriptionPlan` (extended) | Plans on sale | `monthlyPricePaise`, `yearlyPricePaise`, `description`, `entitlements[{key,label,level}]`, `limits`, `isActive`, `isFeatured` | `slug` |
-| `SubscriptionPayment` (new) | One payment attempt | `cafeId`, `ownerId`, `planSnapshot`, `amountPaise`, `status` (created, pending, captured, failed, cancelled, refunded), `providerOrderId`, `providerPaymentId`, `periodStart`, `periodEnd`, `webhookEvents[]` | Razorpay order id; payment id; webhook event id |
-| `SubscriptionNotification` (new) | Messages for owners | `type`, `severity`, `message`, `readAt` | `dedupeKey` |
-| `BillingSettings` (new) | One document | `trialDays`, `supportEmail` | `key` |
-| `Invoice`, `SecurityEvent` (reused) | Invoices and the audit log | `SecurityEvent` gained `reason`, `subscriptionId` | |
+| `Subscription` | One record per cafe | `cafeId`, `planId`, `status`, `billingCycle`, `source` (trial, payment, admin, complimentary), `startDate`, `renewalDate` (when access ends), `planSnapshot`, `trial`, `cancellations`, `terminatedAt`, `suspendedAt` | `cafeId`; partial unique `trial_owner_email` |
+| `SubscriptionPlan` | Plans on sale | `monthlyPricePaise`, `yearlyPricePaise`, `description`, `entitlements`, `limits`, `isActive`, `isFeatured` | `slug`, `name` |
+| `SubscriptionPayment` | One payment attempt | `cafeId`, `ownerId`, `planSnapshot`, `amountPaise`, `status` (created, pending, captured, failed, cancelled, refunded), `providerOrderId`, `providerPaymentId`, `periodStart`, `periodEnd`, plus `SubscriptionPaymentWebhookEvent` | Razorpay order id; payment id; webhook event id |
+| `SubscriptionNotification` | Messages for owners | `type`, `severity`, `message`, `readAt` | `dedupeKey` |
+| `BillingSettings` | Singleton row | `trialDays`, `supportEmail` | `key` |
+| `Invoice`, `SecurityEvent` | Invoices and the audit log | `SecurityEvent` stores `reason`, `subscriptionId` | |
 
 Money is stored in integer paise.
 
@@ -107,4 +107,4 @@ Every step can safely run twice or on several servers. On a host that puts idle 
 npm --prefix server run test:subscription
 ```
 
-The suite needs a MongoDB replica set (Atlas, or a local `--replSet` server) and uses a fake Razorpay, so no real payment is made. It writes to the database in `MONGODB_URI` and removes its own records, so use a test database.
+The suite uses PostgreSQL (`DATABASE_URL`) and a fake Razorpay, so no real payment is made. It writes to the database in `DATABASE_URL` and removes its own records, so use a test database.

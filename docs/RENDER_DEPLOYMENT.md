@@ -27,7 +27,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 
    | Variable | Value to Enter |
    |---|---|
-   | `MONGODB_URI` | Your MongoDB Atlas URI (`mongodb+srv://...`) |
+   | `DATABASE_URL` | Your PostgreSQL connection string (`postgresql://...`), or auto-wired from the Render Postgres database in `render.yaml` |
    | `CORS_ORIGIN` | Temporarily `http://localhost:5174` (you will update this in Step 3 once `cafeflow-client` gets its `.onrender.com` URL) |
    | `TOKEN_ENCRYPTION_KEY` | A 64-character hex key (generate one locally with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`) |
    | `RAZORPAY_KEY_ID` | Your Razorpay key ID (or `rzp_test_replace_with_your_key_id` if testing counter-only) |
@@ -52,10 +52,10 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 
 ### 1. Backend Web Service (`server/`)
 - **Root Directory:** `server`
-- **Build Command:** `npm install`
+- **Build Command:** `npm install && npx prisma generate && npx prisma migrate deploy`
 - **Start Command:** `npm start`
 - **Health Check Path:** `/api/health`
-- **Environment Variables:** `NODE_ENV=production`, `MONGODB_URI`, `CORS_ORIGIN`, `JWT_SECRET` (32+ chars), `JWT_EXPIRES_IN=7d`, `TOKEN_ENCRYPTION_KEY` (64 hex chars), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_CURRENCY=INR`, `PUBLIC_APP_URL` (the frontend URL, used in email links), and for emails `RESEND_API_KEY`, `EMAIL_FROM` (see [EMAIL.md](EMAIL.md)).
+- **Environment Variables:** `NODE_ENV=production`, `DATABASE_URL`, `CORS_ORIGIN`, `JWT_SECRET` (32+ chars), `JWT_EXPIRES_IN=7d`, `TOKEN_ENCRYPTION_KEY` (64 hex chars), `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `RAZORPAY_CURRENCY=INR`, `PUBLIC_APP_URL` (the frontend URL, used in email links), and for emails `RESEND_API_KEY`, `EMAIL_FROM` (see [EMAIL.md](EMAIL.md)).
 
 ### 2. Frontend Static Site (`client/`)
 - **Root Directory:** `client`
@@ -70,7 +70,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 
 ## Required External Settings & Verification
 
-1. **MongoDB Atlas Network Access:** Ensure Atlas Network Access allows Render connections (e.g. `0.0.0.0/0`).
+1. **PostgreSQL Network & SSL:** If using an external managed PostgreSQL database (Neon, Supabase, RDS, Render Postgres), ensure network access allows Render connections and include `?sslmode=require` if required by the provider.
 2. **Razorpay Webhook (if using online payments):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`. Cafe subscriptions use this webhook too: tick `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid` and `refund.processed` ([details](SUBSCRIPTIONS.md#razorpay-setup)).
 3. **Verify Backend:** Open `https://<your-backend>.onrender.com/api/health` and confirm `"ok": true` and `"dbState": "connected"`.
 4. **Emails (password reset, staff invites):** add `RESEND_API_KEY` and `EMAIL_FROM` to `cafeflow-server`, and set `PUBLIC_APP_URL` to the frontend URL so links in emails open the right site. Step by step: [EMAIL.md](EMAIL.md).
@@ -79,8 +79,8 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 ---
 
 ## Speed: Where Things Run Matters Most
-- **Put MongoDB Atlas in the same region as the Render server** (for India: Render *Singapore* + Atlas *AWS Mumbai ap-south-1* or *Singapore*). Every database query crosses that distance. A server in Oregon talking to a database in Mumbai adds roughly a quarter of a second to *each* query.
-- The server builds any new database indexes by itself when it starts, so the first start after an update can take a little longer on a large database.
+- **Put your PostgreSQL database in the same region as the Render server** (for India: Render *Singapore* + database in *Singapore* or *Mumbai ap-south-1*). Every database query crosses that distance. A server in Oregon talking to a database in Mumbai adds roughly a quarter of a second to *each* query.
+- Prisma migrations (`npx prisma migrate deploy`) apply schema tables and indexes during deploy.
 - On the free plan the server sleeps when idle (below). The first visitor after a quiet spell waits 30–60 seconds: that is the server waking up, not slow code. A paid instance (Starter) stays awake.
 
 ## Free Tier Notes

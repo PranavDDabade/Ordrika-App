@@ -1,5 +1,7 @@
 import {
+  getStaffBillingPartyBill,
   getStaffTableSession,
+  markBillingPartyPaid,
   setTableSessionClosing,
   staffCloseTableSession,
 } from '../services/tableSessionService.js';
@@ -10,6 +12,7 @@ function sessionAction(run) {
     try {
       const data = await run({
         tableId: req.params.tableId,
+        partyId: req.params.partyId,
         cafeId: req.cafeId,
         cafeName: req.cafe?.name,
         user: req.user,
@@ -23,5 +26,7 @@ function sessionAction(run) {
 }
 
 export const getTableSession = sessionAction(getStaffTableSession);
+export const getBillingPartyBill = sessionAction(getStaffBillingPartyBill);
+export const postMarkPartyPaid = sessionAction(markBillingPartyPaid);
 export const postCloseTableSession = sessionAction(staffCloseTableSession);
 export const postTableSessionClosing = sessionAction(setTableSessionClosing);

@@ -47,7 +47,7 @@ export async function socketAuthMiddleware(socket, next) {
       });
       socket.data.principal = {
         kind: 'customer',
-        cafeId: cafe._id.toString(),
+        cafeId: String(cafe.id || cafe._id),
         cafeSlug: cafe.slug,
         orderNumber: order.orderNumber,
         tableNumber: order.tableNumber,
@@ -60,7 +60,7 @@ export async function socketAuthMiddleware(socket, next) {
       const { cafe, table } = await resolveTableByQrToken(auth.cafeSlug, auth.qrToken);
       socket.data.principal = {
         kind: 'customer_table',
-        cafeId: cafe._id.toString(),
+        cafeId: String(cafe.id || cafe._id),
         cafeSlug: cafe.slug,
         tableNumber: table.number,
       };

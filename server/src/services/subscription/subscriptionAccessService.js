@@ -1,7 +1,6 @@
-import { Cafe } from '../../models/Cafe.js';
-import mongoose from 'mongoose';
-import { Subscription } from '../../models/Subscription.js';
-import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
+import { prisma } from '../../config/db.js';
+import { isValidId } from '../../utils/id.js';
+import { isUniqueViolation } from '../../utils/prismaErrors.js';
 import { getBillingSettings } from '../../models/BillingSettings.js';
 import {
   levelSatisfies,
@@ -22,12 +21,9 @@ const STATUS_CODES = {
 };
 const TIMED_STATUSES = ['Trial', 'Active', 'Past due'];
 
-/**
- * Decides access from the stored record and the server clock only, so an ended subscription
- * is blocked at once even if the background job has not run yet.
- */
 export function evaluateSubscription(sub, now = new Date()) {
-  const remainingMs = sub.renewalDate.getTime() - now.getTime();
+  const renewalDate = new Date(sub.renewalDate);
+  const remainingMs = renewalDate.getTime() - now.getTime();
   const inPeriod = remainingMs > 0;
   const status = TIMED_STATUSES.includes(sub.status) && !inPeriod ? 'Expired' : sub.status;
   const hasAccess =
@@ -38,114 +34,123 @@ export function evaluateSubscription(sub, now = new Date()) {
     status,
     statusCode: STATUS_CODES[status],
     isTrial: status === 'Trial',
-    endsAt: sub.renewalDate,
+    endsAt: renewalDate,
     daysRemaining: hasAccess ? Math.ceil(remainingMs / DAY_MS) : 0,
   };
 }
 
-/** Status changes for a cafe record that mirrors its subscription. Suspended cafes stay suspended. */
 export async function syncCafeStatus({ sub, session = null, now = new Date() }) {
+  const client = session || prisma;
   const access = evaluateSubscription(sub, now);
   const status = !access.hasAccess ? 'Past due' : access.isTrial ? 'Trial' : 'Active';
-  await Cafe.updateOne(
-    { _id: sub.cafeId, status: { $ne: 'Suspended' } },
-    { $set: { status, subscriptionId: sub._id } },
-    { session }
-  );
+  await client.cafe.updateMany({
+    where: { id: String(sub.cafeId), status: { not: 'Suspended' } },
+    data: { status, subscriptionId: String(sub.id || sub._id) },
+  });
 }
 
-/**
- * Creates the subscription of a newly registered cafe, inside the signup transaction.
- * An email gets one free trial: a second cafe has to pick a plan first.
- */
 export async function createSignupSubscription({ cafe, ownerEmail, session, now = new Date() }) {
+  const client = session || prisma;
   const email = ownerEmail.trim().toLowerCase();
-  const usedTrial = await Subscription.exists({ 'trial.ownerEmail': email }).session(session);
-  const { trialDays } = await getBillingSettings(session);
+  const usedTrial = await client.subscription.findFirst({
+    where: { trialOwnerEmail: email },
+    select: { id: true },
+  });
+  const { trialDays } = await getBillingSettings(client);
   const endsAt = usedTrial ? now : new Date(now.getTime() + trialDays * DAY_MS);
 
-  const [sub] = await Subscription.create(
-    [
-      {
-        cafeId: cafe._id,
-        status: usedTrial ? 'Expired' : 'Trial',
-        source: 'trial',
-        startDate: now,
-        renewalDate: endsAt,
-        ...(usedTrial
-          ? { expiredAt: now }
-          : { trial: { startedAt: now, endsAt, ownerEmail: email } }),
-        billingDetails: { contactEmail: email },
-      },
-    ],
-    { session }
-  );
-  cafe.subscriptionId = sub._id;
-  cafe.status = usedTrial ? 'Past due' : 'Trial';
-  await cafe.save({ session });
+  const sub = await client.subscription.create({
+    data: {
+      cafeId: String(cafe.id || cafe._id),
+      status: usedTrial ? 'Expired' : 'Trial',
+      source: 'trial',
+      startDate: now,
+      renewalDate: endsAt,
+      ...(usedTrial
+        ? { expiredAt: now }
+        : {
+            trialOwnerEmail: email,
+            trial: { startedAt: now.toISOString(), endsAt: endsAt.toISOString(), ownerEmail: email },
+          }),
+      billingDetails: { contactEmail: email, cardLast4: '', brand: '', autoRetry: true },
+    },
+  });
+
+  await client.cafe.update({
+    where: { id: String(cafe.id || cafe._id) },
+    data: {
+      subscriptionId: sub.id,
+      status: usedTrial ? 'Past due' : 'Trial',
+    },
+  });
+
   return sub;
 }
 
-/**
- * Returns the cafe's subscription. Cafes created before subscriptions existed get one trial the
- * first time they are seen. The unique cafeId index guarantees this happens only once per cafe.
- */
 export async function getOrCreateSubscription(cafeId) {
-  const existing = await Subscription.findOne({ cafeId });
+  const cid = String(cafeId);
+  const existing = await prisma.subscription.findUnique({
+    where: { cafeId: cid },
+    include: { plan: true },
+  });
   if (existing) return existing;
 
-  const cafe = await Cafe.findById(cafeId).select('contactEmail');
+  const cafe = await prisma.cafe.findUnique({
+    where: { id: cid },
+    select: { id: true, contactEmail: true },
+  });
   if (!cafe) throw createSubscriptionError('Cafe not found.', 404);
+
   const { trialDays } = await getBillingSettings();
   const now = new Date();
   const endsAt = new Date(now.getTime() + trialDays * DAY_MS);
   try {
-    const sub = await Subscription.create({
-      cafeId: cafe._id,
-      status: 'Trial',
-      source: 'trial',
-      startDate: now,
-      renewalDate: endsAt,
-      trial: { startedAt: now, endsAt },
-      billingDetails: { contactEmail: cafe.contactEmail || '' },
+    const sub = await prisma.subscription.create({
+      data: {
+        cafeId: cafe.id,
+        status: 'Trial',
+        source: 'trial',
+        startDate: now,
+        renewalDate: endsAt,
+        trial: { startedAt: now.toISOString(), endsAt: endsAt.toISOString() },
+        billingDetails: { contactEmail: cafe.contactEmail || '', cardLast4: '', brand: '', autoRetry: true },
+      },
+      include: { plan: true },
     });
-    await Cafe.updateOne({ _id: cafe._id }, { $set: { subscriptionId: sub._id } });
+    await prisma.cafe.update({
+      where: { id: cafe.id },
+      data: { subscriptionId: sub.id },
+    });
     return sub;
   } catch (err) {
-    if (err?.code === 11000) return Subscription.findOne({ cafeId });
+    if (isUniqueViolation(err)) {
+      return prisma.subscription.findUnique({
+        where: { cafeId: cid },
+        include: { plan: true },
+      });
+    }
     throw err;
   }
 }
 
-/** The cafe's subscription and its plan in one database round trip, or null when it has none. */
 async function loadSubscriptionWithPlan(cafeId) {
-  if (!mongoose.Types.ObjectId.isValid(String(cafeId))) return null;
-  const [row] = await Subscription.aggregate([
-    { $match: { cafeId: new mongoose.Types.ObjectId(String(cafeId)) } },
-    { $limit: 1 },
-    {
-      $lookup: {
-        from: SubscriptionPlan.collection.name,
-        localField: 'planId',
-        foreignField: '_id',
-        as: 'planDocs',
-      },
-    },
-  ]);
-  if (!row) return null;
-  const { planDocs, ...subDoc } = row;
+  if (!isValidId(String(cafeId || ''))) return null;
+  const sub = await prisma.subscription.findUnique({
+    where: { cafeId: String(cafeId).trim() },
+    include: { plan: true },
+  });
+  if (!sub) return null;
+  const { plan, ...subFields } = sub;
   return {
-    subscription: Subscription.hydrate(subDoc),
-    plan: planDocs?.[0] ? SubscriptionPlan.hydrate(planDocs[0]) : null,
+    subscription: { ...subFields, _id: subFields.id },
+    plan: plan ? { ...plan, _id: plan.id } : null,
   };
 }
 
-/** Everything the access checks need: the state, the feature levels and the plan limits. */
 export async function getCafeAccess(cafeId, now = new Date(), prefetched = null) {
   let sub;
   let plan;
   if (prefetched?.subscription && String(prefetched.subscription.cafeId) === String(cafeId)) {
-    // Loaded together with the signed-in user (see authVerificationService)
     sub = prefetched.subscription;
     plan = prefetched.plan || null;
   } else {
@@ -153,13 +158,13 @@ export async function getCafeAccess(cafeId, now = new Date(), prefetched = null)
     if (loaded) {
       ({ subscription: sub, plan } = loaded);
     } else {
-      sub = await getOrCreateSubscription(cafeId);
-      await sub.populate('planId');
-      plan = sub.planId || null;
+      const created = await getOrCreateSubscription(cafeId);
+      const { plan: p, ...rest } = created;
+      sub = { ...rest, _id: rest.id };
+      plan = p ? { ...p, _id: p.id } : null;
     }
   }
   const state = evaluateSubscription(sub, now);
-  // The trial opens everything, whichever plan is attached to it
   const entitlements = state.isTrial ? listFullAccessEntitlements() : listEntitlements(plan);
   return {
     ...state,
@@ -193,7 +198,6 @@ export function subscriptionBlockedError(access) {
   );
 }
 
-/** Guests can order only while the cafe has access and its plan includes QR ordering. */
 export async function canTakeGuestOrders(cafeId) {
   const access = await getCafeAccess(cafeId);
   return access.hasAccess && accessAllows(access, 'qr_ordering');

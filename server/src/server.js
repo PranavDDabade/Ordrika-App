@@ -9,7 +9,7 @@ import { startSubscriptionJobs } from './services/subscription/subscriptionJobs.
 async function startServer() {
   const env = getEnv();
 
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   const app = createApp({
     corsOrigins: env.corsOrigins,
@@ -35,7 +35,7 @@ async function startServer() {
     shuttingDown = true;
     stopOrderSweeper();
     stopSubscriptionJobs();
-    console.log(`[server] Received ${signal}, closing Socket.IO, HTTP server, and MongoDB...`);
+    console.log(`[server] Received ${signal}, closing Socket.IO, HTTP server, and PostgreSQL...`);
 
     io.close(() => {
       httpServer.close(async () => {

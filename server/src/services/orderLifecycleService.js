@@ -1,10 +1,6 @@
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
 import { paymentMethodRefusal } from '../utils/paymentOptions.js';
-import mongoose from 'mongoose';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
-import { Order } from '../models/Order.js';
-import { Payment } from '../models/Payment.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
-import { Table } from '../models/Table.js';
 import {
   emitAssistanceResolved,
   emitOrderCreated,
@@ -12,7 +8,7 @@ import {
   emitTableStatusUpdated,
 } from '../socket/socketEvents.js';
 import {
-  applyOrderStatusTransition,
+  buildOrderStatusUpdateData,
   formatPublicOrderSummary,
   releaseTableIfOrderClosed,
 } from './orderService.js';
@@ -20,7 +16,7 @@ import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './payment
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { assertTableInScope, getWaiterTableIds } from './waiterService.js';
-import { closeOpenSessionForTable } from './tableSessionService.js';
+import { closeOpenSessionForTable, lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
 const CLOSED_STATUSES = ['completed', 'cancelled', 'rejected'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -31,55 +27,47 @@ function createLifecycleError(message, statusCode) {
   return err;
 }
 
-/**
- * Closes an order and updates its table in one transaction. `match` guards against changes made
- * by someone else in the meantime; returns null when the order no longer matches.
- */
 async function closeOrder({ orderId, match, nextStatus, reason = '', markPaid = false }) {
-  const session = await mongoose.startSession();
-  let result = null;
-  try {
-    await session.withTransaction(async () => {
-      result = null;
-      const order = await Order.findOne({ _id: orderId, ...match }).session(session);
-      if (!order) return;
+  const id = String(orderId);
+  const result = await withTransaction(async (tx) => {
+    const bill = await tx.order.findUnique({ where: { id }, select: { billingPartyId: true } });
+    await lockBillingParties([bill?.billingPartyId], tx);
+    const order = await tx.order.findFirst({ where: { id, ...match } });
+    if (!order) return null;
 
-      const previousStatus = order.status;
-      applyOrderStatusTransition(order, nextStatus, { reason });
-      if (markPaid && order.paymentStatus !== 'Paid') {
-        order.paymentStatus = 'Paid';
-        order.paidAt = new Date();
-      }
-      await order.save({ session });
-      const table = await releaseTableIfOrderClosed(order, session);
-      result = { order, previousStatus, table };
+    const previousStatus = order.status;
+    const updateData = buildOrderStatusUpdateData(order, nextStatus, { reason });
+    if (markPaid && order.paymentStatus !== 'Paid') {
+      updateData.paymentStatus = 'Paid';
+      updateData.paidAt = new Date();
+    }
+
+    const updatedOrder = await tx.order.update({
+      where: { id: order.id },
+      data: updateData,
     });
-  } finally {
-    await session.endSession();
-  }
+    if (updatedOrder.billingPartyId) {
+      await syncBillingPartyPaymentState(updatedOrder.billingPartyId, tx);
+    }
+    const table = await releaseTableIfOrderClosed(updatedOrder, tx);
+    return { order: updatedOrder, previousStatus, table };
+  });
 
   if (result) {
     const { order, previousStatus, table } = result;
     emitOrderStatusUpdated({ cafeId: order.cafeId, order, previousStatus });
     if (table) emitTableStatusUpdated({ cafeId: order.cafeId, table });
-    // Gives back stock, coupon use and points, awards points and sends the guest an update
     await afterOrderStatusChange({ order });
   }
   return result;
 }
 
-// ---------------------------------------------------------------------------
-// Customer actions (authorised by the order's tracking token)
-// ---------------------------------------------------------------------------
-
-/** Asks Razorpay for the real payment state, for when the browser never got the result. */
 export async function refreshCustomerPayment({ gatewayOptions = {}, ...auth }) {
   const { cafe, order } = await resolveAuthorizedCustomerOrder(auth);
   const { state, order: fresh } = await reconcileOrderPayment({ order, ...gatewayOptions });
   return { paymentState: state, order: formatPublicOrderSummary(fresh, cafe) };
 }
 
-/** Switches an unpaid online order to paying at the counter, which sends it to the kitchen. */
 export async function switchOrderToCounter({ gatewayOptions = {}, ...auth }) {
   const { cafe, order } = await resolveAuthorizedCustomerOrder(auth);
   if (order.paymentMethod === 'pay_at_counter') {
@@ -99,20 +87,26 @@ export async function switchOrderToCounter({ gatewayOptions = {}, ...auth }) {
     );
   }
 
-  const updated = await Order.findOneAndUpdate(
-    { _id: order._id, status: 'new', paymentMethod: 'razorpay', paymentStatus: { $ne: 'Paid' } },
-    { $set: { paymentMethod: 'pay_at_counter', paymentStatus: 'Pending' } },
-    { new: true }
-  );
-  if (!updated) {
+  const orderId = String(order.id || order._id);
+  const countRes = await prisma.order.updateMany({
+    where: {
+      id: orderId,
+      status: 'new',
+      paymentMethod: 'razorpay',
+      paymentStatus: { not: 'Paid' },
+    },
+    data: { paymentMethod: 'pay_at_counter', paymentStatus: 'Pending' },
+  });
+  if (countRes.count !== 1) {
     throw createLifecycleError('This order can no longer be changed. Please refresh.', 409);
   }
 
+  const updated = await prisma.order.findUnique({ where: { id: orderId } });
+  await syncBillingPartyPaymentState(updated.billingPartyId);
   emitOrderCreated({ cafeId: updated.cafeId, order: updated });
   return { paymentState: 'unpaid', order: formatPublicOrderSummary(updated, cafe) };
 }
 
-/** Customers may cancel until the kitchen accepts. A paid order is refunded. */
 export async function cancelCustomerOrder({ gatewayOptions = {}, ...auth }) {
   const { cafe, order } = await resolveAuthorizedCustomerOrder(auth);
   if (order.status === 'cancelled') {
@@ -125,11 +119,11 @@ export async function cancelCustomerOrder({ gatewayOptions = {}, ...auth }) {
     );
   }
 
-  // Finds a payment the browser never reported, so that it is refunded below
   await reconcileOrderPayment({ order, ...gatewayOptions });
 
+  const orderId = String(order.id || order._id);
   const closed = await closeOrder({
-    orderId: order._id,
+    orderId,
     match: { status: 'new' },
     nextStatus: 'cancelled',
     reason: 'Cancelled by customer',
@@ -142,42 +136,42 @@ export async function cancelCustomerOrder({ gatewayOptions = {}, ...auth }) {
   }
 
   const refunded = await refundCancelledOrder({
-    orderId: order._id,
+    orderId,
     reason: 'Cancelled by customer',
     ...gatewayOptions,
   });
   return { order: formatPublicOrderSummary(refunded || closed.order, cafe) };
 }
 
-// ---------------------------------------------------------------------------
-// Waiter actions
-// ---------------------------------------------------------------------------
-
 function needsPaymentAtCounter(order) {
   return order.paymentMethod === 'pay_at_counter' && order.paymentStatus !== 'Paid';
 }
 
 async function auditWaiter({ cafeId, cafeName, user, ...event }) {
-  await SecurityEvent.create({
-    userId: user._id,
-    userName: user.name,
-    cafeId,
-    workspaceName: cafeName || 'Cafe workspace',
-    occurredAt: new Date(),
-    ...event,
+  await prisma.securityEvent.create({
+    data: {
+      userId: user?.id || user?._id || null,
+      userName: user?.name || 'Staff',
+      cafeId: String(cafeId),
+      workspaceName: cafeName || 'Cafe workspace',
+      occurredAt: new Date(),
+      ...event,
+    },
   });
 }
 
-/** PATCH /api/waiter/orders/:orderNumber/complete — served -> completed */
 export async function completeServedOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
   const parsed = Number(String(orderNumber || '').trim());
   if (!Number.isInteger(parsed) || parsed < 1) {
     throw createLifecycleError('Invalid order number.', 400);
   }
 
-  const order = await Order.findOne({ cafeId, orderNumber: parsed });
+  const cid = String(cafeId);
+  const order = await prisma.order.findUnique({
+    where: { cafeId_orderNumber: { cafeId: cid, orderNumber: parsed } },
+  });
   if (!order) throw createLifecycleError('Order not found.', 404);
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), order.tableId);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), order.tableId);
   if (order.status !== 'served') {
     throw createLifecycleError('Only served orders can be completed.', 409);
   }
@@ -186,7 +180,7 @@ export async function completeServedOrder({ cafeId, cafeName, user, orderNumber,
   }
 
   const closed = await closeOrder({
-    orderId: order._id,
+    orderId: order.id,
     match: { status: 'served' },
     nextStatus: 'completed',
     markPaid: needsPaymentAtCounter(order),
@@ -194,12 +188,12 @@ export async function completeServedOrder({ cafeId, cafeName, user, orderNumber,
   if (!closed) throw createLifecycleError('This order was just updated. Please refresh.', 409);
 
   await auditWaiter({
-    cafeId,
+    cafeId: cid,
     cafeName,
     user,
     event: `Waiter completed order #${parsed} (Table ${order.tableNumber})`,
     action: 'waiter.order.completed',
-    orderId: order._id,
+    orderId: order.id,
     orderNumber: parsed,
     tableNumber: order.tableNumber,
     previousStatus: 'served',
@@ -208,10 +202,6 @@ export async function completeServedOrder({ cafeId, cafeName, user, orderNumber,
   return { orderNumber: parsed, status: 'completed', paymentStatus: closed.order.paymentStatus };
 }
 
-/**
- * POST /api/waiter/tables/:tableId/clear
- * Guests have left: completes served orders, drops unpaid online ones and closes waiter calls.
- */
 export async function clearTable({
   cafeId,
   cafeName,
@@ -220,18 +210,24 @@ export async function clearTable({
   body = {},
   gatewayOptions = {},
 }) {
-  if (!mongoose.Types.ObjectId.isValid(String(tableId || ''))) {
+  if (!isValidId(String(tableId || ''))) {
     throw createLifecycleError('Invalid table ID.', 400);
   }
-  const table = await Table.findOne({ _id: tableId, cafeId });
-  if (!table) throw createLifecycleError('Table not found.', 404);
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), table._id);
+  const cid = String(cafeId);
+  const tid = String(tableId).trim();
 
-  const openOrders = await Order.find({
-    cafeId,
-    tableId: table._id,
-    status: { $nin: CLOSED_STATUSES },
-  }).sort({ createdAt: 1 });
+  const table = await prisma.table.findFirst({ where: { id: tid, cafeId: cid } });
+  if (!table) throw createLifecycleError('Table not found.', 404);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), table.id);
+
+  const openOrders = await prisma.order.findMany({
+    where: {
+      cafeId: cid,
+      tableId: table.id,
+      status: { notIn: CLOSED_STATUSES },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
 
   const served = [];
   const unpaidOnline = [];
@@ -269,7 +265,7 @@ export async function clearTable({
 
   for (const order of served) {
     await closeOrder({
-      orderId: order._id,
+      orderId: order.id,
       match: { status: 'served' },
       nextStatus: 'completed',
       markPaid: needsPaymentAtCounter(order),
@@ -277,28 +273,38 @@ export async function clearTable({
   }
   for (const order of unpaidOnline) {
     await closeOrder({
-      orderId: order._id,
-      match: { status: 'new', paymentMethod: 'razorpay', paymentStatus: { $ne: 'Paid' } },
+      orderId: order.id,
+      match: { status: 'new', paymentMethod: 'razorpay', paymentStatus: { not: 'Paid' } },
       nextStatus: 'cancelled',
       reason: 'Table cleared before payment',
     });
   }
 
-  // Free the table unless someone ordered again while it was being cleared
-  const closedIds = openOrders.map((o) => o._id);
-  const freed = await Table.findOneAndUpdate(
-    { _id: table._id, activeOrderId: { $in: [null, table.activeOrderId, ...closedIds] } },
-    { $set: { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() } },
-    { new: true }
-  );
-  if (freed) emitTableStatusUpdated({ cafeId, table: freed });
+  const closedIds = openOrders.map((o) => o.id);
+  const allowedActiveIds = [
+    ...(table.activeOrderId ? [table.activeOrderId] : []),
+    ...closedIds,
+  ];
+  const freedCount = await prisma.table.updateMany({
+    where: {
+      id: table.id,
+      OR: [
+        { activeOrderId: null },
+        ...(allowedActiveIds.length ? [{ activeOrderId: { in: allowedActiveIds } }] : []),
+      ],
+    },
+    data: { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() },
+  });
+  if (freedCount.count > 0) {
+    const freed = await prisma.table.findUnique({ where: { id: table.id } });
+    if (freed) emitTableStatusUpdated({ cafeId: cid, table: freed });
+  }
 
-  await resolveAssistance({ cafeId, filter: { tableId: table._id } });
-  // Staff confirmed the guests left and settled up: their table session ends here
-  await closeOpenSessionForTable({ cafeId, tableId: table._id, reason: 'cleared', user });
+  await resolveAssistance({ cafeId: cid, where: { tableId: table.id } });
+  await closeOpenSessionForTable({ cafeId: cid, tableId: table.id, reason: 'cleared', user });
 
   await auditWaiter({
-    cafeId,
+    cafeId: cid,
     cafeName,
     user,
     event: `Waiter cleared Table ${table.number}`,
@@ -313,46 +319,53 @@ export async function clearTable({
   };
 }
 
-async function resolveAssistance({ cafeId, filter }) {
-  const open = await AssistanceRequest.find({
-    cafeId,
-    ...filter,
-    status: { $in: ['pending', 'acknowledged'] },
+async function resolveAssistance({ cafeId, where }) {
+  const open = await prisma.assistanceRequest.findMany({
+    where: {
+      cafeId: String(cafeId),
+      ...where,
+      status: { in: ['pending', 'acknowledged'] },
+    },
   });
+  const resolvedList = [];
   for (const request of open) {
-    request.status = 'resolved';
-    request.resolvedAt = new Date();
-    await request.save();
-    emitAssistanceResolved({ cafeId, request });
+    const updated = await prisma.assistanceRequest.update({
+      where: { id: request.id },
+      data: { status: 'resolved', resolvedAt: new Date() },
+    });
+    emitAssistanceResolved({ cafeId, request: updated });
+    resolvedList.push(updated);
   }
-  return open;
+  return resolvedList;
 }
 
-/** PATCH /api/waiter/assistance/:requestId/resolve */
 export async function resolveWaiterAssistance({ cafeId, cafeName, user, requestId }) {
-  if (!mongoose.Types.ObjectId.isValid(String(requestId || ''))) {
+  if (!isValidId(String(requestId || ''))) {
     throw createLifecycleError('Invalid assistance request ID.', 400);
   }
-  const existing = await AssistanceRequest.findOne({ _id: requestId, cafeId });
+  const cid = String(cafeId);
+  const existing = await prisma.assistanceRequest.findFirst({
+    where: { id: String(requestId).trim(), cafeId: cid },
+  });
   if (!existing) throw createLifecycleError('Assistance request not found.', 404);
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), existing.tableId);
 
-  const [resolved] = await resolveAssistance({ cafeId, filter: { _id: existing._id } });
+  const [resolved] = await resolveAssistance({ cafeId: cid, where: { id: existing.id } });
   if (resolved) {
     await auditWaiter({
-      cafeId,
+      cafeId: cid,
       cafeName,
       user,
       event: `Waiter resolved assistance request for Table ${resolved.tableNumber}`,
       action: 'waiter.assistance.resolved',
-      assistanceRequestId: resolved._id,
+      assistanceRequestId: resolved.id,
       tableNumber: resolved.tableNumber,
     });
   }
   const request = resolved || existing;
   return {
     request: {
-      id: request._id.toString(),
+      id: request.id,
       tableNumber: request.tableNumber,
       status: request.status,
       resolvedAt: request.resolvedAt,
@@ -360,65 +373,62 @@ export async function resolveWaiterAssistance({ cafeId, cafeName, user, requestI
   };
 }
 
-// ---------------------------------------------------------------------------
-// Background sweeper
-// ---------------------------------------------------------------------------
-
-/** Cancels online orders nobody paid for. Never cancels when Razorpay could not be asked. */
 async function expireUnpaidOrders({ gatewayOptions, ttlMinutes, now }) {
-  const stale = await Order.find({
-    paymentMethod: 'razorpay',
-    status: 'new',
-    paymentStatus: { $ne: 'Paid' },
-    createdAt: {
-      $gte: new Date(now.getTime() - 24 * HOUR_MS),
-      $lte: new Date(now.getTime() - ttlMinutes * 60 * 1000),
+  const stale = await prisma.order.findMany({
+    where: {
+      paymentMethod: 'razorpay',
+      status: 'new',
+      paymentStatus: { not: 'Paid' },
+      createdAt: {
+        gte: new Date(now.getTime() - 24 * HOUR_MS),
+        lte: new Date(now.getTime() - ttlMinutes * 60 * 1000),
+      },
     },
-  })
-    .sort({ createdAt: 1 })
-    .limit(50);
+    orderBy: { createdAt: 'asc' },
+    take: 50,
+  });
 
   for (const order of stale) {
     const { state } = await reconcileOrderPayment({ order, ...gatewayOptions });
 
-    // Payment found hours later: the guest is long gone, so return the money
     const foundTooLate =
-      state === 'paid' && now.getTime() - order.createdAt.getTime() > 3 * HOUR_MS;
+      state === 'paid' && now.getTime() - new Date(order.createdAt).getTime() > 3 * HOUR_MS;
     if (state !== 'unpaid' && !foundTooLate) continue;
 
     const reason = foundTooLate
       ? 'Payment was confirmed too late to prepare this order'
       : 'Payment was not completed in time';
     const closed = await closeOrder({
-      orderId: order._id,
-      match: { status: 'new', ...(foundTooLate ? {} : { paymentStatus: { $ne: 'Paid' } }) },
+      orderId: order.id,
+      match: { status: 'new', ...(foundTooLate ? {} : { paymentStatus: { not: 'Paid' } }) },
       nextStatus: 'cancelled',
       reason,
     });
     if (closed && foundTooLate) {
-      await refundCancelledOrder({ orderId: order._id, reason, ...gatewayOptions });
+      await refundCancelledOrder({ orderId: order.id, reason, ...gatewayOptions });
     }
   }
 }
 
-/** Finds payments that went through just after their order was closed, so they are refunded. */
 async function checkRecentlyClosedOrders({ gatewayOptions, now }) {
-  const payments = await Payment.find({
-    provider: 'razorpay',
-    status: { $in: ['created', 'pending', 'authorized', 'failed'] },
-    providerOrderId: { $type: 'string' },
-    createdAt: { $gte: new Date(now.getTime() - 2 * HOUR_MS) },
-    $or: [
-      { lastCheckedAt: null },
-      { lastCheckedAt: { $lt: new Date(now.getTime() - 10 * 60 * 1000) } },
-    ],
-  }).limit(50);
+  const payments = await prisma.payment.findMany({
+    where: {
+      provider: 'razorpay',
+      status: { in: ['created', 'pending', 'authorized', 'failed'] },
+      providerOrderId: { not: null },
+      createdAt: { gte: new Date(now.getTime() - 2 * HOUR_MS) },
+      OR: [
+        { lastCheckedAt: null },
+        { lastCheckedAt: { lt: new Date(now.getTime() - 10 * 60 * 1000) } },
+      ],
+    },
+    take: 50,
+  });
 
   for (const payment of payments) {
-    const order = await Order.findById(payment.orderId);
-    // Open unpaid orders are handled by expireUnpaidOrders
+    const order = await prisma.order.findUnique({ where: { id: payment.orderId } });
     if (!order || (order.status === 'new' && order.paymentMethod === 'razorpay')) continue;
-    await Payment.updateOne({ _id: payment._id }, { $set: { lastCheckedAt: now } });
+    await prisma.payment.update({ where: { id: payment.id }, data: { lastCheckedAt: now } });
     await reconcileOrderPayment({ order, ...gatewayOptions });
   }
 }

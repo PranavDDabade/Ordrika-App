@@ -9,8 +9,10 @@ import {
 } from '../middleware/subscription.js';
 import * as adminController from '../controllers/adminController.js';
 import {
+  getBillingPartyBill,
   getTableSession,
   postCloseTableSession,
+  postMarkPartyPaid,
   postTableSessionClosing,
 } from '../controllers/tableSessionController.js';
 
@@ -66,6 +68,8 @@ router.delete('/tables/:tableId', adminController.deleteTable);
 router.patch('/tables/:tableId/assignment', adminController.patchTableAssignment);
 // Table sessions: owners and managers may also close a table that still has open items (audited)
 router.get('/tables/:tableId/session', getTableSession);
+router.get('/tables/:tableId/parties/:partyId/bill', getBillingPartyBill);
+router.post('/tables/:tableId/parties/:partyId/pay', postMarkPartyPaid);
 router.post('/tables/:tableId/session/close', postCloseTableSession);
 router.post('/tables/:tableId/session/closing', postTableSessionClosing);
 

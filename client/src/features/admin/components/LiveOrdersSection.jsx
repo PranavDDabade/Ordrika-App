@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import UpiChecksPanel from '../../../components/staff/UpiChecksPanel.jsx';
 import { AnimatePresence, motion } from 'framer-motion';
-import { RefreshCw, Search, X } from 'lucide-react';
+import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
 import PageHeader from './PageHeader';
 import MetricCard from './MetricCard';
 import {
@@ -39,6 +39,16 @@ function formatPaymentMethodLabel(method) {
   return method || '—';
 }
 
+const ORDER_ACTION_REASONS = Object.freeze([
+  'Item or ingredient out of stock',
+  'Kitchen is too busy right now',
+  'Customer requested cancellation',
+  'Payment issue or unverified UPI',
+  'Kitchen closing / outside service hours',
+]);
+
+const CUSTOM_REASON_VALUE = '__custom__';
+
 const STATUS_TABS = [
   { id: 'tables', label: 'Active · by table' },
   { id: 'all', label: 'All orders' },
@@ -73,7 +83,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
 
   // Confirmation + required reason modal for cancel / reject / complete
-  const [confirmState, setConfirmState] = useState(null); // { orderNumber, nextStatus, reason }
+  const [confirmState, setConfirmState] = useState(null); // { orderNumber, nextStatus, selectedReason, reason }
 
   const loadData = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
@@ -150,11 +160,24 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
   const handleExecuteStatusTransition = async (event) => {
     if (event) event.preventDefault();
     if (!confirmState) return;
-    const { orderNumber, nextStatus, reason } = confirmState;
+    const { orderNumber, nextStatus, selectedReason = '', reason = '' } = confirmState;
+    const isTermination = nextStatus === 'cancelled' || nextStatus === 'rejected';
+    const manualReason = String(reason || '').trim();
 
-    if ((nextStatus === 'cancelled' || nextStatus === 'rejected') && !String(reason || '').trim()) {
-      setActionError(`Please provide a reason to mark order #${orderNumber} as ${nextStatus}.`);
-      return;
+    let resolvedReason = '';
+    if (isTermination) {
+      if (selectedReason === CUSTOM_REASON_VALUE) {
+        resolvedReason = manualReason;
+      } else if (selectedReason) {
+        resolvedReason = manualReason ? `${selectedReason} — ${manualReason}` : selectedReason;
+      } else {
+        resolvedReason = manualReason;
+      }
+
+      if (!resolvedReason) {
+        setActionError(`Please select or enter a reason to mark order #${orderNumber} as ${nextStatus}.`);
+        return;
+      }
     }
 
     setUpdatingOrderNum(orderNumber);
@@ -162,7 +185,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
     try {
       const res = await updateAdminOrderStatus(orderNumber, {
         status: nextStatus,
-        reason,
+        reason: resolvedReason.slice(0, 250),
       });
       setConfirmState(null);
       if (selectedOrder && selectedOrder.orderNumber === orderNumber && res?.order) {
@@ -659,6 +682,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                         setConfirmState({
                           orderNumber: selectedOrder.orderNumber,
                           nextStatus: 'rejected',
+                          selectedReason: '',
                           reason: '',
                         })
                       }
@@ -675,6 +699,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                         setConfirmState({
                           orderNumber: selectedOrder.orderNumber,
                           nextStatus: 'cancelled',
+                          selectedReason: '',
                           reason: '',
                         })
                       }
@@ -691,6 +716,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                         setConfirmState({
                           orderNumber: selectedOrder.orderNumber,
                           nextStatus: 'completed',
+                          selectedReason: '',
                           reason: '',
                         })
                       }
@@ -757,24 +783,70 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
 
               {(confirmState.nextStatus === 'cancelled' ||
                 confirmState.nextStatus === 'rejected') && (
-                <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">
-                    Reason (required)
-                  </span>
-                  <input
-                    type="text"
-                    required
-                    maxLength={250}
-                    value={confirmState.reason}
-                    onChange={(e) =>
-                      setConfirmState((prev) =>
-                        prev ? { ...prev, reason: e.target.value } : null
-                      )
-                    }
-                    placeholder="e.g. Ingredient out of stock / Customer requested"
-                    className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
-                  />
-                </label>
+                <div className="flex flex-col gap-3">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-sans text-[12px] text-muted">
+                      Select a reason
+                    </span>
+                    <div className="relative">
+                      <select
+                        aria-label="Order rejection or cancellation reason"
+                        value={confirmState.selectedReason || ''}
+                        onChange={(e) => {
+                          setActionError('');
+                          setConfirmState((prev) =>
+                            prev ? { ...prev, selectedReason: e.target.value } : null
+                          );
+                        }}
+                        className="w-full appearance-none bg-background rounded-md pl-3 pr-9 py-2.5 font-sans text-[14px] text-text border border-border focus:outline-none focus:ring-2 focus:ring-primary"
+                      >
+                        <option value="">Choose a preset reason...</option>
+                        {ORDER_ACTION_REASONS.map((label) => (
+                          <option key={label} value={label}>
+                            {label}
+                          </option>
+                        ))}
+                        <option value={CUSTOM_REASON_VALUE}>Other reason (enter manually)</option>
+                      </select>
+                      <ChevronDown className="w-4 h-4 text-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                    </div>
+                  </label>
+
+                  <label className="flex flex-col gap-1.5">
+                    <span className="font-sans text-[12px] text-muted">
+                      {confirmState.selectedReason === CUSTOM_REASON_VALUE || !confirmState.selectedReason
+                        ? 'Manual reason (required if no preset picked)'
+                        : 'Additional manual note (optional)'}
+                    </span>
+                    <textarea
+                      rows={2}
+                      required={
+                        confirmState.selectedReason === CUSTOM_REASON_VALUE ||
+                        !confirmState.selectedReason
+                      }
+                      maxLength={250}
+                      value={confirmState.reason}
+                      onChange={(e) => {
+                        setActionError('');
+                        setConfirmState((prev) =>
+                          prev ? { ...prev, reason: e.target.value } : null
+                        );
+                      }}
+                      placeholder={
+                        confirmState.selectedReason === CUSTOM_REASON_VALUE || !confirmState.selectedReason
+                          ? 'Type your custom reason...'
+                          : 'Add extra details for the guest (optional)...'
+                      }
+                      className="bg-background rounded-md px-3 py-2 font-sans text-[14px] text-text border border-border resize-none focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {actionError && (
+                <p role="alert" className="font-sans text-[13px] text-danger">
+                  {actionError}
+                </p>
               )}
 
               <div className="flex items-center justify-end gap-2 pt-2">

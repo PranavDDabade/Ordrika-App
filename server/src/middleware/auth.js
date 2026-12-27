@@ -5,7 +5,7 @@ import {
 import { runWithRequestCafe } from '../utils/cafeBasics.js';
 
 /**
- * Verifies the Bearer JWT, confirms an active non-revoked session in MongoDB,
+ * Verifies the Bearer JWT, confirms an active non-revoked session in PostgreSQL,
  * enforces account & cafe status, and attaches trusted user & tenant context to req.
  */
 export async function protect(req, _res, next) {

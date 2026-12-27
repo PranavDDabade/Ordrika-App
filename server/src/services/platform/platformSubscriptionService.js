@@ -1,11 +1,5 @@
-import mongoose from 'mongoose';
-import { BillingSettings, getBillingSettings } from '../../models/BillingSettings.js';
-import { Cafe } from '../../models/Cafe.js';
-import { SecurityEvent } from '../../models/SecurityEvent.js';
-import { Subscription } from '../../models/Subscription.js';
-import { SubscriptionPayment } from '../../models/SubscriptionPayment.js';
-import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
-import { User } from '../../models/User.js';
+import { prisma, withTransaction } from '../../config/db.js';
+import { getBillingSettings } from '../../models/BillingSettings.js';
 import { emitSubscriptionChanged } from '../../socket/socketEvents.js';
 import { FEATURE_CATALOG } from '../../utils/planFeatures.js';
 import { evaluateSubscription, syncCafeStatus } from '../subscription/subscriptionAccessService.js';
@@ -24,26 +18,22 @@ import {
 } from './platformHelpers.js';
 
 const LIVE = ['Trial', 'Active', 'Past due'];
-const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-// ─── FORMAT + LIST ───────────────────────────────────────────────────────────
 
 export function formatSubscription(sub, { owner = null, lastPayment = null } = {}) {
-  const cafe = sub.cafeId?.name ? sub.cafeId : null;
-  const plan = sub.planId?.name ? sub.planId : null;
+  const cafe = sub.cafe?.name ? sub.cafe : null;
+  const plan = sub.plan?.name ? sub.plan : null;
   const access = evaluateSubscription(sub);
   return {
-    id: sub._id.toString(),
-    cafeId: String(cafe?._id || sub.cafeId || ''),
+    id: String(sub.id || sub._id),
+    cafeId: String(cafe?.id || sub.cafeId || ''),
     cafeName: cafe?.name || null,
     cafeSlug: cafe?.slug || null,
     ownerName: owner?.name || null,
     ownerEmail: owner?.email || cafe?.contactEmail || null,
-    planId: plan ? plan._id.toString() : sub.planId ? String(sub.planId) : null,
+    planId: plan ? plan.id : sub.planId ? String(sub.planId) : null,
     planName: plan?.name || sub.planSnapshot?.name || (sub.source === 'trial' ? 'Free trial' : null),
     planSlug: plan?.slug || null,
     monthlyPricePaise: plan?.monthlyPricePaise ?? null,
-    // Price of the current period, which may differ from today's plan price
     pricePaise: sub.planSnapshot?.pricePaise ?? null,
     billingCycle: sub.billingCycle || null,
     source: sub.source,
@@ -70,126 +60,167 @@ export function formatSubscription(sub, { owner = null, lastPayment = null } = {
   };
 }
 
-const populateForFormat = (query) =>
-  query
-    .populate('cafeId', '_id name slug contactEmail')
-    .populate('planId', '_id name slug monthlyPricePaise yearlyPricePaise');
+const includeForFormat = {
+  cafe: { select: { id: true, name: true, slug: true, contactEmail: true } },
+  plan: { select: { id: true, name: true, slug: true, monthlyPricePaise: true, yearlyPricePaise: true } },
+};
 
 async function addOwnersAndPayments(subs) {
-  const cafeIds = subs.map((s) => s.cafeId?._id || s.cafeId).filter(Boolean);
+  const cafeIds = [...new Set(subs.map((s) => s.cafe?.id || s.cafeId).filter(Boolean).map(String))];
+  if (cafeIds.length === 0) return [];
   const [owners, payments] = await Promise.all([
-    User.find({ cafeId: { $in: cafeIds }, role: 'owner' }).sort({ createdAt: -1 }).select('name email cafeId'),
-    SubscriptionPayment.aggregate([
-      { $match: { cafeId: { $in: cafeIds } } },
-      { $sort: { createdAt: -1 } },
-      { $group: { _id: '$cafeId', status: { $first: '$status' } } },
-    ]),
+    prisma.user.findMany({
+      where: { cafeId: { in: cafeIds }, role: 'owner' },
+      orderBy: { createdAt: 'desc' },
+      select: { name: true, email: true, cafeId: true },
+    }),
+    prisma.subscriptionPayment.findMany({
+      where: { cafeId: { in: cafeIds } },
+      orderBy: { createdAt: 'desc' },
+      select: { cafeId: true, status: true },
+    }),
   ]);
-  const ownerByCafe = new Map(owners.map((o) => [String(o.cafeId), o]));
-  const paymentByCafe = new Map(payments.map((p) => [String(p._id), p]));
+  const ownerByCafe = new Map();
+  for (const o of owners) {
+    if (!ownerByCafe.has(String(o.cafeId))) ownerByCafe.set(String(o.cafeId), o);
+  }
+  const paymentByCafe = new Map();
+  for (const p of payments) {
+    if (!paymentByCafe.has(String(p.cafeId))) paymentByCafe.set(String(p.cafeId), p);
+  }
   return subs.map((sub) => {
-    const cafeId = String(sub.cafeId?._id || sub.cafeId);
+    const cid = String(sub.cafe?.id || sub.cafeId);
     return formatSubscription(sub, {
-      owner: ownerByCafe.get(cafeId),
-      lastPayment: paymentByCafe.get(cafeId),
+      owner: ownerByCafe.get(cid),
+      lastPayment: paymentByCafe.get(cid),
     });
   });
 }
 
-/** Cafe ids whose name, slug, contact email or owner matches the search text. */
 async function findCafeIds(search) {
-  const regex = new RegExp(escapeRegex(search.slice(0, 80)), 'i');
+  const term = String(search || '').slice(0, 80);
   const [cafes, owners] = await Promise.all([
-    Cafe.find({ $or: [{ name: regex }, { slug: regex }, { contactEmail: regex }] }).select('_id').limit(1000),
-    User.find({ role: 'owner', cafeId: { $ne: null }, $or: [{ name: regex }, { email: regex }] })
-      .select('cafeId')
-      .limit(1000),
+    prisma.cafe.findMany({
+      where: {
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { slug: { contains: term, mode: 'insensitive' } },
+          { contactEmail: { contains: term, mode: 'insensitive' } },
+        ],
+      },
+      select: { id: true },
+      take: 1000,
+    }),
+    prisma.user.findMany({
+      where: {
+        role: 'owner',
+        cafeId: { not: null },
+        OR: [
+          { name: { contains: term, mode: 'insensitive' } },
+          { email: { contains: term, mode: 'insensitive' } },
+        ],
+      },
+      select: { cafeId: true },
+      take: 1000,
+    }),
   ]);
-  return [...cafes.map((c) => c._id), ...owners.map((o) => o.cafeId)];
+  return [...new Set([...cafes.map((c) => c.id), ...owners.map((o) => o.cafeId).filter(Boolean)])];
 }
 
-/** Matches what admins see: an ended period counts as Expired even before the job has run. */
 function statusFilter(status, now) {
-  if (LIVE.includes(status)) return { status, renewalDate: { $gt: now } };
+  if (LIVE.includes(status)) return { status, renewalDate: { gt: now } };
   if (status === 'Expired') {
-    return { $or: [{ status: 'Expired' }, { status: { $in: LIVE }, renewalDate: { $lte: now } }] };
+    return {
+      OR: [{ status: 'Expired' }, { status: { in: LIVE }, renewalDate: { lte: now } }],
+    };
   }
   return { status };
 }
 
 export async function listSubscriptions({ query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20, 100);
-  const filter = {};
-  if (query.status) Object.assign(filter, statusFilter(String(query.status).trim(), new Date()));
-  if (query.planId) filter.planId = toObjectId(query.planId, 'planId');
-  if (['monthly', 'yearly'].includes(query.billingCycle)) filter.billingCycle = query.billingCycle;
+  const where = {};
+  if (query.status) Object.assign(where, statusFilter(String(query.status).trim(), new Date()));
+  if (query.planId) where.planId = toObjectId(query.planId, 'planId');
+  if (['monthly', 'yearly'].includes(query.billingCycle)) where.billingCycle = query.billingCycle;
   if (typeof query.search === 'string' && query.search.trim()) {
-    filter.cafeId = { $in: await findCafeIds(query.search.trim()) };
+    where.cafeId = { in: await findCafeIds(query.search.trim()) };
   }
   const [subs, total] = await Promise.all([
-    populateForFormat(Subscription.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit)),
-    Subscription.countDocuments(filter),
+    prisma.subscription.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+      include: includeForFormat,
+    }),
+    prisma.subscription.count({ where }),
   ]);
   return {
-    // A cafe removed directly in the database leaves nothing to show
-    subscriptions: await addOwnersAndPayments(subs.filter((s) => s.cafeId)),
+    subscriptions: await addOwnersAndPayments(subs.filter((s) => s.cafe)),
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
   };
 }
 
-// ─── OVERVIEW ────────────────────────────────────────────────────────────────
-
 export async function getSubscriptionOverview({ now = new Date() } = {}) {
-  const inPeriod = { renewalDate: { $gt: now } };
+  const inPeriod = { renewalDate: { gt: now } };
   const [
-    totalCafes, activeTrials, activeSubscriptions, expiredSubscriptions, cancelledSubscriptions,
-    suspendedSubscriptions, recurring, revenue, failedPayments, upcoming,
+    totalCafes,
+    activeTrials,
+    activeSubscriptions,
+    expiredSubscriptions,
+    cancelledSubscriptions,
+    suspendedSubscriptions,
+    recurringSubs,
+    paidSubPayments,
+    failedPayments,
+    upcoming,
   ] = await Promise.all([
-    Cafe.countDocuments(),
-    Subscription.countDocuments({ status: 'Trial', ...inPeriod }),
-    Subscription.countDocuments({ status: { $in: ['Active', 'Past due'] }, ...inPeriod }),
-    Subscription.countDocuments({
-      $or: [
-        { status: { $in: ['Expired', 'Pending', 'Payment failed'] } },
-        { status: { $in: LIVE }, renewalDate: { $lte: now } },
-      ],
-    }),
-    Subscription.countDocuments({ status: 'Cancelled' }),
-    Subscription.countDocuments({ status: 'Suspended' }),
-    // Recurring revenue: subscriptions paid through Razorpay that have not been cancelled
-    Subscription.aggregate([
-      { $match: { status: { $in: ['Active', 'Past due'] }, source: 'payment', ...inPeriod } },
-      {
-        $group: {
-          _id: null,
-          mrr: {
-            $sum: {
-              $cond: [
-                { $eq: ['$billingCycle', 'yearly'] },
-                { $divide: ['$planSnapshot.pricePaise', 12] },
-                '$planSnapshot.pricePaise',
-              ],
-            },
-          },
-        },
+    prisma.cafe.count(),
+    prisma.subscription.count({ where: { status: 'Trial', ...inPeriod } }),
+    prisma.subscription.count({ where: { status: { in: ['Active', 'Past due'] }, ...inPeriod } }),
+    prisma.subscription.count({
+      where: {
+        OR: [
+          { status: { in: ['Expired', 'Pending', 'Payment failed'] } },
+          { status: { in: LIVE }, renewalDate: { lte: now } },
+        ],
       },
-    ]),
-    SubscriptionPayment.aggregate([
-      { $match: { status: { $in: ['captured', 'refunded'] } } },
-      { $group: { _id: null, total: { $sum: { $subtract: ['$amountPaise', '$refundedAmountPaise'] } } } },
-    ]),
-    SubscriptionPayment.countDocuments({ status: 'failed' }),
-    populateForFormat(
-      Subscription.find({
-        status: { $in: [...LIVE, 'Cancelled'] },
+    }),
+    prisma.subscription.count({ where: { status: 'Cancelled' } }),
+    prisma.subscription.count({ where: { status: 'Suspended' } }),
+    prisma.subscription.findMany({
+      where: { status: { in: ['Active', 'Past due'] }, source: 'payment', ...inPeriod },
+      select: { billingCycle: true, planSnapshot: true },
+    }),
+    prisma.subscriptionPayment.findMany({
+      where: { status: { in: ['captured', 'refunded'] } },
+      select: { amountPaise: true, refundedAmountPaise: true },
+    }),
+    prisma.subscriptionPayment.count({ where: { status: 'failed' } }),
+    prisma.subscription.findMany({
+      where: {
+        status: { in: [...LIVE, 'Cancelled'] },
         terminatedAt: null,
-        renewalDate: { $gt: now, $lte: new Date(now.getTime() + 7 * DAY_MS) },
-      })
-        .sort({ renewalDate: 1 })
-        .limit(10)
-    ),
+        renewalDate: { gt: now, lte: new Date(now.getTime() + 7 * DAY_MS) },
+      },
+      orderBy: { renewalDate: 'asc' },
+      take: 10,
+      include: includeForFormat,
+    }),
   ]);
-  const mrr = recurring[0]?.mrr || 0;
+
+  let mrr = 0;
+  for (const s of recurringSubs) {
+    const price = Number(s.planSnapshot?.pricePaise || 0);
+    mrr += s.billingCycle === 'yearly' ? price / 12 : price;
+  }
+
+  let totalRevenuePaise = 0;
+  for (const p of paidSubPayments) {
+    totalRevenuePaise += (p.amountPaise || 0) - (p.refundedAmountPaise || 0);
+  }
+
   return {
     totalCafes,
     activeTrials,
@@ -199,13 +230,11 @@ export async function getSubscriptionOverview({ now = new Date() } = {}) {
     suspendedSubscriptions,
     monthlyRecurringRevenuePaise: Math.round(mrr),
     annualRecurringRevenuePaise: Math.round(mrr * 12),
-    totalRevenuePaise: revenue[0]?.total || 0,
+    totalRevenuePaise,
     failedPayments,
-    upcomingExpirations: upcoming.filter((s) => s.cafeId).map((s) => formatSubscription(s)),
+    upcomingExpirations: upcoming.filter((s) => s.cafe).map((s) => formatSubscription(s)),
   };
 }
-
-// ─── PAYMENTS + AUDIT ────────────────────────────────────────────────────────
 
 const PAYMENT_FILTERS = {
   successful: ['captured'],
@@ -217,36 +246,41 @@ const PAYMENT_FILTERS = {
 
 export async function listSubscriptionPayments({ query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20, 100);
-  const filter = {};
+  const where = {};
   if (query.status) {
     const statuses = PAYMENT_FILTERS[query.status];
     if (!statuses) throw createPlatformError('Unknown payment status filter.', 400);
-    filter.status = { $in: statuses };
+    where.status = { in: statuses };
   }
-  if (query.cafeId) filter.cafeId = toObjectId(query.cafeId, 'cafeId');
+  if (query.cafeId) where.cafeId = toObjectId(query.cafeId, 'cafeId');
   if (typeof query.search === 'string' && query.search.trim()) {
     const text = query.search.trim();
-    filter.$or = [
+    const matchedCafeIds = await findCafeIds(text);
+    where.OR = [
       { providerOrderId: text },
       { providerPaymentId: text },
-      { cafeId: { $in: await findCafeIds(text) } },
+      ...(matchedCafeIds.length ? [{ cafeId: { in: matchedCafeIds } }] : []),
     ];
   }
   const [payments, total] = await Promise.all([
-    SubscriptionPayment.find(filter)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('cafeId', 'name')
-      .populate('ownerId', 'name email'),
-    SubscriptionPayment.countDocuments(filter),
+    prisma.subscriptionPayment.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+      include: {
+        cafe: { select: { name: true } },
+        owner: { select: { name: true, email: true } },
+      },
+    }),
+    prisma.subscriptionPayment.count({ where }),
   ]);
   return {
     payments: payments.map((p) => ({
       ...formatSubscriptionPayment(p),
-      cafeName: p.cafeId?.name || 'Removed cafe',
-      ownerName: p.ownerId?.name || '',
-      ownerEmail: p.ownerId?.email || '',
+      cafeName: p.cafe?.name || 'Removed cafe',
+      ownerName: p.owner?.name || '',
+      ownerEmail: p.owner?.email || '',
     })),
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
   };
@@ -254,18 +288,30 @@ export async function listSubscriptionPayments({ query = {} }) {
 
 export async function listSubscriptionAuditLogs({ query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20, 100);
-  const filter = { action: /^(platform\.(subscription|plan|billing)|subscription)\./ };
-  if (query.cafeId) filter.cafeId = toObjectId(query.cafeId, 'cafeId');
+  const where = {
+    OR: [
+      { action: { startsWith: 'platform.subscription.' } },
+      { action: { startsWith: 'platform.plan.' } },
+      { action: { startsWith: 'platform.billing.' } },
+      { action: { startsWith: 'subscription.' } },
+    ],
+  };
+  if (query.cafeId) where.cafeId = toObjectId(query.cafeId, 'cafeId');
   const [logs, total] = await Promise.all([
-    SecurityEvent.find(filter).sort({ occurredAt: -1 }).skip(skip).limit(limit),
-    SecurityEvent.countDocuments(filter),
+    prisma.securityEvent.findMany({
+      where,
+      orderBy: { occurredAt: 'desc' },
+      skip,
+      take: limit,
+    }),
+    prisma.securityEvent.count({ where }),
   ]);
   return {
     logs: logs.map((log) => ({
-      id: log._id.toString(),
+      id: log.id,
       action: log.action,
       event: log.event,
-      adminId: log.userId ? log.userId.toString() : null,
+      adminId: log.userId ? String(log.userId) : null,
       adminName: log.userName,
       cafeName: log.cafeId ? log.workspaceName : '',
       reason: log.reason || '',
@@ -276,8 +322,6 @@ export async function listSubscriptionAuditLogs({ query = {} }) {
     pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
   };
 }
-
-// ─── SETTINGS ────────────────────────────────────────────────────────────────
 
 export async function readBillingSettings() {
   return { settings: await getBillingSettings(), featureCatalog: FEATURE_CATALOG };
@@ -301,11 +345,11 @@ export async function updateBillingSettings({ actor, body = {} }) {
   }
   if (!Object.keys(update).length) throw createPlatformError('Nothing to update.', 400);
   const before = await getBillingSettings();
-  await BillingSettings.updateOne(
-    { key: 'billing' },
-    { $set: update },
-    { upsert: true, setDefaultsOnInsert: true }
-  );
+  await prisma.billingSettings.upsert({
+    where: { key: 'billing' },
+    create: { key: 'billing', ...update },
+    update,
+  });
   const changes = Object.entries(update).map(([k, v]) => `${k}: ${before[k] || '-'} -> ${v || '-'}`);
   await recordPlatformAudit({
     user: actor,
@@ -314,8 +358,6 @@ export async function updateBillingSettings({ actor, body = {} }) {
   });
   return readBillingSettings();
 }
-
-// ─── MANUAL ACTIONS (super admin) ────────────────────────────────────────────
 
 function readReason(body) {
   const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
@@ -333,8 +375,8 @@ function readDays(value, label = 'days') {
   return days;
 }
 
-async function findActivePlan(planId, session) {
-  const plan = await SubscriptionPlan.findById(toObjectId(planId, 'planId')).session(session);
+async function findActivePlan(planId, tx) {
+  const plan = await tx.subscriptionPlan.findUnique({ where: { id: toObjectId(planId, 'planId') } });
   if (!plan || plan.isActive === false) {
     throw createPlatformError('The chosen plan does not exist or is inactive.', 400);
   }
@@ -343,48 +385,62 @@ async function findActivePlan(planId, session) {
 
 const snapshotOf = (plan, pricePaise) => ({ name: plan.name, slug: plan.slug, pricePaise });
 
-/**
- * Runs one admin change: requires a reason, saves the subscription, the cafe status and the audit
- * entry together, then informs the cafe. `change` edits the document and returns a description.
- */
 async function adminChange({ subscriptionId, actor, body = {}, action, change }) {
   const id = toObjectId(subscriptionId, 'subscriptionId');
   const reason = readReason(body);
-  const session = await mongoose.startSession();
   let sub;
   let event;
   let auditId;
-  try {
-    await session.withTransaction(async () => {
-      const now = new Date();
-      sub = await Subscription.findById(id).session(session);
-      if (!sub) throw createPlatformError('Subscription not found.', 404);
-      const cafe = await Cafe.findById(sub.cafeId).select('name').session(session);
-      if (!cafe) throw createPlatformError('The cafe of this subscription no longer exists.', 404);
-      const previousStatus = sub.status;
-      const access = evaluateSubscription(sub, now);
-      event = await change({ sub, access, now, session, reason });
-      await sub.save({ session });
-      await syncCafeStatus({ sub, session, now });
-      const audit = await recordPlatformAudit(
-        {
-          user: actor,
-          action: `platform.subscription.${action}`,
-          event: `${event} for cafe "${cafe.name}"`,
-          cafeId: cafe._id,
-          workspaceName: cafe.name,
-          previousStatus,
-          newStatus: sub.status,
-          reason,
-          subscriptionId: sub._id,
-        },
-        session
-      );
-      auditId = audit._id;
+
+  await withTransaction(async (tx) => {
+    const now = new Date();
+    const existing = await tx.subscription.findUnique({ where: { id } });
+    if (!existing) throw createPlatformError('Subscription not found.', 404);
+    const cafe = await tx.cafe.findUnique({
+      where: { id: existing.cafeId },
+      select: { id: true, name: true },
     });
-  } finally {
-    await session.endSession();
-  }
+    if (!cafe) throw createPlatformError('The cafe of this subscription no longer exists.', 404);
+
+    const previousStatus = existing.status;
+    const access = evaluateSubscription(existing, now);
+    const draft = {
+      ...existing,
+      trial: { ...(existing.trial || {}) },
+      cancellations: [...(Array.isArray(existing.cancellations) ? existing.cancellations : [])],
+    };
+    event = await change({ sub: draft, access, now, session: tx, reason });
+
+    const {
+      id: _id,
+      cafeId: _cid,
+      createdAt: _c,
+      updatedAt: _u,
+      ...updateFields
+    } = draft;
+
+    sub = await tx.subscription.update({
+      where: { id: existing.id },
+      data: updateFields,
+    });
+    await syncCafeStatus({ sub, session: tx, now });
+
+    const audit = await recordPlatformAudit(
+      {
+        user: actor,
+        action: `platform.subscription.${action}`,
+        event: `${event} for cafe "${cafe.name}"`,
+        cafeId: cafe.id,
+        workspaceName: cafe.name,
+        previousStatus,
+        newStatus: sub.status,
+        reason,
+        subscriptionId: sub.id,
+      },
+      tx
+    );
+    auditId = audit.id;
+  });
 
   await notifyCafe({
     sub,
@@ -393,7 +449,10 @@ async function adminChange({ subscriptionId, actor, body = {}, action, change })
     dedupeKey: `audit:${auditId}`,
   });
   await emitSubscriptionChanged({ subscription: sub });
-  const fresh = await populateForFormat(Subscription.findById(sub._id));
+  const fresh = await prisma.subscription.findUnique({
+    where: { id: sub.id },
+    include: includeForFormat,
+  });
   const [subscription] = await addOwnersAndPayments([fresh]);
   return { subscription };
 }
@@ -420,11 +479,15 @@ export function extendSubscription({ body = {}, ...args }) {
       if (sub.terminatedAt) {
         throw createPlatformError('This subscription was terminated. Activate a plan instead.', 409);
       }
-      sub.renewalDate = new Date(Math.max(now.getTime(), sub.renewalDate.getTime()) + days * DAY_MS);
+      sub.renewalDate = new Date(
+        Math.max(now.getTime(), new Date(sub.renewalDate).getTime()) + days * DAY_MS
+      );
       if (!access.hasAccess && !['Suspended', 'Cancelled'].includes(sub.status)) {
         sub.status = sub.planId ? 'Active' : 'Trial';
       }
-      if (sub.status === 'Trial') sub.trial.endsAt = sub.renewalDate;
+      if (sub.status === 'Trial') {
+        sub.trial = { ...(sub.trial || {}), endsAt: sub.renewalDate.toISOString() };
+      }
       sub.expiredAt = null;
       return `Extended by ${days} day${days === 1 ? '' : 's'}`;
     },
@@ -444,7 +507,7 @@ export function activateSubscription({ body = {}, ...args }) {
       }
       if (!body.planId && !sub.planId) throw createPlatformError('Choose a plan to activate.', 400);
       const plan = await findActivePlan(body.planId || sub.planId, session);
-      sub.planId = plan._id;
+      sub.planId = plan.id;
       sub.status = 'Active';
       sub.source = 'admin';
       sub.billingCycle = cycle;
@@ -468,8 +531,7 @@ export function changeSubscriptionPlan({ body = {}, ...args }) {
       }
       const plan = await findActivePlan(body.planId, session);
       const from = sub.planSnapshot?.name || 'Free trial';
-      sub.planId = plan._id;
-      // The end date and the price already paid stay the same
+      sub.planId = plan.id;
       sub.planSnapshot = snapshotOf(plan, sub.planSnapshot?.pricePaise || 0);
       return `Changed plan from ${from} to ${plan.name}`;
     },
@@ -494,12 +556,12 @@ export function cancelSubscription({ body = {}, actor, ...args }) {
         sub.expiredAt = now;
       }
       sub.cancellations.push({
-        at: now,
-        byUserId: actor._id,
+        at: now.toISOString(),
+        byUserId: String(actor.id || actor._id),
         byRole: actor.role,
         reason,
         immediate,
-        accessUntil: immediate ? now : sub.renewalDate,
+        accessUntil: (immediate ? now : new Date(sub.renewalDate)).toISOString(),
       });
       return immediate ? 'Cancelled and ended access now' : 'Cancelled at the end of the paid period';
     },
@@ -522,7 +584,6 @@ export function suspendSubscription(args) {
   });
 }
 
-/** Lifts a suspension. The end date is not moved; use extend to give days back. */
 export function reactivateSubscription(args) {
   return adminChange({
     ...args,
@@ -548,9 +609,8 @@ export function grantComplimentary({ body = {}, ...args }) {
       assertNotSuspended(sub);
       const days = readDays(body.days);
       const plan = await findActivePlan(body.planId, session);
-      // Never shortens time the cafe already has
-      const base = access.hasAccess ? sub.renewalDate.getTime() : now.getTime();
-      sub.planId = plan._id;
+      const base = access.hasAccess ? new Date(sub.renewalDate).getTime() : now.getTime();
+      sub.planId = plan.id;
       sub.status = 'Active';
       sub.source = 'complimentary';
       sub.billingCycle = null;

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, Check, CreditCard, Loader2, Receipt, RefreshCw } from 'lucide-react';
+import { BellRing, Check, CreditCard, Download, Loader2, PlusCircle, Printer, Receipt, RefreshCw, Users } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import {
   claimBillUpi,
@@ -14,9 +14,11 @@ import { openRazorpayCheckout } from '../../../services/paymentService.js';
 import { cafeUpi, paymentMethodsSetting } from '../utils/paymentOptions.js';
 import UpiPayPanel from '../components/UpiPayPanel.jsx';
 import { formatPaise } from '../../../utils/currency.js';
+import { computeGstSplit, downloadTableBill, printTableBill } from '../../../utils/receipt.js';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import BillingPartyModal from '../components/BillingPartyModal.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
 
@@ -33,6 +35,8 @@ function BillContent() {
     cafe,
     qrCredentials,
     table,
+    tableSession,
+    participantToken,
     openOrderSessions,
     socketConnectionState,
     assistanceByType,
@@ -40,6 +44,7 @@ function BillContent() {
     lastUpiUpdate,
     requestAssistance,
     refreshCafeSettings,
+    switchBillingParty,
   } = useCustomerSession();
 
   const t = useT();
@@ -49,12 +54,18 @@ function BillContent() {
   // idle | opening | verifying | paid
   const [payState, setPayState] = useState('idle');
   const [payNotice, setPayNotice] = useState('');
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [creatingBill, setCreatingBill] = useState(false);
   const methods = paymentMethodsSetting(cafe);
   const onlineAllowed = methods !== 'counter';
   const counterAllowed = methods !== 'online';
   // The cafe's own UPI ID replaces the platform's Razorpay checkout: money goes straight to the cafe
   const upi = cafeUpi(cafe);
   const razorpayOnline = onlineAllowed && !upi;
+  const activePartyId = tableSession?.billingParty?.id || bill?.billingParty?.id || '';
+  const billCreds = qrCredentials
+    ? { ...qrCredentials, participantToken: participantToken || '' }
+    : null;
 
   // How the bill can be paid comes from the owner's settings, which may have changed since the scan
   useEffect(() => {
@@ -62,30 +73,33 @@ function BillContent() {
   }, [refreshCafeSettings]);
 
   const loadBill = useCallback(async () => {
-    if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) return;
+    if (!billCreds?.cafeSlug || !billCreds?.qrToken) return;
     setLoading(true);
     try {
-      setBill(await getTableBill(qrCredentials));
+      const next = await getTableBill(billCreds);
+      setBill(next);
+      if (next?.billingParty?.isPaidLocked) setPayState('paid');
+      else if (payState === 'paid' && (next?.orders || []).length > 0) setPayState('idle');
       setError('');
     } catch (err) {
       setError(err?.message || t('billPage.loadError'));
     } finally {
       setLoading(false);
     }
-  }, [qrCredentials]);
+  }, [billCreds?.cafeSlug, billCreds?.qrToken, billCreds?.participantToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Reload when this phone's orders change status (e.g. one gets cancelled or served)
-  const ordersKey = openOrderSessions
+  // Reload when this billing party's orders or party membership change
+  const ordersKey = `${activePartyId}|${openOrderSessions
     .map((s) => `${s.orderNumber}:${s.order?.status}:${s.order?.paymentStatus}`)
-    .join('|');
+    .join('|')}`;
   useEffect(() => {
     loadBill();
   }, [loadBill, ordersKey]);
 
   // A payment made just before the page was closed shows up here when the guest comes back
   useEffect(() => {
-    if (!razorpayOnline || !qrCredentials?.qrToken) return;
-    refreshBillPayment(qrCredentials)
+    if (!razorpayOnline || !billCreds?.qrToken) return;
+    refreshBillPayment(billCreds)
       .then((result) => {
         if (result?.changed) {
           setBill(result.bill);
@@ -93,17 +107,20 @@ function BillContent() {
         }
       })
       .catch(() => {});
-  }, [razorpayOnline, qrCredentials]);
+  }, [razorpayOnline, billCreds?.qrToken, billCreds?.participantToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Staff checked a UPI payment for this table (or another guest sent one): show the new state
+  // Staff checked a UPI payment for THIS billing party: show the new state
   useEffect(() => {
     if (!lastUpiUpdate) return;
+    if (lastUpiUpdate.billingPartyId && activePartyId && String(lastUpiUpdate.billingPartyId) !== String(activePartyId)) {
+      return;
+    }
     if (lastUpiUpdate.status === 'confirmed') setPayState('paid');
     loadBill();
-  }, [lastUpiUpdate, loadBill]);
+  }, [lastUpiUpdate, activePartyId, loadBill]);
 
   const submitUpi = async (reference) => {
-    const result = await claimBillUpi(qrCredentials, reference);
+    const result = await claimBillUpi(billCreds, reference);
     if (result?.bill) setBill(result.bill);
   };
 
@@ -113,7 +130,7 @@ function BillContent() {
     setPayState('opening');
     let checkout;
     try {
-      checkout = await startBillPayment(qrCredentials);
+      checkout = await startBillPayment(billCreds);
     } catch (err) {
       setPayState('idle');
       setPayNotice(err?.message || t('billPage.notCompleted'));
@@ -129,7 +146,7 @@ function BillContent() {
       });
     } catch (modalErr) {
       // The window can be closed after a UPI app has already taken the money
-      const result = await refreshBillPayment(qrCredentials).catch(() => null);
+      const result = await refreshBillPayment(billCreds).catch(() => null);
       if (result?.changed) {
         setBill(result.bill);
         setPayState('paid');
@@ -141,7 +158,7 @@ function BillContent() {
     }
     setPayState('verifying');
     try {
-      const result = await verifyBillPayment(qrCredentials, response);
+      const result = await verifyBillPayment(billCreds, response);
       if (result?.bill) setBill(result.bill);
       setPayState('paid');
     } catch (err) {
@@ -218,18 +235,34 @@ function BillContent() {
         <div className="flex flex-col gap-0.5">
           <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">{t('billPage.title')}</h1>
           <p className="font-sans text-[13px] text-muted">
-            {t('billPage.subtitle', { table: tableLabel })}
+            {bill?.billingParty?.name || tableSession?.billingParty?.name
+              ? `${bill?.billingParty?.name || tableSession?.billingParty?.name} · ${tableLabel}`
+              : t('billPage.subtitle', { table: tableLabel })}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={loadBill}
-          aria-label={t('billPage.refresh')}
-          className="w-10 h-10 shrink-0 rounded-full bg-surface text-primary shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          {tableSession?.status === 'active' && (
+            <button
+              type="button"
+              onClick={() => setPartyModalOpen(true)}
+              className="h-10 px-3 rounded-full bg-surface text-primary shadow-card font-sans font-semibold text-[12px] inline-flex items-center gap-1.5"
+            >
+              <Users className="w-3.5 h-3.5" />
+              Group
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={loadBill}
+            aria-label={t('billPage.refresh')}
+            className="w-10 h-10 shrink-0 rounded-full bg-surface text-primary shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
+
+      <BillingPartyModal open={partyModalOpen} onClose={() => setPartyModalOpen(false)} />
 
       <AnimatePresence>
         {error && (
@@ -255,16 +288,32 @@ function BillContent() {
             {payNotice}
           </motion.p>
         )}
-        {payState === 'paid' && orders.length === 0 && (
-          <motion.p
+        {(payState === 'paid' || bill?.billingParty?.isPaidLocked) && orders.length === 0 && (
+          <motion.div
             key="paid"
             role="status"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            className="rounded-lg bg-secondary px-4 py-3 font-sans font-semibold text-[14px] text-primary flex items-center gap-2"
+            className="rounded-lg bg-secondary px-4 py-3 flex flex-col gap-2.5"
           >
-            <Check className="w-4 h-4" /> {t('billPage.paid')}
-          </motion.p>
+            <p className="font-sans font-semibold text-[14px] text-primary flex items-center gap-2">
+              <Check className="w-4 h-4" /> {t('billPage.paid')}
+            </p>
+            {bill?.billingParty?.isPaidLocked && <button
+              type="button"
+              disabled={creatingBill}
+              onClick={async () => {
+                setCreatingBill(true);
+                await switchBillingParty({ mode: 'new_bill', kind: 'group' });
+                setCreatingBill(false);
+                setPayState('idle');
+              }}
+              className="self-start h-9 px-4 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] inline-flex items-center gap-1.5 disabled:opacity-50"
+            >
+              <PlusCircle className="w-3.5 h-3.5" />
+              {creatingBill ? 'Starting…' : 'Start a new bill to order more'}
+            </button>}
+          </motion.div>
         )}
         {assistanceNotice && billState !== 'idle' && (
           <motion.p
@@ -359,30 +408,107 @@ function BillContent() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35, delay: 0.15, ease: EASE_OUT }}
             aria-label={t('bill.total')}
-            className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card"
+            className="w-full bg-surface rounded-lg p-5 flex flex-col gap-3 shadow-card"
           >
-            <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>{t('bill.itemTotal')}</span>
-              <span className="text-text tabular">{formatPaise(bill.subtotalPaise)}</span>
-            </div>
-            {bill.discountPaise > 0 && (
-              <div className="flex items-center justify-between font-sans text-[13px] text-success">
-                <span>{t('billPage.discounts')}</span>
-                <span className="tabular">−{formatPaise(bill.discountPaise)}</span>
-              </div>
-            )}
-            <div className="flex items-center justify-between font-sans text-[13px] text-muted">
-              <span>{t('bill.taxes')}</span>
-              <span className="text-text tabular">{formatPaise(bill.taxPaise)}</span>
-            </div>
-            <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
-              <span className="font-sans font-semibold text-[15px] text-text">
-                {orders.length === 1 ? t('billPage.totalOne') : t('billPage.totalMany', { n: orders.length })}
-              </span>
-              <span className="font-display font-semibold text-[22px] text-text tabular">
-                {formatPaise(bill.totalPaise)}
-              </span>
-            </div>
+            {(() => {
+              const cafeName = bill?.cafeName || cafe?.name || 'CafeFlow';
+              const cafeAddress = bill?.cafeAddress || cafe?.address || cafe?.location || '';
+              const cafePhone = bill?.cafePhone || cafe?.phone || '';
+              const cafeGstin = bill?.cafeGstin || cafe?.gstin || '';
+              const taxRateBps = Number.isInteger(bill?.taxRateBps)
+                ? bill.taxRateBps
+                : cafe?.orderingPreferences?.taxRateBps || 0;
+              const taxablePaise = Math.max(
+                0,
+                Number(bill.subtotalPaise || 0) - Number(bill.discountPaise || 0)
+              );
+              const gst = computeGstSplit({
+                taxPaise: bill.taxPaise,
+                taxRateBps,
+                taxablePaise,
+              });
+              const invoiceLabel =
+                orders.length === 1
+                  ? `#${orders[0].orderNumber}`
+                  : `#${orders[0].orderNumber}–#${orders[orders.length - 1].orderNumber}`;
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-2 pb-3 border-b border-dashed border-border">
+                    <div className="min-w-0">
+                      <p className="font-display font-semibold text-[16px] text-text uppercase tracking-wide">
+                        {cafeName}
+                      </p>
+                      {cafeAddress && (
+                        <p className="font-sans text-[12px] text-muted">{cafeAddress}</p>
+                      )}
+                      {cafePhone && (
+                        <p className="font-sans text-[12px] text-muted">Ph: {cafePhone}</p>
+                      )}
+                      {cafeGstin && (
+                        <p className="font-sans font-semibold text-[12px] text-text mt-0.5">
+                          GSTIN: {cafeGstin}
+                        </p>
+                      )}
+                      <p className="font-sans text-[11px] text-muted mt-1">
+                        {cafeGstin ? 'TAX INVOICE' : 'RECEIPT'} · Invoice {invoiceLabel} · {tableLabel}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => downloadTableBill(bill, cafe)}
+                        aria-label={t('track.downloadReceipt')}
+                        title={t('track.downloadReceipt')}
+                        className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary"
+                      >
+                        <Download className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => printTableBill(bill, cafe)}
+                        aria-label={t('track.printReceipt')}
+                        title={t('track.printReceipt')}
+                        className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary"
+                      >
+                        <Printer className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 font-sans text-[13px]">
+                    <div className="flex items-center justify-between text-muted">
+                      <span>Sub-Total</span>
+                      <span className="text-text tabular">{formatPaise(bill.subtotalPaise)}</span>
+                    </div>
+                    {bill.discountPaise > 0 && (
+                      <div className="flex items-center justify-between text-success">
+                        <span>{t('billPage.discounts')}</span>
+                        <span className="tabular">−{formatPaise(bill.discountPaise)}</span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-muted">
+                      <span>CGST ({gst.cgstRateLabel})</span>
+                      <span className="text-text tabular">{formatPaise(gst.cgstPaise)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-muted">
+                      <span>SGST ({gst.sgstRateLabel})</span>
+                      <span className="text-text tabular">{formatPaise(gst.sgstPaise)}</span>
+                    </div>
+                  </div>
+
+                  <div className="pt-3 border-t border-dashed border-border flex items-center justify-between">
+                    <span className="font-sans font-semibold text-[15px] text-text">
+                      {orders.length === 1
+                        ? t('billPage.totalOne')
+                        : t('billPage.totalMany', { n: orders.length })}
+                    </span>
+                    <span className="font-display font-semibold text-[22px] text-text tabular">
+                      {formatPaise(bill.totalPaise)}
+                    </span>
+                  </div>
+                </>
+              );
+            })()}
           </motion.section>
 
           {upi && (

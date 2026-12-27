@@ -1,20 +1,16 @@
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
 import { paymentMethodRefusal } from '../utils/paymentOptions.js';
 import { formatUpiPayment } from '../utils/formatUpiPayment.js';
-import { UpiPayment } from '../models/UpiPayment.js';
-import mongoose from 'mongoose';
-import { Category } from '../models/Category.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { Order } from '../models/Order.js';
-import { Counter } from '../models/Counter.js';
-import { Table } from '../models/Table.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
+import { getNextSequence } from '../models/Counter.js';
+import { generateTrackingTokenPair, hashTrackingToken } from '../models/Order.js';
 import { encryptTrackingToken, decryptTrackingToken } from '../utils/tokenCrypto.js';
 import { getCafeOpenState, resolveCafeBySlug } from './qrService.js';
 import { assertCanTakeGuestOrders } from './subscription/subscriptionAccessService.js';
 import { consumeCouponUse, resolveApplicableCoupon } from './couponService.js';
 import { getLoyaltyConfig, maxRedeemablePoints, verifyLoyaltyToken } from './loyaltyService.js';
 import { normalizePhone } from './notificationService.js';
-import { LoyaltyAccount } from '../models/LoyaltyAccount.js';
 import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { mentionsAllergy } from '../utils/allergy.js';
 import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
@@ -22,19 +18,19 @@ import { formatRejection } from '../utils/formatRejection.js';
 import {
   closeOpenSessionForTable,
   formatSessionForGuest,
+  lockBillingParties,
+  partyDisplayName,
   recordSessionOrder,
   resolveOrderSession,
   resolveParticipant,
   sessionEndedError,
+  syncBillingPartyPaymentState,
 } from './tableSessionService.js';
 
-// 'upi' is paid straight to the cafe's UPI ID and stored as a cafe-collected (pay_at_counter)
-// order: it reaches the kitchen at once, and staff confirm the payment (see upiPaymentService)
 export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', 'razorpay', 'upi']);
 
-// Shared staff visibility rule: counter orders immediately, razorpay orders only after capture
 export const STAFF_VISIBLE_PAYMENT_FILTER = Object.freeze({
-  $or: [
+  OR: [
     { paymentMethod: 'pay_at_counter' },
     { paymentMethod: 'razorpay', paymentStatus: 'Paid' },
   ],
@@ -56,7 +52,6 @@ export const TERMINAL_ORDER_STATUSES = Object.freeze(['completed', 'cancelled', 
 export const ALLOWED_ORDER_TRANSITIONS = Object.freeze({
   new: ['accepted', 'rejected', 'cancelled'],
   accepted: ['preparing', 'rejected', 'cancelled'],
-  // Kitchen may still reject while cooking (e.g. an ingredient turns out to be finished)
   preparing: ['ready', 'rejected', 'cancelled'],
   ready: ['served'],
   served: ['completed'],
@@ -82,9 +77,6 @@ function createOrderError(message, statusCode) {
   return err;
 }
 
-/**
- * Reusable order state lifecycle validator (for Kitchen, Waiter, Admin transitions).
- */
 export function validateOrderTransition(currentStatus, nextStatus) {
   if (!ORDER_STATUSES.includes(currentStatus)) {
     throw createOrderError(`Unknown current order status "${currentStatus}".`, 400);
@@ -103,91 +95,108 @@ export function validateOrderTransition(currentStatus, nextStatus) {
   return true;
 }
 
-export function applyOrderStatusTransition(order, nextStatus, { reason = '', waiterId = null } = {}) {
+export function buildOrderStatusUpdateData(order, nextStatus, { reason = '', waiterId = null } = {}) {
   validateOrderTransition(order.status, nextStatus);
-  order.status = nextStatus;
-
+  const now = new Date();
+  const timestamps = { ...(order.timestampsByStatus || {}) };
   const tsKey = STATUS_TIMESTAMP_KEYS[nextStatus];
   if (tsKey) {
-    if (!order.timestampsByStatus) {
-      order.timestampsByStatus = {};
-    }
-    order.timestampsByStatus[tsKey] = new Date();
+    timestamps[tsKey] = now.toISOString();
   }
 
+  const data = {
+    status: nextStatus,
+    timestampsByStatus: timestamps,
+  };
+
+  if (nextStatus === 'ready') data.readyAt = now;
+  if (nextStatus === 'served') data.servedAt = now;
+  if (nextStatus === 'completed') data.completedAt = now;
   if ((nextStatus === 'cancelled' || nextStatus === 'rejected') && reason) {
-    order.statusReason = String(reason).trim().slice(0, 250);
+    data.statusReason = String(reason).trim().slice(0, 250);
   }
-
   if (waiterId) {
-    order.waiterId = waiterId;
+    data.waiterId = String(waiterId);
   }
+  return data;
+}
 
+export function applyOrderStatusTransition(order, nextStatus, options = {}) {
+  const data = buildOrderStatusUpdateData(order, nextStatus, options);
+  Object.assign(order, data);
   return order;
 }
 
-// Orders still waiting on the cafe or on payment. Served orders do not count towards the limit.
 const UNSERVED_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready']);
-
-// Generous for a real table, small enough to stop one QR code flooding the kitchen
 export const MAX_UNSERVED_ORDERS_PER_TABLE = 15;
 
-/**
- * A table can hold several open orders; Table.activeOrderId points at the most recent one.
- * When an order closes, hand the table to the next open order, or free it if none remain.
- * Unpaid online orders never hold a table (they expire on their own). Only touches the table
- * while it still points at the closed order. Returns the updated table, or null.
- */
 export async function reassignTableAfterOrderClosed(
   { cafeId, tableId, closedOrderId },
-  session = null
+  tx = null
 ) {
-  const nextOpenOrder = await Order.findOne({
-    cafeId,
-    tableId,
-    _id: { $ne: closedOrderId },
-    status: { $nin: TERMINAL_ORDER_STATUSES },
-    ...STAFF_VISIBLE_PAYMENT_FILTER,
-  })
-    .sort({ createdAt: -1 })
-    .select('_id')
-    .session(session);
+  const client = tx || prisma;
+  const cid = String(cafeId);
+  const tid = String(tableId);
+  const closedId = String(closedOrderId);
 
-  const opts = session ? { session } : {};
-  const updated = await Table.findOneAndUpdate(
-    { _id: tableId, cafeId, activeOrderId: closedOrderId },
-    {
-      $set: nextOpenOrder
-        ? { activeOrderId: nextOpenOrder._id, status: 'Occupied' }
-        : { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() },
+  const nextOpenOrder = await client.order.findFirst({
+    where: {
+      cafeId: cid,
+      tableId: tid,
+      id: { not: closedId },
+      OR: [
+        { status: { notIn: TERMINAL_ORDER_STATUSES }, ...STAFF_VISIBLE_PAYMENT_FILTER },
+        {
+          paymentMethod: 'pay_at_counter',
+          paymentStatus: 'Pending',
+          status: { notIn: ['cancelled', 'rejected'] },
+        },
+      ],
     },
-    { new: true, ...opts }
-  );
+    orderBy: { createdAt: 'desc' },
+    select: { id: true },
+  });
 
+  const matchingCount = await client.table.updateMany({
+    where: { id: tid, cafeId: cid, activeOrderId: closedId },
+    data: nextOpenOrder
+      ? { activeOrderId: nextOpenOrder.id, status: 'Occupied' }
+      : { activeOrderId: null, status: 'Available', sittingStartedAt: new Date() },
+  });
+
+  if (matchingCount.count === 0) return null;
+
+  const updated = await client.table.findUnique({ where: { id: tid } });
   if (updated && !nextOpenOrder) {
-    // The visit is over: requests left open by these guests must not block the next ones
-    await AssistanceRequest.updateMany(
-      { cafeId, tableId, status: { $in: ['pending', 'acknowledged'] } },
-      { $set: { status: 'resolved', resolvedAt: new Date() } },
-      opts
-    );
-    // Staff finished the group's last order: the table session ends with the visit
-    await closeOpenSessionForTable({ cafeId, tableId, reason: 'completed' }, session);
+    await client.assistanceRequest.updateMany({
+      where: { cafeId: cid, tableId: tid, status: { in: ['pending', 'acknowledged'] } },
+      data: { status: 'resolved', resolvedAt: new Date() },
+    });
+    await closeOpenSessionForTable({ cafeId: cid, tableId: tid, reason: 'completed' }, client);
   }
   return updated;
 }
 
-/**
- * Hands the table on (or frees it) when an order reaches a terminal status.
- */
-export async function releaseTableIfOrderClosed(order, session = null) {
+export async function releaseTableIfOrderClosed(order, tx = null) {
   if (!TERMINAL_ORDER_STATUSES.includes(order.status)) {
     return null;
   }
   return reassignTableAfterOrderClosed(
-    { cafeId: order.cafeId, tableId: order.tableId, closedOrderId: order._id },
-    session
+    { cafeId: order.cafeId, tableId: order.tableId, closedOrderId: order.id || order._id },
+    tx
   );
+}
+
+/**
+ * A completed order that was still unpaid keeps its table occupied. Once it is paid, hands the
+ * table on or frees it. Returns the changed table, or null.
+ */
+export async function releaseTableForPaidOrders(orders, tx) {
+  let table = null;
+  for (const order of orders.filter((o) => o.status === 'completed')) {
+    table = (await releaseTableIfOrderClosed(order, tx)) || table;
+  }
+  return table;
 }
 
 export function formatPublicOrderSummary(order, cafe) {
@@ -196,8 +205,13 @@ export function formatPublicOrderSummary(order, cafe) {
     tableNumber: order.tableNumber,
     cafeName: cafe.name,
     cafeSlug: cafe.slug,
+    cafeAddress: cafe.address || cafe.location || '',
+    cafePhone: cafe.phone || '',
+    cafeGstin: cafe.gstin || '',
+    taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
+    customerName: order.customerDetails?.name || 'Guest',
     items: (order.items || []).map((item) => ({
-      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
+      menuItemId: item.menuItemId ? String(item.menuItemId) : null,
       name: item.nameSnapshot,
       quantity: item.quantity,
       unitPricePaise: item.unitPricePaise,
@@ -226,8 +240,9 @@ export function formatPublicOrderSummary(order, cafe) {
       rejectReason: order.upi?.rejectReason || '',
     },
     refundStatus: order.refundStatus || 'none',
-    // The guest's own label at the table ("Guest 2"); the session itself is never exposed here
     participantLabel: order.participantLabel || '',
+    billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+    billingPartyLabel: order.billingPartyLabel || '',
     status: order.status,
     statusReason: order.statusReason || '',
     rejection: formatRejection(order),
@@ -294,7 +309,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
 
   const normalizedItems = payload.items.map((entry, idx) => {
     const itemId = entry?.menuItemId || entry?.itemId;
-    if (!itemId || !mongoose.Types.ObjectId.isValid(String(itemId))) {
+    if (!itemId || !isValidId(String(itemId))) {
       throw createOrderError(`Item at index ${idx} has an invalid menuItemId.`, 400);
     }
 
@@ -313,7 +328,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
         : '';
 
     return {
-      menuItemId: String(itemId),
+      menuItemId: String(itemId).trim(),
       quantity,
       selectedAddOns,
       specialInstructions,
@@ -368,10 +383,6 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   };
 }
 
-/**
- * Builds the single note shown on kitchen and waiter tickets. An allergy anywhere in the order
- * (the checkbox, the order note, or any item instruction) always wins over a plain note.
- */
 function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots) {
   const allergyInstructions = itemSnapshots
     .filter((item) => mentionsAllergy(item.specialInstructions))
@@ -391,49 +402,44 @@ function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots) {
 }
 
 function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotencyKey }) {
-  if (String(existingOrder.tableId) !== String(table._id)) {
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+  if (String(existingOrder.tableId) !== tableId) {
     throw createOrderError('Idempotency key conflicts with another table order.', 409);
   }
 
   if (!existingOrder.trackingTokenEncrypted) {
-    throw createOrderError(
-      'Unable to recover tracking token for this idempotent order.',
-      500
-    );
+    throw createOrderError('Unable to recover tracking token for this idempotent order.', 500);
   }
 
   let recoveredToken;
   try {
     recoveredToken = decryptTrackingToken(existingOrder.trackingTokenEncrypted, {
-      cafeId: cafe._id,
-      tableId: table._id,
+      cafeId,
+      tableId,
       idempotencyKey,
     });
   } catch {
     throw createOrderError('Idempotency key verification failed.', 409);
   }
 
-  if (Order.hashTrackingToken(recoveredToken) !== existingOrder.trackingTokenHash) {
+  if (hashTrackingToken(recoveredToken) !== existingOrder.trackingTokenHash) {
     throw createOrderError('Recovered tracking token integrity check failed.', 500);
   }
 
   return recoveredToken;
 }
 
-/**
- * Creates a customer order with strict server-side pricing, tenant scoping,
- * encrypted idempotent token recovery, atomic table locking, and MongoDB transactions.
- */
 export async function createPublicOrder({ cafe, table, payload, participantToken = '' }) {
-  // Fast-path idempotency check. Runs before validation so a customer retrying after a dropped
-  // connection still gets their order back even if the cafe closed in the meantime.
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+
   const replayKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
   const existing =
     replayKey.length >= 8 &&
-    (await Order.findOne({
-      cafeId: cafe._id,
-      idempotencyKey: replayKey,
-    }).select('+trackingTokenEncrypted +trackingTokenHash'));
+    (await prisma.order.findUnique({
+      where: { cafeId_idempotencyKey: { cafeId, idempotencyKey: replayKey } },
+    }));
 
   if (existing) {
     const recoveredToken = recoverTrackingTokenForReplay(existing, {
@@ -449,13 +455,15 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     };
   }
 
-  await assertCanTakeGuestOrders(cafe._id);
+  await assertCanTakeGuestOrders(cafeId);
   const input = validateAndNormalizeOrderInput(cafe, payload);
 
-  const unservedCount = await Order.countDocuments({
-    cafeId: cafe._id,
-    tableId: table._id,
-    status: { $in: UNSERVED_ORDER_STATUSES },
+  const unservedCount = await prisma.order.count({
+    where: {
+      cafeId,
+      tableId,
+      status: { in: UNSERVED_ORDER_STATUSES },
+    },
   });
   if (unservedCount >= MAX_UNSERVED_ORDERS_PER_TABLE) {
     throw createOrderError(
@@ -464,33 +472,27 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     );
   }
 
-  // Load menu items strictly scoped to this cafe
   const uniqueIds = [...new Set(input.items.map((i) => i.menuItemId))];
-  const menuItems = await MenuItem.find({
-    _id: { $in: uniqueIds },
-    cafeId: cafe._id,
+  const menuItems = await prisma.menuItem.findMany({
+    where: { id: { in: uniqueIds }, cafeId },
   });
 
-  const itemMap = new Map(menuItems.map((m) => [m._id.toString(), m]));
+  const itemMap = new Map(menuItems.map((m) => [String(m.id), m]));
   if (itemMap.size !== uniqueIds.length) {
     throw createOrderError('One or more selected menu items are invalid for this cafe.', 400);
   }
 
-  // Verify every item's category is Published
-  const categoryIds = [...new Set(menuItems.map((m) => m.categoryId.toString()))];
-  const publishedCategories = await Category.find({
-    _id: { $in: categoryIds },
-    cafeId: cafe._id,
-    visibility: 'Published',
-  }).select('_id');
+  const categoryIds = [...new Set(menuItems.map((m) => String(m.categoryId)))];
+  const publishedCategories = await prisma.category.findMany({
+    where: { id: { in: categoryIds }, cafeId, visibility: 'Published' },
+    select: { id: true },
+  });
+  const publishedCategorySet = new Set(publishedCategories.map((c) => String(c.id)));
 
-  const publishedCategorySet = new Set(publishedCategories.map((c) => c._id.toString()));
-
-  // Build immutable item and add-on snapshots using authoritative server prices in integer paise
   const itemSnapshots = input.items.map((reqItem) => {
     const menuItem = itemMap.get(reqItem.menuItemId);
 
-    if (!publishedCategorySet.has(menuItem.categoryId.toString())) {
+    if (!publishedCategorySet.has(String(menuItem.categoryId))) {
       throw createOrderError(`Menu item "${menuItem.name}" is currently unavailable.`, 400);
     }
 
@@ -518,7 +520,7 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     const lineTotalPaise = (menuItem.pricePaise + addOnsSumPaise) * reqItem.quantity;
 
     return {
-      menuItemId: menuItem._id,
+      menuItemId: menuItem.id,
       nameSnapshot: menuItem.name,
       unitPricePaise: menuItem.pricePaise,
       quantity: reqItem.quantity,
@@ -530,24 +532,24 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
 
   const subtotalPaise = itemSnapshots.reduce((sum, item) => sum + item.lineTotalPaise, 0);
 
-  // Coupon (validated again inside the transaction when its use is counted)
   let coupon = null;
   let discountPaise = 0;
   if (input.couponCode) {
-    const resolved = await resolveApplicableCoupon({ cafeId: cafe._id, code: input.couponCode, subtotalPaise });
+    const resolved = await resolveApplicableCoupon({ cafeId, code: input.couponCode, subtotalPaise });
     coupon = resolved.coupon;
     discountPaise = resolved.discountPaise;
   }
   const afterCouponPaise = subtotalPaise - discountPaise;
 
-  // Loyalty points (1 point = ₹1), proven by a short-lived token from the OTP check
   let loyaltyPhone = '';
   let loyaltyPointsRedeemed = 0;
   if (input.loyaltyPoints > 0) {
     const config = getLoyaltyConfig(cafe);
     if (!config.enabled) throw createOrderError('This cafe does not run a loyalty programme.', 400);
     loyaltyPhone = verifyLoyaltyToken(input.loyaltyToken, cafe);
-    const account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: loyaltyPhone });
+    const account = await prisma.loyaltyAccount.findUnique({
+      where: { cafeId_phone: { cafeId, phone: loyaltyPhone } },
+    });
     const balance = account?.pointsBalance || 0;
     if (input.loyaltyPoints < config.minRedeemPoints) {
       throw createOrderError(`Use at least ${config.minRedeemPoints} points at a time.`, 400);
@@ -566,10 +568,9 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
   const taxPaise = Math.round((taxablePaise * taxRateBps) / 10000);
   const totalPaise = taxablePaise + taxPaise;
 
-  // Units per tracked menu item, taken from stock inside the transaction
   const qtyByItemId = new Map();
   for (const snap of itemSnapshots) {
-    const id = snap.menuItemId.toString();
+    const id = String(snap.menuItemId);
     qtyByItemId.set(id, (qtyByItemId.get(id) || 0) + snap.quantity);
   }
   for (const [id, qty] of qtyByItemId) {
@@ -589,147 +590,147 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     itemSnapshots
   );
 
-  // The guest's table session; the credential decides it, never a session id in the request
   const sessionLink = await resolveOrderSession({
     cafe,
     table,
     rawParticipantToken: participantToken,
   });
 
-  const { rawToken, tokenHash } = Order.generateTrackingTokenPair();
+  const { rawToken, tokenHash } = generateTrackingTokenPair();
   const trackingTokenEncrypted = encryptTrackingToken(rawToken, {
-    cafeId: cafe._id,
-    tableId: table._id,
+    cafeId,
+    tableId,
     idempotencyKey: input.idempotencyKey,
   });
 
-  // Ensure Counter exists before transaction so concurrent new-cafe requests don't collide on upsert
-  try {
-    await Counter.updateOne(
-      { cafeId: cafe._id, name: 'orderNumber' },
-      { $setOnInsert: { cafeId: cafe._id, name: 'orderNumber', seq: 1000 } },
-      { upsert: true }
-    );
-  } catch (err) {
-    if (err?.code !== 11000) throw err;
-  }
-
-  const session = await mongoose.startSession();
   let createdOrder = null;
   let updatedTableDoc = null;
   let soldOutItemIds = [];
 
   try {
-    await session.withTransaction(async () => {
+    await withTransaction(async (tx) => {
       soldOutItemIds = [];
-      // Fails (and rolls everything back) if staff closed the session a moment ago
-      await recordSessionOrder(sessionLink.session._id, session);
-      // Take stock for tracked items; auto-mark Sold out when the last unit goes
+      if (sessionLink.billingPartyId) {
+        // The bill may have been paid, or this guest may have switched bills, a moment ago
+        await lockBillingParties([sessionLink.billingPartyId], tx);
+        const member = await tx.tableSessionParticipant.findFirst({
+          where: {
+            sessionId: sessionLink.session.id,
+            participantId: sessionLink.participantId,
+            billingPartyId: sessionLink.billingPartyId,
+          },
+          select: { billingParty: { select: { isPaidLocked: true } } },
+        });
+        if (!member) throw createOrderError('Your bill just changed. Please try again.', 409);
+        if (member.billingParty?.isPaidLocked) {
+          const err = createOrderError(
+            'This bill has already been paid. Start a new bill to place another order.',
+            409
+          );
+          err.code = 'BILLING_PARTY_PAID';
+          throw err;
+        }
+      }
+      await recordSessionOrder(sessionLink.session.id, tx);
+
       for (const [id, qty] of qtyByItemId) {
         const item = itemMap.get(id);
         if (!Number.isInteger(item.stockQuantity)) continue;
-        const taken = await MenuItem.findOneAndUpdate(
-          { _id: item._id, cafeId: cafe._id, stockQuantity: { $gte: qty } },
-          { $inc: { stockQuantity: -qty } },
-          { new: true, session }
-        );
-        if (!taken) {
+        const takenCount = await tx.menuItem.updateMany({
+          where: { id: item.id, cafeId, stockQuantity: { gte: qty } },
+          data: { stockQuantity: { decrement: qty } },
+        });
+        if (takenCount.count !== 1) {
           throw createOrderError(`Not enough "${item.name}" left. Please reduce the quantity.`, 409);
         }
-        if (taken.stockQuantity === 0) {
-          await MenuItem.updateOne(
-            { _id: item._id, stockQuantity: 0 },
-            { $set: { availability: 'Sold out', soldOutReason: 'Stock ran out' } },
-            { session }
-          );
-          soldOutItemIds.push(item._id);
+        const taken = await tx.menuItem.findUnique({ where: { id: item.id } });
+        if (taken && taken.stockQuantity === 0) {
+          await tx.menuItem.updateMany({
+            where: { id: item.id, stockQuantity: 0 },
+            data: { availability: 'Sold out', soldOutReason: 'Stock ran out' },
+          });
+          soldOutItemIds.push(item.id);
         }
       }
 
       if (coupon) {
-        await consumeCouponUse(coupon, session);
+        await consumeCouponUse(coupon, tx);
       }
 
       if (loyaltyPointsRedeemed > 0) {
-        const spent = await LoyaltyAccount.findOneAndUpdate(
-          { cafeId: cafe._id, phone: loyaltyPhone, pointsBalance: { $gte: loyaltyPointsRedeemed } },
-          { $inc: { pointsBalance: -loyaltyPointsRedeemed } },
-          { new: true, session }
-        );
-        if (!spent) throw createOrderError('Not enough loyalty points.', 409);
+        const spent = await tx.loyaltyAccount.updateMany({
+          where: { cafeId, phone: loyaltyPhone, pointsBalance: { gte: loyaltyPointsRedeemed } },
+          data: { pointsBalance: { decrement: loyaltyPointsRedeemed } },
+        });
+        if (spent.count !== 1) throw createOrderError('Not enough loyalty points.', 409);
       }
 
-      const counterDoc = await Counter.findOneAndUpdate(
-        { cafeId: cafe._id, name: 'orderNumber' },
-        { $inc: { seq: 1 } },
-        { new: true, session }
-      );
+      const nextOrderNumber = await getNextSequence(cafeId, 'orderNumber', tx, 1000);
+      const now = new Date();
 
-      const [inserted] = await Order.create(
-        [
-          {
-            cafeId: cafe._id,
-            orderNumber: counterDoc.seq,
-            tableId: table._id,
-            tableNumber: table.number,
-            tableSessionId: sessionLink.session._id,
-            participantId: sessionLink.participantId,
-            participantLabel: sessionLink.participantLabel,
-            customerDetails: input.customerDetails,
-            items: itemSnapshots,
-            subtotalPaise,
-            couponCode: coupon ? coupon.code : '',
-            discountPaise,
-            loyaltyPointsRedeemed,
-            loyaltyDiscountPaise,
-            taxPaise,
-            totalPaise,
-            notifyChannel: input.notifyChannel,
-            paymentMethod: input.paymentMethod,
-            upi: { chosen: Boolean(input.upiChosen) },
-            // Payment is always Pending on order creation; never trust unverified submissions as Paid
-            paymentStatus: 'Pending',
-            status: 'new',
-            noteTag: derivedNoteTag,
-            noteText: derivedNoteText,
-            waiterId: table.assignedWaiterId || null,
-            timestampsByStatus: {
-              receivedAt: new Date(),
-            },
-            trackingTokenHash: tokenHash,
-            trackingTokenEncrypted,
-            idempotencyKey: input.idempotencyKey,
+      const inserted = await tx.order.create({
+        data: {
+          cafeId,
+          orderNumber: nextOrderNumber,
+          tableId,
+          tableNumber: table.number,
+          tableSessionId: sessionLink.session.id,
+          billingPartyId: sessionLink.billingPartyId || null,
+          billingPartyLabel: sessionLink.billingPartyLabel || '',
+          participantId: sessionLink.participantId,
+          participantLabel: sessionLink.participantLabel,
+          customerDetails: input.customerDetails,
+          items: itemSnapshots,
+          subtotalPaise,
+          couponCode: coupon ? coupon.code : '',
+          discountPaise,
+          loyaltyPointsRedeemed,
+          loyaltyDiscountPaise,
+          taxPaise,
+          totalPaise,
+          notifyChannel: input.notifyChannel,
+          paymentMethod: input.paymentMethod,
+          upi: {
+            chosen: Boolean(input.upiChosen),
+            status: 'none',
+            paymentId: null,
+            reference: '',
+            rejectReason: '',
           },
-        ],
-        { session }
-      );
-
-      // Guests at one table may order separately, so an existing open order never blocks a new one
-      const occupiedTable = await Table.findOneAndUpdate(
-        { _id: table._id, cafeId: cafe._id },
-        {
-          $set: {
-            status: 'Occupied',
-            activeOrderId: inserted._id,
-          },
+          paymentStatus: 'Pending',
+          status: 'new',
+          noteTag: derivedNoteTag,
+          noteText: derivedNoteText,
+          waiterId: table.assignedWaiterId || null,
+          receivedAt: now,
+          timestampsByStatus: { receivedAt: now.toISOString() },
+          trackingTokenHash: tokenHash,
+          trackingTokenEncrypted,
+          idempotencyKey: input.idempotencyKey,
         },
-        { new: true, session }
-      );
+      });
 
-      if (!occupiedTable) {
+      const occupied = await tx.table.updateMany({
+        where: { id: tableId, cafeId },
+        data: { status: 'Occupied', activeOrderId: inserted.id },
+      });
+      if (occupied.count !== 1) {
         throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
+      }
+      const occupiedTable = await tx.table.findUnique({ where: { id: tableId } });
+
+      if (inserted.billingPartyId) {
+        await syncBillingPartyPaymentState(inserted.billingPartyId, tx);
       }
 
       createdOrder = inserted;
       updatedTableDoc = occupiedTable;
     });
   } catch (err) {
-    // Re-check idempotency race if duplicate key was triggered concurrently
-    if (err?.code === 11000) {
-      const winner = await Order.findOne({
-        cafeId: cafe._id,
-        idempotencyKey: input.idempotencyKey,
-      }).select('+trackingTokenEncrypted +trackingTokenHash');
+    if (isUniqueViolation(err)) {
+      const winner = await prisma.order.findUnique({
+        where: { cafeId_idempotencyKey: { cafeId, idempotencyKey: input.idempotencyKey } },
+      });
 
       if (winner) {
         const recoveredToken = recoverTrackingTokenForReplay(winner, {
@@ -746,17 +747,18 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
       }
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
 
-  // Emit real-time events strictly AFTER MongoDB transaction commits
-  emitOrderCreated({ cafeId: cafe._id, order: createdOrder });
+  emitOrderCreated({ cafeId, order: createdOrder });
   if (updatedTableDoc) {
-    emitTableStatusUpdated({ cafeId: cafe._id, table: updatedTableDoc });
+    emitTableStatusUpdated({ cafeId, table: updatedTableDoc });
   }
   for (const itemId of soldOutItemIds) {
-    emitMenuUpdated({ cafeId: cafe._id, action: 'availability_updated', item: { _id: itemId, availability: 'Sold out' } });
+    emitMenuUpdated({
+      cafeId,
+      action: 'availability_updated',
+      item: { id: itemId, availability: 'Sold out' },
+    });
   }
   if (createdOrder.paymentMethod === 'pay_at_counter') {
     void notifyOrderReceived({ order: createdOrder, cafe });
@@ -770,9 +772,6 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
   };
 }
 
-/**
- * Reusable customer order tracking verifier shared by REST tracking & Socket.IO authorization.
- */
 export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTrackingToken }) {
   const cafe = await resolveCafeBySlug(cafeSlug);
   const parsedNumber = Number(String(orderNumber || '').trim());
@@ -788,78 +787,117 @@ export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTr
     );
   }
 
-  const trackingTokenHash = Order.hashTrackingToken(rawTrackingToken.trim());
-  const order = await Order.findOne({
-    cafeId: cafe._id,
-    orderNumber: parsedNumber,
-    trackingTokenHash,
+  const trackingTokenHash = hashTrackingToken(rawTrackingToken.trim());
+  const order = await prisma.order.findFirst({
+    where: {
+      cafeId: cafe.id,
+      orderNumber: parsedNumber,
+      trackingTokenHash,
+    },
   });
 
   if (!order) {
     throw createOrderError('Invalid tracking token or order not found.', 401);
   }
 
-  return { cafe, order };
+  return { cafe, order: { ...order, _id: order.id } };
 }
 
-// Orders older than this are treated as a previous sitting, not part of the current bill
 const TABLE_BILL_WINDOW_MS = 12 * 60 * 60 * 1000;
 
 /**
- * The running bill for a table: every counter order placed at it recently that is still
- * unpaid and was not cancelled or rejected. Guests at one table share it, so it carries
- * dishes and totals only (no names, emails or tracking tokens).
+ * Unpaid counter orders on one bill. Without a billing party (a phone that has not joined the
+ * session), only orders that belong to no group: never another group's bill.
  */
-/** The current visit's orders still waiting on the table bill. */
-export async function findOpenBillOrders({ cafe, table }) {
-  // Only the current visit: orders placed before the table was last freed belong to the
-  // previous guests, even if staff never marked them paid
+export async function findOpenBillOrders({ cafe, table, billingPartyId = null }) {
   const windowStart = new Date(Date.now() - TABLE_BILL_WINDOW_MS);
   const sittingStart = table.sittingStartedAt ? new Date(table.sittingStartedAt) : null;
   const since = sittingStart && sittingStart > windowStart ? sittingStart : windowStart;
 
-  const orders = await Order.find({
-    cafeId: cafe._id,
-    tableId: table._id,
-    paymentMethod: 'pay_at_counter',
-    paymentStatus: 'Pending',
-    status: { $nin: ['cancelled', 'rejected'] },
-    createdAt: { $gte: since },
-  })
-    .sort({ createdAt: 1, orderNumber: 1 })
-    .lean();
-  return orders;
+  return prisma.order.findMany({
+    where: {
+      cafeId: String(cafe.id || cafe._id),
+      tableId: String(table.id || table._id),
+      billingPartyId: billingPartyId ? String(billingPartyId) : null,
+      paymentMethod: 'pay_at_counter',
+      paymentStatus: 'Pending',
+      status: { notIn: ['cancelled', 'rejected'] },
+      createdAt: { gte: since },
+    },
+    orderBy: [{ createdAt: 'asc' }, { orderNumber: 'asc' }],
+  });
 }
 
-/** Latest direct UPI claim covering the table's unpaid orders (claimed or rejected), or null. */
 async function findBillUpiPayment({ cafe, table, orders }) {
   const ids = [...new Set(orders.map((o) => o.upi?.paymentId && String(o.upi.paymentId)).filter(Boolean))];
   if (ids.length === 0) return null;
-  const latest = await UpiPayment.findOne({ _id: { $in: ids }, cafeId: cafe._id, tableId: table._id })
-    .sort({ createdAt: -1 })
-    .lean();
+  const latest = await prisma.upiPayment.findFirst({
+    where: {
+      id: { in: ids },
+      cafeId: String(cafe.id || cafe._id),
+      tableId: String(table.id || table._id),
+    },
+    orderBy: { createdAt: 'desc' },
+  });
   return latest ? formatUpiPayment(latest) : null;
 }
 
-export async function getTableBill({ cafe, table }) {
-  const orders = await findOpenBillOrders({ cafe, table });
+export async function getTableBill({ cafe, table, billingParty = null }) {
+  const orders = await findOpenBillOrders({
+    cafe,
+    table,
+    billingPartyId: billingParty?.id || null,
+  });
   const sum = (field) => orders.reduce((total, order) => total + (order[field] || 0), 0);
   const upiPayment = await findBillUpiPayment({ cafe, table, orders });
 
   return {
     tableNumber: table.number,
+    ...(billingParty
+      ? {
+          billingParty: {
+            id: String(billingParty.id),
+            partyNumber: billingParty.partyNumber,
+            name: partyDisplayName(billingParty),
+            kind: billingParty.kind || 'group',
+            paymentStatus: billingParty.paymentStatus || 'unpaid',
+            isPaidLocked: Boolean(billingParty.isPaidLocked),
+            paidAt: billingParty.paidAt || null,
+          },
+        }
+      : {}),
+    cafeName: cafe.name,
+    cafeAddress: cafe.address || cafe.location || '',
+    cafePhone: cafe.phone || '',
+    cafeGstin: cafe.gstin || '',
+    taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
     orders: orders.map((order) => ({
       orderNumber: order.orderNumber,
       status: order.status,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      participantLabel: order.participantLabel || '',
+      upi: {
+        chosen: Boolean(order.upi?.chosen),
+        status: order.upi?.status || 'none',
+      },
+      // Names are only for the group that shares this bill
+      customerName: (billingParty && order.customerDetails?.name) || 'Guest',
       createdAt: order.createdAt,
-      items: (order.items || []).map((item) => ({
-        name: item.nameSnapshot,
-        quantity: item.quantity,
-        selectedAddOns: (item.selectedAddOns || []).map((a) => ({ label: a.label })),
-        lineTotalPaise: item.lineTotalPaise,
-      })),
+      items: (order.items || []).map((item) => {
+        const qty = Math.max(1, Number(item.quantity || 1));
+        const unitPricePaise = Number.isInteger(item.unitPricePaise)
+          ? item.unitPricePaise
+          : Math.round((item.lineTotalPaise || 0) / qty);
+        return {
+          name: item.nameSnapshot,
+          quantity: item.quantity,
+          unitPricePaise,
+          selectedAddOns: (item.selectedAddOns || []).map((a) => ({ label: a.label })),
+          lineTotalPaise: item.lineTotalPaise,
+        };
+      }),
       subtotalPaise: order.subtotalPaise,
-      // Coupon and loyalty-points savings, so subtotal - discount + tax = total
       discountPaise: (order.discountPaise || 0) + (order.loyaltyDiscountPaise || 0),
       taxPaise: order.taxPaise,
       totalPaise: order.totalPaise,
@@ -872,24 +910,24 @@ export async function getTableBill({ cafe, table }) {
   };
 }
 
-/**
- * GET /api/public/:cafeSlug/table-session
- * The calling guest's session and their own orders in it, with each order's tracking token, so
- * a phone that lost its stored orders (or reconnects) gets them back. Other guests' orders are
- * never included: the participant credential decides which orders are returned.
- */
 export async function getParticipantSessionView({ cafe, table, rawParticipantToken }) {
   const { session, participant } = await resolveParticipant({ cafe, table, rawParticipantToken });
   if (!session || !participant) throw sessionEndedError();
 
-  const orders = await Order.find({
-    cafeId: cafe._id,
-    tableSessionId: session._id,
-    participantId: participant.participantId,
-  })
-    .sort({ createdAt: -1 })
-    .limit(30)
-    .select('+trackingTokenEncrypted +trackingTokenHash');
+  const partyId = participant.billingPartyId ? String(participant.billingPartyId) : null;
+  const orders = await prisma.order.findMany({
+    where: {
+      cafeId: String(cafe.id || cafe._id),
+      tableSessionId: session.id,
+      // The group's orders, plus this guest's own from a bill they have since left
+      OR: [
+        { participantId: participant.participantId },
+        ...(partyId ? [{ billingPartyId: partyId }] : []),
+      ],
+    },
+    orderBy: { createdAt: 'desc' },
+    take: 50,
+  });
 
   const mine = [];
   for (const order of orders) {
@@ -906,5 +944,5 @@ export async function getParticipantSessionView({ cafe, table, rawParticipantTok
     mine.push({ order: formatPublicOrderSummary(order, cafe), trackingToken });
   }
 
-  return { session: formatSessionForGuest(session, participant), orders: mine };
+  return { session: formatSessionForGuest(session, participant, participant.billingParty), orders: mine };
 }

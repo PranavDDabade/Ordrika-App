@@ -1,5 +1,6 @@
-import mongoose from 'mongoose';
-import { Feedback } from '../models/Feedback.js';
+import { prisma } from '../config/db.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
+import { toObjectId } from './admin/adminHelpers.js';
 import { resolveAuthorizedCustomerOrder } from './paymentService.js';
 
 function createFeedbackError(message, statusCode) {
@@ -22,16 +23,18 @@ export async function submitOrderFeedback({ payload = {}, ...auth }) {
   const comment = typeof payload.comment === 'string' ? payload.comment.trim().slice(0, 500) : '';
 
   try {
-    await Feedback.create({
-      cafeId: order.cafeId,
-      orderId: order._id,
-      orderNumber: order.orderNumber,
-      tableNumber: order.tableNumber,
-      rating,
-      comment,
+    await prisma.feedback.create({
+      data: {
+        cafeId: order.cafeId,
+        orderId: order.id || order._id,
+        orderNumber: order.orderNumber,
+        tableNumber: order.tableNumber,
+        rating,
+        comment,
+      },
     });
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw createFeedbackError('You have already rated this order. Thank you!', 409);
     }
     throw err;
@@ -41,21 +44,26 @@ export async function submitOrderFeedback({ payload = {}, ...auth }) {
 
 /** GET /api/admin/feedback — average, spread and latest comments */
 export async function getAdminFeedback({ cafeId }) {
-  const cafeObjectId = new mongoose.Types.ObjectId(String(cafeId));
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
   const [groups, recent] = await Promise.all([
-    Feedback.aggregate([
-      { $match: { cafeId: cafeObjectId, createdAt: { $gte: since } } },
-      { $group: { _id: '$rating', count: { $sum: 1 } } },
-    ]),
-    Feedback.find({ cafeId: cafeObjectId }).sort({ createdAt: -1 }).limit(20).lean(),
+    prisma.feedback.groupBy({
+      by: ['rating'],
+      where: { cafeId: cafeUuid, createdAt: { gte: since } },
+      _count: { _all: true },
+    }),
+    prisma.feedback.findMany({
+      where: { cafeId: cafeUuid },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    }),
   ]);
 
   const counts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-  for (const group of groups) counts[group._id] = group.count;
+  for (const group of groups) counts[group.rating] = group._count._all;
   const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
-  const points = Object.entries(counts).reduce((sum, [rating, n]) => sum + rating * n, 0);
+  const points = Object.entries(counts).reduce((sum, [rating, n]) => sum + Number(rating) * n, 0);
 
   return {
     periodDays: 30,
@@ -63,7 +71,7 @@ export async function getAdminFeedback({ cafeId }) {
     averageRating: total > 0 ? Math.round((points / total) * 10) / 10 : null,
     counts,
     recent: recent.map((f) => ({
-      id: f._id.toString(),
+      id: f.id,
       orderNumber: f.orderNumber,
       tableNumber: f.tableNumber,
       rating: f.rating,

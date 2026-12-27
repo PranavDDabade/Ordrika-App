@@ -24,6 +24,7 @@ import {
   requestLoyaltyCodeHandler,
   verifyLoyaltyCodeHandler,
   joinTableSessionHandler,
+  manageBillingPartyHandler,
   getTableSessionHandler,
   extractParticipantToken,
 } from '../controllers/publicController.js';
@@ -114,6 +115,7 @@ export function createPublicRoutes(
 
   router.get('/welcome', getWelcome);
   router.post('/table-session/join', sessionJoinLimiter, joinTableSessionHandler);
+  router.post('/table-session/party', sessionJoinLimiter, manageBillingPartyHandler);
   router.get('/table-session', sessionViewLimiter, getTableSessionHandler);
   router.get('/menu', getPublicMenu);
   router.get('/menu/:itemId', getPublicMenuItem);

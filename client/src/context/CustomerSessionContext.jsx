@@ -15,7 +15,7 @@ import {
   writeTableSitting,
 } from '../utils/customerStorage.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
-import { useCafeTheme } from '../theme/useCafeTheme.js';
+import { subscribeBrandingBroadcast, useCafeTheme } from '../theme/useCafeTheme.js';
 import { useI18n } from '../i18n/I18nProvider.jsx';
 
 const CustomerSessionContext = createContext(null);
@@ -145,6 +145,7 @@ export function CustomerSessionProvider({ children }) {
   const [tableSession, setTableSession] = useState(null);
   const [participantToken, setParticipantToken] = useState('');
   const joiningRef = useRef(null);
+  const pendingGroupCodeRef = useRef('');
 
   const validatingRef = useRef(false);
 
@@ -295,6 +296,18 @@ export function CustomerSessionProvider({ children }) {
     const urlSlug = (params.get('cafeSlug') || params.get('cafe') || '').trim().toLowerCase();
     const urlToken = (params.get('token') || params.get('qrToken') || '').trim();
     const urlTable = (params.get('table') || '').trim();
+    const urlGroup = (params.get('group') || params.get('joinCode') || '').trim();
+
+    if (urlGroup) {
+      pendingGroupCodeRef.current = urlGroup;
+      params.delete('group');
+      params.delete('joinCode');
+      if (!urlToken) {
+        const remaining = params.toString();
+        const nextUrl = `${location.pathname}${remaining ? `?${remaining}` : ''}${location.hash || ''}`;
+        window.history.replaceState(null, '', nextUrl);
+      }
+    }
 
     if (urlToken) {
       // Strip sensitive QR token from browser address bar immediately
@@ -396,20 +409,23 @@ export function CustomerSessionProvider({ children }) {
     });
   }, []);
 
-  /** Adds this guest's orders from the server that this phone no longer remembers. */
+  /** Adds this guest's (or billing party's) orders from the server that this phone no longer remembers. */
   const recoverSessionOrders = useCallback(
-    async (creds, token) => {
+    async (creds, token, { replaceForCafe = false } = {}) => {
       try {
         const data = await customerService.getTableSession({
           cafeSlug: creds.cafeSlug,
           qrToken: creds.qrToken,
           participantToken: token,
         });
+        if (data?.session) setTableSession(data.session);
         const recovered = (data?.orders || []).filter((o) => o?.order && o.trackingToken);
-        if (recovered.length === 0) return;
         commitOrderSessions((prev) => {
-          const known = new Set(prev.map((s) => `${s.cafeSlug}:${Number(s.orderNumber)}`));
-          const missing = recovered
+          const base = replaceForCafe
+            ? prev.filter((s) => s.cafeSlug !== creds.cafeSlug)
+            : prev;
+          const known = new Set(base.map((s) => `${s.cafeSlug}:${Number(s.orderNumber)}`));
+          const additions = recovered
             .filter((o) => !known.has(`${creds.cafeSlug}:${Number(o.order.orderNumber)}`))
             .map((o) => ({
               cafeSlug: creds.cafeSlug,
@@ -418,7 +434,7 @@ export function CustomerSessionProvider({ children }) {
               order: o.order,
               savedAt: Date.now(),
             }));
-          return missing.length ? [...prev, ...missing] : prev;
+          return [...additions, ...base];
         });
       } catch {
         // Recovery is a convenience: orders placed on this phone are still stored locally
@@ -433,22 +449,30 @@ export function CustomerSessionProvider({ children }) {
    * Returns the participant token, or '' when the session could not be joined.
    */
   const joinTableSession = useCallback(
-    (creds, { forceNew = false } = {}) => {
+    (creds, { forceNew = false, joinCode = '', mode = '', partyName = '', kind = '' } = {}) => {
       if (!creds?.cafeSlug || !creds?.qrToken || !creds?.tableNumber) return Promise.resolve('');
       if (joiningRef.current) return joiningRef.current;
       const stored = forceNew ? '' : readTableParticipant(creds.cafeSlug, creds.tableNumber);
+      const effectiveJoinCode = joinCode || pendingGroupCodeRef.current || '';
+      if (effectiveJoinCode) pendingGroupCodeRef.current = '';
       const run = (async () => {
         try {
           const data = await customerService.joinTableSession({
             cafeSlug: creds.cafeSlug,
             qrToken: creds.qrToken,
             participantToken: stored,
+            ...(effectiveJoinCode ? { joinCode: effectiveJoinCode } : {}),
+            ...(mode ? { mode } : {}),
+            ...(partyName ? { partyName } : {}),
+            ...(kind ? { kind } : {}),
           });
           const token = data?.participantToken || stored;
           writeTableParticipant(creds.cafeSlug, creds.tableNumber, token);
           setParticipantToken(token);
           setTableSession(data?.session || null);
-          if (data?.rejoined) void recoverSessionOrders(creds, token);
+          if (data?.rejoined || effectiveJoinCode) {
+            void recoverSessionOrders(creds, token, { replaceForCafe: Boolean(effectiveJoinCode) });
+          }
           return token;
         } catch (err) {
           if (err?.data?.error?.code === 'TABLE_SESSION_CLOSING') {
@@ -463,6 +487,41 @@ export function CustomerSessionProvider({ children }) {
       return run;
     },
     [recoverSessionOrders]
+  );
+
+  /** Switches this phone to a new individual/group bill or joins a friend's group by code. */
+  const switchBillingParty = useCallback(
+    async ({ joinCode = '', partyName = '', kind = 'group', displayName = '', mode = '' } = {}) => {
+      if (!qrCredentials?.cafeSlug || !qrCredentials?.qrToken) {
+        return { ok: false, error: 'Scan your table QR code first.' };
+      }
+      const stored =
+        participantToken ||
+        readTableParticipant(qrCredentials.cafeSlug, qrCredentials.tableNumber);
+      try {
+        const data = await customerService.manageBillingParty({
+          cafeSlug: qrCredentials.cafeSlug,
+          qrToken: qrCredentials.qrToken,
+          participantToken: stored,
+          displayName,
+          mode: mode || (joinCode ? 'join_group' : 'new_bill'),
+          joinCode,
+          partyName,
+          kind,
+        });
+        const nextToken = data?.participantToken || stored;
+        if (nextToken) {
+          writeTableParticipant(qrCredentials.cafeSlug, qrCredentials.tableNumber, nextToken);
+          setParticipantToken(nextToken);
+        }
+        if (data?.session) setTableSession(data.session);
+        await recoverSessionOrders(qrCredentials, nextToken, { replaceForCafe: true });
+        return { ok: true, session: data?.session || null };
+      } catch (err) {
+        return { ok: false, error: err?.message || 'Unable to switch billing group.' };
+      }
+    },
+    [qrCredentials, participantToken, recoverSessionOrders]
   );
 
   /** The credential to send with an order: joins first if this phone has none yet. */
@@ -695,7 +754,10 @@ export function CustomerSessionProvider({ children }) {
     onPaymentEvent: handleCustomerOrderSocketEvent,
     // A UPI payment for this table was sent or checked by staff: the bill screen reloads
     onUpiUpdated: (payload) => setLastUpiUpdate({ ...payload, receivedAt: Date.now() }),
-    onCafeSettingsUpdated: () => {
+    onCafeSettingsUpdated: (payload) => {
+      if (payload?.branding) {
+        setCafe((prev) => (prev ? { ...prev, branding: payload.branding } : prev));
+      }
       refreshCafeSettings();
     },
     participantToken: qrStatus === 'valid' ? participantToken : '',
@@ -776,8 +838,24 @@ export function CustomerSessionProvider({ children }) {
     return () => window.clearInterval(timer);
   }, [isCustomerRoute, hasOpenOrders, customerSocket.connectionState, refreshOpenOrders]);
 
-  // Guest pages wear the cafe's own colours; staff screens keep the CafeFlow palette
-  useCafeTheme(cafe?.branding || null, location.pathname.startsWith('/customer'));
+  // Live cross-tab sync in case the owner updates theme/branding in another browser tab
+  useEffect(() => {
+    if (!isCustomerRoute) return undefined;
+    return subscribeBrandingBroadcast((msg) => {
+      const matchesCafe =
+        (msg.cafeId && cafe?.id && String(msg.cafeId) === String(cafe.id)) ||
+        (msg.cafeSlug && (cafe?.slug || qrCredentials?.cafeSlug) && String(msg.cafeSlug) === String(cafe?.slug || qrCredentials?.cafeSlug));
+      if (!matchesCafe) return;
+      setCafe((prev) => (prev ? { ...prev, branding: msg.branding } : prev));
+    });
+  }, [isCustomerRoute, cafe?.id, cafe?.slug, qrCredentials?.cafeSlug]);
+
+  // Guest pages wear the cafe's own colours (including root QR landing `/?token=...`); staff screens keep their own
+  const isGuestThemeRoute =
+    location.pathname.startsWith('/customer') ||
+    (location.pathname !== '/' && isCustomerRoute) ||
+    (location.pathname === '/' && Boolean(qrCredentials?.qrToken));
+  useCafeTheme(cafe?.branding || null, isGuestThemeRoute);
 
   const { setDefaultLang } = useI18n();
   const cafeDefaultLanguage = cafe?.branding?.defaultLanguage;
@@ -815,6 +893,7 @@ export function CustomerSessionProvider({ children }) {
       tableSession,
       participantToken,
       ensureTableParticipant,
+      switchBillingParty,
       refreshMenu,
       refreshCafeSettings,
       revalidateQrSession,
@@ -850,6 +929,7 @@ export function CustomerSessionProvider({ children }) {
       tableSession,
       participantToken,
       ensureTableParticipant,
+      switchBillingParty,
       refreshMenu,
       refreshCafeSettings,
       revalidateQrSession,

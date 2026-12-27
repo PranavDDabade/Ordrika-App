@@ -111,6 +111,27 @@ export function AuthProvider({ children }) {
     };
   }, [clearLocalSession]);
 
+  // Keep user.cafe.branding synced with live branding updates without forcing a page reload
+  useEffect(() => {
+    const onBrandingUpdate = (event) => {
+      const nextBranding = event?.detail;
+      if (!nextBranding) return;
+      setUser((prev) =>
+        prev?.cafe
+          ? {
+              ...prev,
+              cafe: {
+                ...prev.cafe,
+                branding: { ...(prev.cafe.branding || {}), ...nextBranding },
+              },
+            }
+          : prev
+      );
+    };
+    window.addEventListener('cafeflow:branding-updated', onBrandingUpdate);
+    return () => window.removeEventListener('cafeflow:branding-updated', onBrandingUpdate);
+  }, []);
+
   useEffect(() => {
     const initialToken = readStoredToken();
     if (!initialToken) {

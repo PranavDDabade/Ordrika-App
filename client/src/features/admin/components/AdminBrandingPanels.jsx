@@ -7,13 +7,14 @@ import {
   updateAdminLoyaltySettings,
   updateAdminNotificationSettings,
 } from '../../../services/adminService';
-import { THEMES, buildCustomTheme, contrastRatio, resolveThemeColors, themeToCssVars } from '../../../theme/themes';
+import { THEMES, applyThemeToDocument, buildCustomTheme, contrastRatio, resolveThemeColors, themeToCssVars } from '../../../theme/themes';
 import { uploadCafeImage } from '../../../utils/imageUpload';
 import { resolveServerAssetUrl } from '../../../services/apiClient';
 import { LANGUAGES } from '../../../i18n/I18nProvider';
+import { useAuth } from '../../../context/AuthContext';
 
 export { BRANDING_EVENT } from '../../../theme/useCafeTheme.js';
-import { BRANDING_EVENT } from '../../../theme/useCafeTheme.js';
+import { publishBrandingUpdate } from '../../../theme/useCafeTheme.js';
 
 const card = 'bg-surface rounded-lg p-6 flex flex-col gap-4';
 const h2 = 'font-heading font-semibold text-[16px] leading-[24px] text-text';
@@ -106,7 +107,8 @@ function GuestPreview({ colors, logoUrl, cafeName }) {
   );
 }
 
-export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onError }) {
+export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onDraftChange, onError }) {
+  const { user } = useAuth();
   const [themeId, setThemeId] = useState(branding?.themeId || 'roastery');
   const [primary, setPrimary] = useState(branding?.customColors?.primary || '#6B3E26');
   const [accent, setAccent] = useState(branding?.customColors?.accent || '#D9A441');
@@ -115,6 +117,8 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onError })
   const [busy, setBusy] = useState('');
   const [saved, flashSaved] = useSavedFlash();
   const fileRef = useRef(null);
+  const onDraftChangeRef = useRef(onDraftChange);
+  onDraftChangeRef.current = onDraftChange;
 
   // Settings refresh in the background on live events; only reset the form when saved values change
   const brandingKey = JSON.stringify(branding || {});
@@ -126,28 +130,63 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onError })
     setLogoUrl(branding?.logoUrl || '');
   }, [brandingKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    onDraftChangeRef.current?.({
+      themeId,
+      defaultLanguage,
+      ...(themeId === 'custom' ? { customColors: { primary, accent } } : {}),
+    });
+  }, [themeId, primary, accent, defaultLanguage]);
+
   const previewColors = useMemo(
     () => resolveThemeColors({ themeId, customColors: { primary, accent } }),
     [themeId, primary, accent]
   );
   const customAdjusted = themeId === 'custom' && previewColors.primary.toUpperCase() !== String(primary).toUpperCase();
 
+  // Live-preview unsaved custom colour tweaks on the page, restoring saved branding on unmount
+  useEffect(() => {
+    if (!isOwner || themeId !== 'custom') return undefined;
+    applyThemeToDocument(previewColors);
+    return () => {
+      if (branding) {
+        applyThemeToDocument(resolveThemeColors(branding));
+      }
+    };
+  }, [isOwner, themeId, previewColors, branding]);
+
   const publish = (next) => {
     onSaved?.(next);
-    window.dispatchEvent(new CustomEvent(BRANDING_EVENT, { detail: next }));
+    publishBrandingUpdate(next, {
+      cafeId: user?.cafe?.id || user?.cafeId || '',
+      cafeSlug: user?.cafe?.slug || '',
+    });
     flashSaved();
   };
 
-  const save = async () => {
+  const save = async (overrides = {}) => {
+    const targetThemeId = overrides.themeId ?? themeId;
+    const targetLanguage = overrides.defaultLanguage ?? defaultLanguage;
+    const targetPrimary = overrides.primary ?? primary;
+    const targetAccent = overrides.accent ?? accent;
+
     setBusy('theme');
     try {
-      const body = { themeId, defaultLanguage };
-      if (themeId === 'custom') body.customColors = { primary, accent };
+      const body = { themeId: targetThemeId, defaultLanguage: targetLanguage };
+      if (targetThemeId === 'custom') body.customColors = { primary: targetPrimary, accent: targetAccent };
       publish(await updateAdminBranding(body));
     } catch (err) {
       onError?.(err?.message || 'Unable to save the theme.');
     } finally {
       setBusy('');
+    }
+  };
+
+  const handleSelectTheme = (nextThemeId) => {
+    setThemeId(nextThemeId);
+    if (!isOwner || busy) return;
+    if (nextThemeId !== 'custom') {
+      save({ themeId: nextThemeId });
     }
   };
 
@@ -259,8 +298,8 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onError })
                   type="button"
                   role="radio"
                   aria-checked={active}
-                  disabled={!isOwner}
-                  onClick={() => setThemeId(th.id)}
+                  disabled={!isOwner || busy === 'logo'}
+                  onClick={() => handleSelectTheme(th.id)}
                   className={`relative text-left rounded-md p-3 flex flex-col gap-2 transition-shadow disabled:cursor-not-allowed ${
                     active ? 'ring-2 ring-primary bg-secondary/40' : 'ring-1 ring-border hover:ring-muted'
                   }`}
@@ -345,7 +384,7 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onError })
             <button
               type="button"
               disabled={!isOwner || Boolean(busy)}
-              onClick={save}
+              onClick={() => save()}
               className="h-10 px-5 rounded-md bg-primary text-surface font-sans font-semibold text-[13px] inline-flex items-center gap-2 disabled:opacity-50"
             >
               {busy === 'theme' && <RefreshCw className="w-4 h-4 animate-spin" />}

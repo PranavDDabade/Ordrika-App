@@ -1,15 +1,14 @@
-import mongoose from 'mongoose';
-import { Order } from '../models/Order.js';
-import { Table } from '../models/Table.js';
-import { UpiPayment } from '../models/UpiPayment.js';
-import { emitUpiPaymentClaimed, emitUpiPaymentDecided } from '../socket/socketEvents.js';
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
+import { emitTableSessionUpdated, emitTableStatusUpdated, emitUpiPaymentClaimed, emitUpiPaymentDecided } from '../socket/socketEvents.js';
+import { findOpenSession, lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 import { formatUpiPayment } from '../utils/formatUpiPayment.js';
 import { getPaymentOptions } from '../utils/paymentOptions.js';
-import { findOpenBillOrders, formatPublicOrderSummary } from './orderService.js';
+import { findOpenBillOrders, formatPublicOrderSummary, releaseTableForPaidOrders } from './orderService.js';
 import { resolveAuthorizedCustomerOrder } from './paymentService.js';
 import { getWaiterTableIds } from './waiterService.js';
 
-// UPI reference numbers (also called UTR or RRN) are 12 digits
 const REFERENCE_PATTERN = /^\d{12}$/;
 const STATUSES = ['claimed', 'confirmed', 'rejected'];
 
@@ -19,8 +18,6 @@ function upiError(message, statusCode) {
   return err;
 }
 
-// Optional: guests who cannot find it just say they paid, and staff match the payment by amount,
-// time and the table/order note instead. When given, it must be a whole 12-digit reference.
 function normalizeReference(raw) {
   const reference = String(raw ?? '').replace(/[\s-]+/g, '');
   if (reference === '') return '';
@@ -30,8 +27,7 @@ function normalizeReference(raw) {
   return reference;
 }
 
-/** Records the guest's UPI payment for the given orders, for staff to check. */
-async function createClaim({ cafe, table, orders, scope, rawReference }) {
+async function createClaim({ cafe, table, orders, scope, billingPartyId = null, rawReference }) {
   const upi = getPaymentOptions(cafe).upi;
   if (!upi) throw upiError('This cafe does not take UPI payments right now.', 409);
   const reference = normalizeReference(rawReference);
@@ -43,99 +39,121 @@ async function createClaim({ cafe, table, orders, scope, rawReference }) {
   const amountPaise = orders.reduce((total, order) => total + (order.totalPaise || 0), 0);
   if (amountPaise < 1) throw upiError('There is nothing left to pay.', 409);
 
-  const session = await mongoose.startSession();
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+  const resolvedPartyId = billingPartyId || orders[0]?.billingPartyId || null;
+  const orderIds = orders.map((order) => String(order.id || order._id));
+
   let payment;
   try {
-    await session.withTransaction(async () => {
-      [payment] = await UpiPayment.create(
-        [
-          {
-            cafeId: cafe._id,
-            tableId: table._id,
-            tableNumber: table.number,
-            tableSessionId: orders[0]?.tableSessionId || null,
-            scope,
-            orderIds: orders.map((order) => order._id),
-            orderNumbers: orders.map((order) => order.orderNumber),
-            amountPaise,
-            vpa: upi.vpa,
-            reference,
-            // Only real references are checked for reuse (the unique index skips null)
-            activeReference: reference || null,
-          },
-        ],
-        { session }
-      );
-      // Only orders that are still unpaid and have no other open claim
-      const result = await Order.updateMany(
-        {
-          _id: { $in: orders.map((order) => order._id) },
-          cafeId: cafe._id,
+    payment = await withTransaction(async (tx) => {
+      await lockBillingParties(orders.map((order) => order.billingPartyId), tx);
+      const created = await tx.upiPayment.create({
+        data: {
+          cafeId,
+          tableId,
+          tableNumber: table.number,
+          tableSessionId: orders[0]?.tableSessionId || null,
+          billingPartyId: resolvedPartyId ? String(resolvedPartyId) : null,
+          scope,
+          orderIds,
+          orderNumbers: orders.map((order) => order.orderNumber),
+          amountPaise,
+          vpa: upi.vpa,
+          reference,
+          activeReference: reference || null,
+        },
+      });
+
+      const freshOrders = await tx.order.findMany({
+        where: {
+          id: { in: orderIds },
+          cafeId,
           paymentMethod: 'pay_at_counter',
           paymentStatus: 'Pending',
-          status: { $nin: ['cancelled', 'rejected'] },
-          'upi.status': { $ne: 'claimed' },
+          status: { notIn: ['cancelled', 'rejected'] },
         },
-        {
-          $set: {
-            'upi.status': 'claimed',
-            'upi.paymentId': payment._id,
-            'upi.reference': reference,
-            'upi.rejectReason': '',
-          },
-        },
-        { session }
-      );
-      if (result.modifiedCount !== orders.length) {
+      });
+
+      const eligible = freshOrders.filter((o) => o.upi?.status !== 'claimed');
+      if (eligible.length !== orderIds.length) {
         throw upiError('Your bill just changed. Please check the amount and try again.', 409);
       }
+
+      for (const ord of eligible) {
+        await tx.order.update({
+          where: { id: ord.id },
+          data: {
+            upi: {
+              chosen: Boolean(ord.upi?.chosen),
+              status: 'claimed',
+              paymentId: created.id,
+              reference,
+              rejectReason: '',
+            },
+          },
+        });
+      }
+
+      return created;
     });
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw upiError(
         'This UPI reference number was already used. Check the number in your UPI app and try again.',
         409
       );
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
 
-  emitUpiPaymentClaimed({ cafeId: cafe._id, payment });
+  emitUpiPaymentClaimed({ cafeId, payment });
   return payment;
 }
 
-/** POST /api/public/:cafeSlug/orders/:orderNumber/upi: pay one order (pay in advance). */
 export async function claimOrderUpiPayment({ payload = {}, ...auth }) {
   const { cafe, order } = await resolveAuthorizedCustomerOrder(auth);
   if (order.paymentStatus === 'Paid') throw upiError('This order is already paid.', 409);
   if (order.paymentMethod !== 'pay_at_counter' || ['cancelled', 'rejected'].includes(order.status)) {
     throw upiError('This order cannot be paid by UPI.', 409);
   }
-  const table = await Table.findOne({ _id: order.tableId, cafeId: cafe._id });
+  const table = await prisma.table.findFirst({
+    where: { id: order.tableId, cafeId: cafe.id },
+  });
   if (!table) throw upiError('Table not found.', 404);
 
-  const payment = await createClaim({ cafe, table, orders: [order], scope: 'order', rawReference: payload.reference });
-  const fresh = await Order.findById(order._id);
+  const payment = await createClaim({
+    cafe,
+    table,
+    orders: [order],
+    scope: 'order',
+    billingPartyId: order.billingPartyId || null,
+    rawReference: payload.reference,
+  });
+  const fresh = await prisma.order.findUnique({ where: { id: order.id } });
   return { upiPayment: formatUpiPayment(payment), order: formatPublicOrderSummary(fresh, cafe) };
 }
 
-/** POST /api/public/:cafeSlug/bill/upi: pay the whole table bill (pay at the end). */
-export async function claimTableBillUpiPayment({ cafe, table, payload = {} }) {
-  const orders = await findOpenBillOrders({ cafe, table });
-  const payment = await createClaim({ cafe, table, orders, scope: 'bill', rawReference: payload.reference });
+export async function claimTableBillUpiPayment({ cafe, table, billingParty = null, payload = {} }) {
+  const orders = await findOpenBillOrders({
+    cafe,
+    table,
+    billingPartyId: billingParty?.id || null,
+  });
+  const payment = await createClaim({
+    cafe,
+    table,
+    orders,
+    scope: 'bill',
+    billingPartyId: billingParty?.id || null,
+    rawReference: payload.reference,
+  });
   return formatUpiPayment(payment);
 }
 
-// ---------------------------------------------------------------------------
-// Staff: list, confirm, reject
-// ---------------------------------------------------------------------------
-
 async function staffScope({ cafeId, user }) {
-  // Waiters see their own tables and unassigned ones; owners and managers see every table
   const tableIds = await getWaiterTableIds({ cafeId, user });
-  return tableIds ? { tableId: { $in: tableIds } } : {};
+  return tableIds ? { tableId: { in: tableIds.map(String) } } : {};
 }
 
 export { formatUpiPayment };
@@ -143,62 +161,95 @@ export { formatUpiPayment };
 export async function listUpiPayments({ cafeId, user, query = {} }) {
   const status = STATUSES.includes(query.status) ? query.status : 'claimed';
   const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 50, 1), 100);
-  const payments = await UpiPayment.find({
-    cafeId: new mongoose.Types.ObjectId(String(cafeId)),
-    status,
-    ...(await staffScope({ cafeId, user })),
-  })
-    .sort({ createdAt: status === 'claimed' ? 1 : -1 })
-    .limit(limit)
-    .lean();
+  const payments = await prisma.upiPayment.findMany({
+    where: {
+      cafeId: String(cafeId),
+      status,
+      ...(await staffScope({ cafeId, user })),
+    },
+    orderBy: { createdAt: status === 'claimed' ? 'asc' : 'desc' },
+    take: limit,
+  });
   return { upiPayments: payments.map(formatUpiPayment) };
 }
 
 async function decide({ cafeId, user, paymentId, decision, reason = '' }) {
-  if (!mongoose.Types.ObjectId.isValid(String(paymentId))) throw upiError('Invalid payment.', 400);
-  const scope = await staffScope({ cafeId, user });
-  const session = await mongoose.startSession();
+  if (!isValidId(String(paymentId || ''))) throw upiError('Invalid payment.', 400);
+  const cid = String(cafeId);
+  const pid = String(paymentId).trim();
+  const scope = await staffScope({ cafeId: cid, user });
+
   let payment;
   let orders = [];
-  try {
-    await session.withTransaction(async () => {
-      payment = await UpiPayment.findOne({ _id: paymentId, cafeId, ...scope }).session(session);
-      if (!payment) throw upiError('UPI payment not found.', 404);
-      if (payment.status !== 'claimed') {
-        throw upiError(`This payment was already ${payment.status}. Please refresh.`, 409);
-      }
-      payment.status = decision;
-      payment.decidedAt = new Date();
-      payment.decidedBy = { userId: user._id, name: user.name || '' };
-      if (decision === 'rejected') {
-        payment.rejectReason = reason;
-        payment.activeReference = null;
-      }
-      await payment.save({ session });
-
-      const match = { _id: { $in: payment.orderIds }, cafeId, 'upi.paymentId': payment._id };
-      if (decision === 'confirmed') {
-        const now = new Date();
-        await Order.updateMany(
-          { ...match, paymentStatus: 'Pending' },
-          { $set: { paymentStatus: 'Paid', paidAt: now } },
-          { session }
-        );
-        await Order.updateMany(match, { $set: { 'upi.status': 'confirmed' } }, { session });
-      } else {
-        await Order.updateMany(
-          match,
-          { $set: { 'upi.status': 'rejected', 'upi.rejectReason': reason } },
-          { session }
-        );
-      }
-      orders = await Order.find(match).session(session);
+  let releasedTable = null;
+  await withTransaction(async (tx) => {
+    const existing = await tx.upiPayment.findFirst({
+      where: { id: pid, cafeId: cid, ...scope },
     });
-  } finally {
-    await session.endSession();
-  }
+    if (!existing) throw upiError('UPI payment not found.', 404);
+    if (existing.status !== 'claimed') {
+      throw upiError(`This payment was already ${existing.status}. Please refresh.`, 409);
+    }
 
-  emitUpiPaymentDecided({ cafeId, payment, orders });
+    payment = await tx.upiPayment.update({
+      where: { id: existing.id },
+      data: {
+        status: decision,
+        decidedAt: new Date(),
+        decidedBy: { userId: String(user.id || user._id), name: user.name || '' },
+        ...(decision === 'rejected' ? { rejectReason: reason, activeReference: null } : {}),
+      },
+    });
+
+    const targetIds = Array.isArray(payment.orderIds) ? payment.orderIds.map(String) : [];
+    const candidateOrders = targetIds.length
+      ? await tx.order.findMany({ where: { id: { in: targetIds }, cafeId: cid } })
+      : [];
+
+    const partyIds = [
+      ...new Set(
+        [payment.billingPartyId, ...candidateOrders.map((o) => o.billingPartyId)].filter(Boolean)
+      ),
+    ];
+    await lockBillingParties(partyIds, tx);
+
+    const matchingOrders = candidateOrders.filter(
+      (o) => String(o.upi?.paymentId || '') === payment.id
+    );
+
+    const now = new Date();
+    for (const ord of matchingOrders) {
+      const updated = await tx.order.update({
+        where: { id: ord.id },
+        data:
+          decision === 'confirmed'
+            ? {
+                ...(ord.paymentStatus === 'Pending' ? { paymentStatus: 'Paid', paidAt: now } : {}),
+                upi: { ...(ord.upi || {}), status: 'confirmed' },
+              }
+            : {
+                upi: { ...(ord.upi || {}), status: 'rejected', rejectReason: reason },
+              },
+      });
+      orders.push(updated);
+    }
+
+    if (decision === 'confirmed') {
+      for (const partyId of partyIds) {
+        await syncBillingPartyPaymentState(partyId, tx, {
+          settledAsBill: payment.scope === 'bill' && partyId === payment.billingPartyId,
+        });
+      }
+      releasedTable = await releaseTableForPaidOrders(orders, tx);
+    }
+  });
+
+  emitUpiPaymentDecided({ cafeId: cid, payment, orders });
+  if (releasedTable) emitTableStatusUpdated({ cafeId: cid, table: releasedTable });
+  if (decision === 'confirmed' && payment?.tableId) {
+    const session = await findOpenSession({ cafeId: cid, tableId: payment.tableId });
+    if (session) emitTableSessionUpdated({ cafeId: cid, tableId: payment.tableId, session });
+  }
   return { upiPayment: formatUpiPayment(payment) };
 }
 

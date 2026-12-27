@@ -45,6 +45,11 @@ export function getParticipantRoom(cafeId, sessionId, participantId) {
   return `participant:${String(cafeId)}:${String(sessionId)}:${String(participantId)}`;
 }
 
+/** Every phone sharing one independent billing party inside a table session. */
+export function getBillingPartyRoom(cafeId, sessionId, billingPartyId) {
+  return `billingparty:${String(cafeId)}:${String(sessionId)}:${String(billingPartyId)}`;
+}
+
 /**
  * Computes strictly server-authorized rooms for a verified staff/platform principal.
  */

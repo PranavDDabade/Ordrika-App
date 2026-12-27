@@ -52,8 +52,8 @@ export default function CommandPaletteModal({
             {
               id: 'action-export',
               group: 'Actions',
-              title: 'Download reports CSV',
-              subtitle: 'Export authoritative cafe sales and daily summary CSV',
+              title: 'Download Excel report',
+              subtitle: 'Export formatted multi-sheet Excel report (.xlsx)',
               action: () => onExportCsv(),
             },
           ]

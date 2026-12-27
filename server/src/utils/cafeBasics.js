@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Cafe } from '../models/Cafe.js';
+import { prisma } from '../config/db.js';
+import { isValidId } from './id.js';
 
 // Services read the cafe's name, slug and timezone on almost every staff request. The signed-in
 // request already loaded that cafe (see authVerificationService), so it is kept for the rest of
@@ -9,16 +10,23 @@ const requestCafe = new AsyncLocalStorage();
 
 /** Runs `next` with the cafe this request already loaded. */
 export function runWithRequestCafe(cafe, next) {
-  if (!cafe?._id) return next();
+  const id = cafe?.id || cafe?._id;
+  if (!id) return next();
   return requestCafe.run(
-    { _id: cafe._id, name: cafe.name, slug: cafe.slug, timezone: cafe.timezone },
+    { id: String(id), _id: String(id), name: cafe.name, slug: cafe.slug, timezone: cafe.timezone },
     next
   );
 }
 
-/** { _id, name, slug, timezone } of a cafe, or null when it does not exist. */
+/** { id, _id, name, slug, timezone } of a cafe, or null when it does not exist. */
 export async function getCafeBasics(cafeId) {
+  const idStr = String(cafeId || '').trim();
   const known = requestCafe.getStore();
-  if (known && String(known._id) === String(cafeId)) return known;
-  return Cafe.findById(cafeId).select('name slug timezone').lean();
+  if (known && String(known.id) === idStr) return known;
+  if (!isValidId(idStr)) return null;
+  const cafe = await prisma.cafe.findUnique({
+    where: { id: idStr },
+    select: { id: true, name: true, slug: true, timezone: true },
+  });
+  return cafe ? { ...cafe, _id: cafe.id } : null;
 }

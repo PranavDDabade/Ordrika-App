@@ -5,15 +5,9 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
 import { createApp } from '../src/app.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { getEnv } from '../src/config/env.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { Asset } from '../src/models/Asset.js';
-import { MenuItem } from '../src/models/MenuItem.js';
-import { Order } from '../src/models/Order.js';
 import { Table } from '../src/models/Table.js';
-import { UpiPayment } from '../src/models/UpiPayment.js';
-import { User } from '../src/models/User.js';
 import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
 import {
   getAdminRoom,
@@ -57,15 +51,17 @@ async function login(email) {
 }
 
 async function newTable(number) {
-  await Table.deleteOne({ cafeId: cafe._id, number });
+  await prisma.table.deleteMany({ where: { cafeId: cafe.id, number } });
   const qrToken = crypto.randomBytes(24).toString('hex');
-  const table = await Table.create({
-    cafeId: cafe._id,
-    number,
-    seats: 2,
-    area: 'Main floor',
-    status: 'Available',
-    qrTokenHash: Table.hashQrToken(qrToken),
+  const table = await prisma.table.create({
+    data: {
+      cafeId: cafe.id,
+      number,
+      seats: 2,
+      area: 'Main floor',
+      status: 'Available',
+      qrTokenHash: Table.hashQrToken(qrToken),
+    },
   });
   return { table, qrToken };
 }
@@ -79,7 +75,7 @@ async function place(tableKey, paymentMethod) {
       tableNumber: table.number,
       idempotencyKey: crypto.randomUUID(),
       paymentMethod,
-      items: [{ menuItemId: String(item._id), quantity: 1 }],
+      items: [{ menuItemId: String(item.id), quantity: 1 }],
     },
   });
 }
@@ -90,12 +86,11 @@ async function setPreferences(body) {
 }
 
 before(async () => {
-  await connectDB(getEnv().mongodbUri);
-  await UpiPayment.createIndexes();
-  cafe = await Cafe.findOne({ slug: SLUG });
+  await connectDB(getEnv().databaseUrl);
+  cafe = await prisma.cafe.findUnique({ where: { slug: SLUG } });
   assert.ok(cafe, 'run npm run seed first');
-  originalCafe = { preferences: { ...cafe.preferences.toObject() }, upi: cafe.upi?.toObject?.() || {} };
-  item = await MenuItem.findOne({ cafeId: cafe._id, availability: { $ne: 'Sold out' } });
+  originalCafe = { preferences: { ...(cafe.preferences || {}) }, upi: { ...(cafe.upi || {}) } };
+  item = await prisma.menuItem.findFirst({ where: { cafeId: cafe.id, availability: { not: 'Sold out' } } });
 
   server = http.createServer(createApp({ nodeEnv: 'test' }));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -113,12 +108,12 @@ before(async () => {
 
 after(async () => {
   setSocketEmitterOverride(null);
-  const tableIds = Object.values(tables).map((t) => t.table._id);
-  await Promise.all([
-    Order.deleteMany({ cafeId: cafe._id, tableId: { $in: tableIds } }),
-    UpiPayment.deleteMany({ cafeId: cafe._id, tableId: { $in: tableIds } }),
-    Table.deleteMany({ _id: { $in: tableIds } }),
-    Cafe.updateOne({ _id: cafe._id }, { $set: originalCafe }),
+  const tableIds = Object.values(tables).map((t) => t.table.id);
+  await prisma.$transaction([
+    prisma.order.deleteMany({ where: { cafeId: cafe.id, tableId: { in: tableIds } } }),
+    prisma.upiPayment.deleteMany({ where: { cafeId: cafe.id, tableId: { in: tableIds } } }),
+    prisma.table.deleteMany({ where: { id: { in: tableIds } } }),
+    prisma.cafe.update({ where: { id: cafe.id }, data: originalCafe }),
   ]);
   await new Promise((resolve) => server.close(resolve));
   await disconnectDB();
@@ -173,9 +168,9 @@ test('2. Pay in advance by UPI: order goes to the kitchen, staff confirm the pay
   assert.equal(claim.body.data.order.upi.status, 'claimed');
   assert.equal(claim.body.data.upiPayment.amountPaise, order.totalPaise);
   assert.equal(claim.body.data.upiPayment.vpa, 'willowcafe@okaxis');
-  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getAdminRoom(cafe._id)));
+  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getAdminRoom(cafe.id)));
   await new Promise((r) => setTimeout(r, 100)); // waiter routing looks up the table first
-  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getWaiterRoom(cafe._id)));
+  assert.ok(emitted.some((e) => e.event === 'upi:claimed' && e.room === getWaiterRoom(cafe.id)));
 
   // One open claim at a time
   const again = await api(claimPath, { method: 'POST', body: { reference: ref(2) }, token: trackingToken });
@@ -193,12 +188,14 @@ test('2. Pay in advance by UPI: order goes to the kitchen, staff confirm the pay
   assert.equal(confirmed.body.data.upiPayment.status, 'confirmed');
   assert.ok(confirmed.body.data.upiPayment.decidedByName);
 
-  const fresh = await Order.findById(order.id ?? (await Order.findOne({ cafeId: cafe._id, orderNumber: order.orderNumber }))._id);
+  const fresh = order.id
+    ? await prisma.order.findUnique({ where: { id: order.id } })
+    : await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: order.orderNumber } });
   assert.equal(fresh.paymentStatus, 'Paid');
   assert.ok(fresh.paidAt);
   assert.equal(fresh.upi.status, 'confirmed');
   assert.ok(
-    emitted.some((e) => e.event === 'payment:captured' && e.room === getOrderRoom(cafe._id, order.orderNumber))
+    emitted.some((e) => e.event === 'payment:captured' && e.room === getOrderRoom(cafe.id, order.orderNumber))
   );
 
   const twice = await api(`/api/waiter/upi-payments/${pending.id}/confirm`, { method: 'POST', token: tokens.waiter });
@@ -227,7 +224,7 @@ test('3. Pay the table bill by UPI; a rejected payment can be corrected; a refer
   assert.equal(claim.body.data.upiPayment.amountPaise, total);
   assert.equal(claim.body.data.upiPayment.scope, 'bill');
   assert.equal(claim.body.data.bill.upiPayment.status, 'claimed');
-  assert.ok(emitted.some((e) => e.event === 'upi:updated' && e.room === getTableRoom(cafe._id, table.number)));
+  assert.ok(emitted.some((e) => e.event === 'upi:updated' && e.room === getTableRoom(cafe.id, table.number)));
 
   const id = claim.body.data.upiPayment.id;
   const rejected = await api(`/api/admin/upi-payments/${id}/reject`, {
@@ -252,7 +249,7 @@ test('3. Pay the table bill by UPI; a rejected payment can be corrected; a refer
 
   const paid = await api(`/api/public/${SLUG}/bill`, { qrToken });
   assert.equal(paid.body.data.bill.orders.length, 0);
-  const orders = await Order.find({ cafeId: cafe._id, tableId: table._id });
+  const orders = await prisma.order.findMany({ where: { cafeId: cafe.id, tableId: table.id } });
   assert.ok(orders.every((o) => o.paymentStatus === 'Paid' && o.upi.status === 'confirmed'));
 
   const history = await api('/api/admin/upi-payments?status=confirmed', { token: tokens.owner });
@@ -265,8 +262,8 @@ test('4. Waiters only check payments for their own or unassigned tables', async 
   const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(4) } });
   assert.equal(claim.status, 201);
 
-  const manager = await User.findOne({ email: 'manager@willow-demo.local' });
-  await Table.updateOne({ _id: table._id }, { $set: { assignedWaiterId: manager._id } });
+  const manager = await prisma.user.findFirst({ where: { email: 'manager@willow-demo.local' } });
+  await prisma.table.update({ where: { id: table.id }, data: { assignedWaiterId: manager.id } });
 
   const list = await api('/api/waiter/upi-payments', { token: tokens.waiter });
   assert.ok(!list.body.data.upiPayments.some((p) => p.id === claim.body.data.upiPayment.id));
@@ -284,8 +281,13 @@ test('4. Waiters only check payments for their own or unassigned tables', async 
 test('5. UPI turned off: no new claims', async () => {
   await setPreferences({ upi: { enabled: false } });
   const { qrToken } = tables.other;
-  await UpiPayment.updateMany({ cafeId: cafe._id, tableId: tables.other.table._id }, { $set: { status: 'rejected', activeReference: null } });
-  await Order.updateMany({ tableId: tables.other.table._id }, { $set: { 'upi.status': 'rejected' } });
+  await prisma.upiPayment.updateMany({
+    where: { cafeId: cafe.id, tableId: tables.other.table.id },
+    data: { status: 'rejected', activeReference: null },
+  });
+  for (const o of await prisma.order.findMany({ where: { tableId: tables.other.table.id } })) {
+    await prisma.order.update({ where: { id: o.id }, data: { upi: { ...(o.upi || {}), status: 'rejected' } } });
+  }
   const claim = await api(`/api/public/${SLUG}/bill/upi`, { method: 'POST', qrToken, body: { reference: ref(5) } });
   assert.equal(claim.status, 409);
 });
@@ -299,7 +301,7 @@ test('6. Open guest pages hear about new payment settings; UPI replaces the card
   });
   assert.equal(saved.status, 200);
   assert.ok(
-    emitted.some((e) => e.event === 'cafe:settings_updated' && e.room === getCustomerMenuRoom(cafe._id)),
+    emitted.some((e) => e.event === 'cafe:settings_updated' && e.room === getCustomerMenuRoom(cafe.id)),
     'guest pages are told to reload the settings'
   );
 
@@ -317,8 +319,8 @@ test('6. Open guest pages hear about new payment settings; UPI replaces the card
   assert.equal(counterOrder.status, 201);
   // Both are cafe-collected, but only the UPI one shows the guest the UPI panel
   const [upiDoc, counterDoc] = await Promise.all([
-    Order.findOne({ cafeId: cafe._id, orderNumber: upiOrder.body.data.order.orderNumber }).lean(),
-    Order.findOne({ cafeId: cafe._id, orderNumber: counterOrder.body.data.order.orderNumber }).lean(),
+    prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: upiOrder.body.data.order.orderNumber } }),
+    prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: counterOrder.body.data.order.orderNumber } }),
   ]);
   assert.equal(upiDoc.paymentMethod, 'pay_at_counter');
   assert.equal(upiDoc.upi.chosen, true);
@@ -339,11 +341,17 @@ test('7. The owner can upload the payment QR from their own UPI app; guests get 
   assert.equal(upload.status, 201);
   const { asset } = (await upload.json()).data;
 
-  const logo = await Asset.create({
-    cafeId: cafe._id, kind: 'logo', contentType: 'image/png', size: png.length,
-    sha256: crypto.randomBytes(32).toString('hex'), data: png,
+  const logo = await prisma.asset.create({
+    data: {
+      cafeId: cafe.id,
+      kind: 'logo',
+      contentType: 'image/png',
+      size: png.length,
+      sha256: crypto.randomBytes(32).toString('hex'),
+      data: png,
+    },
   });
-  assert.equal((await setPreferences({ upi: { qrAssetId: String(logo._id) } })).status, 400, 'only UPI QR images');
+  assert.equal((await setPreferences({ upi: { qrAssetId: String(logo.id) } })).status, 400, 'only UPI QR images');
 
   const saved = await setPreferences({ paymentMethods: 'both', upi: { enabled: true, qrAssetId: asset.id } });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
@@ -353,7 +361,7 @@ test('7. The owner can upload the payment QR from their own UPI app; guests get 
 
   const cleared = await setPreferences({ upi: { qrAssetId: null } });
   assert.equal(cleared.body.data.settings.upi.qrUrl, '');
-  await Asset.deleteMany({ _id: { $in: [logo._id, asset.id] } });
+  await prisma.asset.deleteMany({ where: { id: { in: [logo.id, asset.id] } } });
 });
 
 test('8. The UPI reference is optional: staff match by amount and time instead', async () => {
@@ -381,6 +389,6 @@ test('8. The UPI reference is optional: staff match by amount and time instead',
 
   const confirmed = await api(`/api/admin/upi-payments/${first.claim.id}/confirm`, { method: 'POST', token: tokens.owner, body: {} });
   assert.equal(confirmed.status, 200);
-  const paid = await Order.findOne({ cafeId: cafe._id, orderNumber: first.order.orderNumber }).lean();
+  const paid = await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: first.order.orderNumber } });
   assert.equal(paid.paymentStatus, 'Paid');
 });

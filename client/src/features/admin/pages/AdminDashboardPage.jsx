@@ -42,6 +42,7 @@ const ADMIN_SOCKET_EVENTS = [
   'waiter:assistance_resolved',
   'menu:updated',
   'categories:updated',
+  'cafe:settings_updated',
 ];
 
 function getTimeOfDayGreeting() {
@@ -119,12 +120,12 @@ export default function AdminDashboardPage({ section = 'overview' }) {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  const handleExportOverviewCsv = useCallback(async () => {
+  const handleExportOverviewExcel = useCallback(async () => {
     setExportError('');
     try {
-      await adminService.downloadAdminOverviewCsv({ token });
+      await adminService.downloadAdminOverviewExcel({ token });
     } catch (err) {
-      setExportError(err?.message || 'Unable to export CSV report.');
+      setExportError(err?.message || 'Unable to export Excel report.');
     }
   }, [token]);
 
@@ -194,9 +195,9 @@ export default function AdminDashboardPage({ section = 'overview' }) {
               <PageHeader
                 title={`${getTimeOfDayGreeting()}, ${firstName}`}
                 subtitle={`Here’s what’s brewing at ${cafeName} today.`}
-                actionLabel="Download report"
-                feedbackLabel="Report exported"
-                onAction={handleExportOverviewCsv}
+                actionLabel="Download Excel report"
+                feedbackLabel="Excel exported"
+                onAction={handleExportOverviewExcel}
               />
 
               {(overviewError || exportError) && (
@@ -288,7 +289,7 @@ export default function AdminDashboardPage({ section = 'overview' }) {
         onClose={() => setIsCommandPaletteOpen(false)}
         recentOrders={dashboard?.recentOrders || []}
         popularItems={dashboard?.popularMenuItems || []}
-        onExportCsv={handleExportOverviewCsv}
+        onExportCsv={handleExportOverviewExcel}
       />
     </div>
   );

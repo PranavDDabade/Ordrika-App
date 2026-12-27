@@ -1,38 +1,45 @@
-import { SubscriptionNotification } from '../../models/SubscriptionNotification.js';
+import { prisma } from '../../config/db.js';
+import { isUniqueViolation } from '../../utils/prismaErrors.js';
 
-/** Saves a notification once per dedupeKey. Returns true only when it was new. */
 export async function notifyCafe({ sub, type, severity = 'info', message, dedupeKey }) {
   try {
-    const result = await SubscriptionNotification.updateOne(
-      { dedupeKey },
-      {
-        $setOnInsert: {
-          cafeId: sub.cafeId?._id || sub.cafeId,
-          subscriptionId: sub._id,
-          type,
-          severity,
-          message,
-          dedupeKey,
-        },
+    const existing = await prisma.subscriptionNotification.findUnique({
+      where: { dedupeKey },
+      select: { id: true },
+    });
+    if (existing) return false;
+
+    await prisma.subscriptionNotification.create({
+      data: {
+        cafeId: String(sub.cafe?.id || sub.cafeId?.id || sub.cafeId?._id || sub.cafeId),
+        subscriptionId: String(sub.id || sub._id),
+        type,
+        severity,
+        message,
+        dedupeKey,
       },
-      { upsert: true }
-    );
-    return result.upsertedCount === 1;
+    });
+    return true;
   } catch (err) {
-    if (err?.code === 11000) return false; // another process saved it first
+    if (isUniqueViolation(err)) return false;
     throw err;
   }
 }
 
 export async function listNotifications({ cafeId, limit = 20 }) {
+  const cid = String(cafeId);
   const [items, unreadCount] = await Promise.all([
-    SubscriptionNotification.find({ cafeId }).sort({ createdAt: -1 }).limit(limit),
-    SubscriptionNotification.countDocuments({ cafeId, readAt: null }),
+    prisma.subscriptionNotification.findMany({
+      where: { cafeId: cid },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    }),
+    prisma.subscriptionNotification.count({ where: { cafeId: cid, readAt: null } }),
   ]);
   return {
     unreadCount,
     notifications: items.map((n) => ({
-      id: n._id.toString(),
+      id: n.id,
       type: n.type,
       severity: n.severity,
       message: n.message,
@@ -43,6 +50,9 @@ export async function listNotifications({ cafeId, limit = 20 }) {
 }
 
 export async function markNotificationsRead({ cafeId }) {
-  await SubscriptionNotification.updateMany({ cafeId, readAt: null }, { $set: { readAt: new Date() } });
+  await prisma.subscriptionNotification.updateMany({
+    where: { cafeId: String(cafeId), readAt: null },
+    data: { readAt: new Date() },
+  });
   return listNotifications({ cafeId });
 }

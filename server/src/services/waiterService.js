@@ -1,16 +1,18 @@
+import { prisma } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
 import {
   findOpenSessionsByTable,
   formatSessionForStaff,
+  partyDisplayName,
+  partyPaymentStatus,
   summarizeSessionOrders,
 } from './tableSessionService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
-import mongoose from 'mongoose';
-import { Cafe } from '../models/Cafe.js';
-import { Table } from '../models/Table.js';
-import { Order } from '../models/Order.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
-import { STAFF_VISIBLE_PAYMENT_FILTER, validateOrderTransition } from './orderService.js';
+import {
+  buildOrderStatusUpdateData,
+  STAFF_VISIBLE_PAYMENT_FILTER,
+  validateOrderTransition,
+} from './orderService.js';
 import { getDayBoundsInTimezone } from '../utils/timezone.js';
 import {
   emitAssistanceAcknowledged,
@@ -23,24 +25,22 @@ const TABLE_STATUSES = ['Available', 'Occupied'];
 const ACKNOWLEDGED_VISIBLE_MS = 2 * 60 * 60 * 1000;
 const ASSISTANCE_STATUSES = ['pending', 'acknowledged', 'resolved'];
 
-/**
- * The tables a waiter works: the ones assigned to them, plus unassigned tables anyone may
- * cover, so no table is left without a waiter. Returns null (no limit) for other roles.
- */
 export async function getWaiterTableIds({ cafeId, user }) {
   if (!user || user.role !== 'waiter') return null;
-  const tables = await Table.find({
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    assignedWaiterId: { $in: [user._id, null] },
-  })
-    .select('_id')
-    .lean();
-  return tables.map((table) => table._id);
+  const uid = String(user.id || user._id);
+  const tables = await prisma.table.findMany({
+    where: {
+      cafeId: String(cafeId),
+      OR: [{ assignedWaiterId: uid }, { assignedWaiterId: null }],
+    },
+    select: { id: true },
+  });
+  return tables.map((table) => table.id);
 }
 
-const inScope = (tableIds, field = 'tableId') => (tableIds ? { [field]: { $in: tableIds } } : {});
+const inScope = (tableIds, field = 'tableId') =>
+  tableIds ? { [field]: { in: tableIds.map(String) } } : {};
 
-/** Refuses actions on tables assigned to another waiter. */
 export function assertTableInScope(tableIds, tableId) {
   if (tableIds && !tableIds.some((id) => String(id) === String(tableId))) {
     throw createWaiterError('This table is assigned to another waiter.', 403);
@@ -78,19 +78,22 @@ function parsePagination(query = {}, defaultLimit = 50) {
 }
 
 function formatWaiterUserRef(userDoc) {
-  if (!userDoc || typeof userDoc !== 'object' || !userDoc._id) return null;
+  if (!userDoc || typeof userDoc !== 'object' || !(userDoc.id || userDoc._id)) return null;
   return {
-    id: userDoc._id.toString(),
+    id: String(userDoc.id || userDoc._id),
     name: userDoc.name,
     status: userDoc.status || 'Active',
   };
 }
 
 export function formatWaiterOrder(order) {
+  const ts = order.timestampsByStatus || {};
   return {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
     participantLabel: order.participantLabel || '',
+    billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+    billingPartyLabel: order.billingPartyLabel || '',
     status: order.status,
     items: (order.items || []).map((item) => ({
       name: item.nameSnapshot,
@@ -106,23 +109,24 @@ export function formatWaiterOrder(order) {
     customerNote: order.noteText || '',
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
-    assignedWaiter: formatWaiterUserRef(order.waiterId),
-    receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
-    readyAt: order.timestampsByStatus?.readyAt || null,
-    servedAt: order.timestampsByStatus?.servedAt || null,
+    assignedWaiter: formatWaiterUserRef(order.waiter),
+    receivedAt: ts.receivedAt || order.receivedAt || order.createdAt || null,
+    readyAt: ts.readyAt || order.readyAt || null,
+    servedAt: ts.servedAt || order.servedAt || null,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
 }
 
-function formatWaiterTable(table, openOrders = [], session = null, sessionOrders = []) {
-  const activeOrder =
-    table.activeOrderId && typeof table.activeOrderId === 'object' && table.activeOrderId.orderNumber
-      ? table.activeOrderId
-      : null;
-
+function formatWaiterTable(
+  table,
+  activeOrder = null,
+  openOrders = [],
+  session = null,
+  sessionOrders = []
+) {
   return {
-    id: table._id.toString(),
+    id: String(table.id || table._id),
     number: table.number,
     seats: table.seats,
     area: table.area,
@@ -140,7 +144,6 @@ function formatWaiterTable(table, openOrders = [], session = null, sessionOrders
           createdAt: activeOrder.createdAt,
         }
       : null,
-    // Everything still open at this table; guests may have ordered separately
     openOrders: openOrders.map((order) => ({
       orderNumber: order.orderNumber,
       status: order.status,
@@ -149,14 +152,31 @@ function formatWaiterTable(table, openOrders = [], session = null, sessionOrders
       totalPaise: order.totalPaise,
       noteTag: order.noteTag || null,
       participantLabel: order.participantLabel || '',
+      billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+      billingPartyLabel: order.billingPartyLabel || '',
     })),
-    assignedWaiter: formatWaiterUserRef(table.assignedWaiterId),
-    // The group's visit: how many phones joined, its orders and money, still to collect
+    assignedWaiter: formatWaiterUserRef(table.assignedWaiter),
     session: session
       ? {
           ...formatSessionForStaff(session),
           participants: undefined,
           ...summarizeSessionOrders(sessionOrders),
+          billingParties: (session.billingParties || []).map((party) => {
+            const partyOrders = sessionOrders.filter(
+              (o) => String(o.billingPartyId) === String(party.id)
+            );
+            const summary = summarizeSessionOrders(partyOrders);
+            return {
+              id: String(party.id),
+              partyNumber: party.partyNumber,
+              name: partyDisplayName(party),
+              kind: party.kind || 'group',
+              paymentStatus: partyPaymentStatus(party, summary),
+              isPaidLocked: Boolean(party.isPaidLocked),
+              orderCount: partyOrders.length,
+              totals: summary.totals,
+            };
+          }),
         }
       : null,
   };
@@ -164,29 +184,27 @@ function formatWaiterTable(table, openOrders = [], session = null, sessionOrders
 
 function formatAssistanceRequest(reqDoc) {
   return {
-    id: reqDoc._id.toString(),
+    id: String(reqDoc.id || reqDoc._id),
     tableNumber: reqDoc.tableNumber,
     requestType: reqDoc.requestType || 'waiter_assistance',
     message: reqDoc.message || '',
     status: reqDoc.status,
-    acknowledgedBy: formatWaiterUserRef(reqDoc.acknowledgedBy),
+    acknowledgedBy: formatWaiterUserRef(reqDoc.acknowledger),
     acknowledgedAt: reqDoc.acknowledgedAt || null,
     resolvedAt: reqDoc.resolvedAt || null,
     createdAt: reqDoc.createdAt,
   };
 }
 
-/**
- * GET /api/waiter/tables
- */
 export async function listWaiterTables({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  // Same scope as getWaiterTableIds (own tables + unassigned), applied in the query itself so
-  // no separate lookup has to finish first
+  const cid = String(cafeId);
   const scopedToWaiter = user?.role === 'waiter';
-  const filter = {
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    ...(scopedToWaiter ? { assignedWaiterId: { $in: [user._id, null] } } : {}),
+  const uid = user ? String(user.id || user._id) : null;
+
+  const where = {
+    cafeId: cid,
+    ...(scopedToWaiter ? { OR: [{ assignedWaiterId: uid }, { assignedWaiterId: null }] } : {}),
   };
 
   if (query.area !== undefined && String(query.area).trim() !== '') {
@@ -197,7 +215,7 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
         400
       );
     }
-    filter.area = area;
+    where.area = area;
   }
 
   if (query.status !== undefined && String(query.status).trim() !== '') {
@@ -208,53 +226,101 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
         400
       );
     }
-    filter.status = status;
+    where.status = status;
   }
 
-  // Open orders are few (only tables seated right now), so the cafe's open orders are read
-  // alongside the tables instead of waiting for the table list first
   const [tables, total, cafeOpenOrders] = await Promise.all([
-    Table.find(filter)
-      .sort({ number: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('activeOrderId', 'orderNumber status paymentMethod paymentStatus items createdAt')
-      .populate('assignedWaiterId', '_id name status'),
-    Table.countDocuments(filter),
-    Order.find({
-      cafeId: filter.cafeId,
-      status: { $in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
-    })
-      .sort({ createdAt: 1 })
-      .select('tableId orderNumber status paymentMethod paymentStatus totalPaise noteTag participantLabel'),
+    prisma.table.findMany({
+      where,
+      orderBy: { number: 'asc' },
+      skip,
+      take: limit,
+      include: {
+        assignedWaiter: { select: { id: true, name: true, status: true } },
+      },
+    }),
+    prisma.table.count({ where }),
+    prisma.order.findMany({
+      where: {
+        cafeId: cid,
+        status: { in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        tableId: true,
+        orderNumber: true,
+        status: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        totalPaise: true,
+        noteTag: true,
+        participantLabel: true,
+        billingPartyId: true,
+        billingPartyLabel: true,
+        items: true,
+        createdAt: true,
+      },
+    }),
   ]);
-  const shownTableIds = new Set(tables.map((table) => String(table._id)));
+
+  const activeOrderIds = tables.map((t) => t.activeOrderId).filter(Boolean);
+  const openOrderById = new Map(cafeOpenOrders.map((o) => [String(o.id), o]));
+  const missingActiveIds = activeOrderIds.filter((id) => !openOrderById.has(String(id)));
+  if (missingActiveIds.length > 0) {
+    const extraActive = await prisma.order.findMany({
+      where: { id: { in: missingActiveIds } },
+      select: {
+        id: true,
+        orderNumber: true,
+        status: true,
+        paymentMethod: true,
+        paymentStatus: true,
+        items: true,
+        createdAt: true,
+      },
+    });
+    for (const o of extraActive) openOrderById.set(String(o.id), o);
+  }
+
+  const shownTableIds = new Set(tables.map((table) => String(table.id)));
   const openOrders = cafeOpenOrders.filter((order) => shownTableIds.has(String(order.tableId)));
 
   const sessionsByTable = await findOpenSessionsByTable(
-    filter.cafeId,
-    tables.map((table) => table._id)
+    cid,
+    tables.map((table) => table.id)
   );
-  const sessionIds = [...sessionsByTable.values()].map((s) => s._id);
+  const sessionIds = [...sessionsByTable.values()].map((s) => s.id);
   const sessionOrders = sessionIds.length
-    ? await Order.find({
-        cafeId: filter.cafeId,
-        tableSessionId: { $in: sessionIds },
-        ...STAFF_VISIBLE_PAYMENT_FILTER,
+    ? await prisma.order.findMany({
+        where: {
+          cafeId: cid,
+          tableSessionId: { in: sessionIds },
+          ...STAFF_VISIBLE_PAYMENT_FILTER,
+        },
+        select: {
+          tableSessionId: true,
+          billingPartyId: true,
+          status: true,
+          paymentStatus: true,
+          totalPaise: true,
+        },
       })
-        .select('tableSessionId status paymentStatus totalPaise')
-        .lean()
     : [];
 
   return {
     tables: tables.map((table) => {
-      const session = sessionsByTable.get(String(table._id)) || null;
+      const session = sessionsByTable.get(String(table.id)) || null;
+      const activeOrder = table.activeOrderId
+        ? openOrderById.get(String(table.activeOrderId)) || null
+        : null;
       return formatWaiterTable(
         table,
-        openOrders.filter((order) => String(order.tableId) === String(table._id)),
+        activeOrder,
+        openOrders.filter((order) => String(order.tableId) === String(table.id)),
         session,
         session
-          ? sessionOrders.filter((o) => String(o.tableSessionId) === String(session._id))
+          ? sessionOrders.filter((o) => String(o.tableSessionId) === String(session.id))
           : []
       );
     }),
@@ -267,26 +333,26 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
   };
 }
 
-/**
- * GET /api/waiter/ready-orders
- */
 export async function listWaiterReadyOrders({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  const tableIds = await getWaiterTableIds({ cafeId, user });
-  const filter = {
-    cafeId: new mongoose.Types.ObjectId(cafeId),
+  const cid = String(cafeId);
+  const tableIds = await getWaiterTableIds({ cafeId: cid, user });
+  const where = {
+    cafeId: cid,
     status: 'ready',
     ...STAFF_VISIBLE_PAYMENT_FILTER,
     ...inScope(tableIds),
   };
 
   const [orders, total] = await Promise.all([
-    Order.find(filter)
-      .sort({ 'timestampsByStatus.readyAt': 1, createdAt: 1, orderNumber: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('waiterId', '_id name status'),
-    Order.countDocuments(filter),
+    prisma.order.findMany({
+      where,
+      orderBy: [{ readyAt: 'asc' }, { createdAt: 'asc' }, { orderNumber: 'asc' }],
+      skip,
+      take: limit,
+      include: { waiter: { select: { id: true, name: true, status: true } } },
+    }),
+    prisma.order.count({ where }),
   ]);
 
   return {
@@ -300,29 +366,26 @@ export async function listWaiterReadyOrders({ cafeId, user, query = {} }) {
   };
 }
 
-/**
- * GET /api/waiter/orders/:orderNumber
- */
 export async function getWaiterOrderDetails({ cafeId, user, orderNumber }) {
   const parsedNumber = parseOrderNumber(orderNumber);
-  const order = await Order.findOne({
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    orderNumber: parsedNumber,
-    ...STAFF_VISIBLE_PAYMENT_FILTER,
-  }).populate('waiterId', '_id name status');
+  const cid = String(cafeId);
+  const order = await prisma.order.findFirst({
+    where: {
+      cafeId: cid,
+      orderNumber: parsedNumber,
+      ...STAFF_VISIBLE_PAYMENT_FILTER,
+    },
+    include: { waiter: { select: { id: true, name: true, status: true } } },
+  });
 
   if (!order) {
     throw createWaiterError('Order not found.', 404);
   }
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), order.tableId);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), order.tableId);
 
   return { order: formatWaiterOrder(order) };
 }
 
-/**
- * PATCH /api/waiter/orders/:orderNumber/serve
- * Transitions strictly ready -> served atomically without releasing table activeOrderId.
- */
 export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
   const parsedNumber = parseOrderNumber(orderNumber);
 
@@ -330,66 +393,67 @@ export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, bo
     throw createWaiterError('Waiters can only mark ready orders as served.', 403);
   }
 
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
-  const existing = await Order.findOne({
-    cafeId: cafeObjectId,
-    orderNumber: parsedNumber,
+  const cid = String(cafeId);
+  const existing = await prisma.order.findUnique({
+    where: { cafeId_orderNumber: { cafeId: cid, orderNumber: parsedNumber } },
   });
 
   if (!existing) {
     throw createWaiterError('Order not found.', 404);
   }
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), existing.tableId);
 
   if (existing.paymentMethod === 'razorpay' && existing.paymentStatus !== 'Paid') {
     throw createWaiterError('Cannot serve an unpaid Razorpay order.', 409);
   }
 
-  // Reuse centralized lifecycle validator (throws 409 for any non-ready status)
   validateOrderTransition(existing.status, 'served');
 
+  const uid = String(user.id || user._id);
+  const updateData = buildOrderStatusUpdateData(existing, 'served', { waiterId: uid });
   const now = new Date();
-  const updated = await Order.findOneAndUpdate(
-    {
-      _id: existing._id,
-      cafeId: cafeObjectId,
+
+  const claimed = await prisma.order.updateMany({
+    where: {
+      id: existing.id,
+      cafeId: cid,
       status: 'ready',
       ...STAFF_VISIBLE_PAYMENT_FILTER,
     },
-    {
-      $set: {
-        status: 'served',
-        'timestampsByStatus.servedAt': now,
-        waiterId: user._id,
-      },
-    },
-    { new: true }
-  ).populate('waiterId', '_id name status');
+    data: updateData,
+  });
 
-  if (!updated) {
+  if (claimed.count !== 1) {
     throw createWaiterError(
       'Order was already served or updated concurrently. Please refresh and retry.',
       409
     );
   }
 
-  await SecurityEvent.create({
-    event: `Waiter served order #${updated.orderNumber} (Table ${updated.tableNumber})`,
-    action: 'waiter.order.served',
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeObjectId,
-    workspaceName: cafeName || 'Cafe workspace',
-    orderId: updated._id,
-    orderNumber: updated.orderNumber,
-    tableNumber: updated.tableNumber,
-    previousStatus: 'ready',
-    newStatus: 'served',
-    occurredAt: now,
+  const updated = await prisma.order.findUnique({
+    where: { id: existing.id },
+    include: { waiter: { select: { id: true, name: true, status: true } } },
+  });
+
+  await prisma.securityEvent.create({
+    data: {
+      event: `Waiter served order #${updated.orderNumber} (Table ${updated.tableNumber})`,
+      action: 'waiter.order.served',
+      userId: uid,
+      userName: user.name,
+      cafeId: cid,
+      workspaceName: cafeName || 'Cafe workspace',
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      tableNumber: updated.tableNumber,
+      previousStatus: 'ready',
+      newStatus: 'served',
+      occurredAt: now,
+    },
   });
 
   emitOrderStatusUpdated({
-    cafeId: cafeObjectId,
+    cafeId: cid,
     order: updated,
     previousStatus: 'ready',
   });
@@ -402,14 +466,12 @@ export async function serveWaiterOrder({ cafeId, cafeName, user, orderNumber, bo
   };
 }
 
-/**
- * GET /api/waiter/assistance
- */
 export async function listWaiterAssistance({ cafeId, user, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  const filter = {
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    ...inScope(await getWaiterTableIds({ cafeId, user })),
+  const cid = String(cafeId);
+  const where = {
+    cafeId: cid,
+    ...inScope(await getWaiterTableIds({ cafeId: cid, user })),
   };
 
   if (query.status !== undefined && String(query.status).trim() !== '') {
@@ -420,26 +482,26 @@ export async function listWaiterAssistance({ cafeId, user, query = {} }) {
         400
       );
     }
-    filter.status = status;
+    where.status = status;
   } else {
-    // Active requests by default. Acknowledged ones drop off after a while so they can never
-    // crowd out new calls when nobody marks them as done.
-    filter.$or = [
+    where.OR = [
       { status: 'pending' },
       {
         status: 'acknowledged',
-        acknowledgedAt: { $gte: new Date(Date.now() - ACKNOWLEDGED_VISIBLE_MS) },
+        acknowledgedAt: { gte: new Date(Date.now() - ACKNOWLEDGED_VISIBLE_MS) },
       },
     ];
   }
 
   const [requests, total] = await Promise.all([
-    AssistanceRequest.find(filter)
-      .sort({ status: -1, createdAt: 1 }) // "pending" sorts before "acknowledged"
-      .skip(skip)
-      .limit(limit)
-      .populate('acknowledgedBy', '_id name status'),
-    AssistanceRequest.countDocuments(filter),
+    prisma.assistanceRequest.findMany({
+      where,
+      orderBy: [{ status: 'desc' }, { createdAt: 'asc' }],
+      skip,
+      take: limit,
+      include: { acknowledger: { select: { id: true, name: true, status: true } } },
+    }),
+    prisma.assistanceRequest.count({ where }),
   ]);
 
   return {
@@ -453,67 +515,68 @@ export async function listWaiterAssistance({ cafeId, user, query = {} }) {
   };
 }
 
-/**
- * PATCH /api/waiter/assistance/:requestId/acknowledge
- */
 export async function acknowledgeWaiterAssistance({ cafeId, cafeName, user, requestId }) {
   const rawId = String(requestId || '').trim();
-  if (!mongoose.Types.ObjectId.isValid(rawId)) {
+  if (!isValidId(rawId)) {
     throw createWaiterError('Invalid assistance request ID.', 400);
   }
 
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
-  const existing = await AssistanceRequest.findOne({
-    _id: rawId,
-    cafeId: cafeObjectId,
+  const cid = String(cafeId);
+  const existing = await prisma.assistanceRequest.findFirst({
+    where: { id: rawId, cafeId: cid },
   });
 
   if (!existing) {
     throw createWaiterError('Assistance request not found.', 404);
   }
-  assertTableInScope(await getWaiterTableIds({ cafeId, user }), existing.tableId);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), existing.tableId);
 
   if (existing.status !== 'pending') {
     throw createWaiterError('Assistance request has already been acknowledged or resolved.', 409);
   }
 
   const now = new Date();
-  const updated = await AssistanceRequest.findOneAndUpdate(
-    {
-      _id: existing._id,
-      cafeId: cafeObjectId,
+  const uid = String(user.id || user._id);
+  const claimed = await prisma.assistanceRequest.updateMany({
+    where: {
+      id: existing.id,
+      cafeId: cid,
       status: 'pending',
     },
-    {
-      $set: {
-        status: 'acknowledged',
-        acknowledgedBy: user._id,
-        acknowledgedAt: now,
-      },
+    data: {
+      status: 'acknowledged',
+      acknowledgedBy: uid,
+      acknowledgedAt: now,
     },
-    { new: true }
-  ).populate('acknowledgedBy', '_id name status');
+  });
 
-  if (!updated) {
+  if (claimed.count !== 1) {
     throw createWaiterError('Assistance request was already acknowledged concurrently.', 409);
   }
 
-  await SecurityEvent.create({
-    event: `Waiter acknowledged assistance request for Table ${updated.tableNumber}`,
-    action: 'waiter.assistance.acknowledged',
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeObjectId,
-    workspaceName: cafeName || 'Cafe workspace',
-    assistanceRequestId: updated._id,
-    tableNumber: updated.tableNumber,
-    previousStatus: 'pending',
-    newStatus: 'acknowledged',
-    occurredAt: now,
+  const updated = await prisma.assistanceRequest.findUnique({
+    where: { id: existing.id },
+    include: { acknowledger: { select: { id: true, name: true, status: true } } },
+  });
+
+  await prisma.securityEvent.create({
+    data: {
+      event: `Waiter acknowledged assistance request for Table ${updated.tableNumber}`,
+      action: 'waiter.assistance.acknowledged',
+      userId: uid,
+      userName: user.name,
+      cafeId: cid,
+      workspaceName: cafeName || 'Cafe workspace',
+      assistanceRequestId: updated.id,
+      tableNumber: updated.tableNumber,
+      previousStatus: 'pending',
+      newStatus: 'acknowledged',
+      occurredAt: now,
+    },
   });
 
   emitAssistanceAcknowledged({
-    cafeId: cafeObjectId,
+    cafeId: cid,
     request: updated,
   });
 
@@ -522,16 +585,12 @@ export async function acknowledgeWaiterAssistance({ cafeId, cafeName, user, requ
   };
 }
 
-/**
- * GET /api/waiter/stats
- * Computes cafe-scoped floor & service stats using the cafe's configured timezone.
- */
 export async function getWaiterStats({ cafeId, user, now = new Date() }) {
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
-  const tableIds = await getWaiterTableIds({ cafeId, user });
-  const tables = inScope(tableIds, '_id');
-  const orders = inScope(tableIds);
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cid = String(cafeId);
+  const tableIds = await getWaiterTableIds({ cafeId: cid, user });
+  const tablesFilter = inScope(tableIds, 'id');
+  const ordersFilter = inScope(tableIds);
+  const cafe = await getCafeBasics(cid);
   const { timeZone, start, end } = getDayBoundsInTimezone(cafe?.timezone, now);
 
   const [
@@ -542,26 +601,32 @@ export async function getWaiterStats({ cafeId, user, now = new Date() }) {
     ordersServedTodayCount,
     pendingAssistanceCount,
   ] = await Promise.all([
-    Table.countDocuments({ cafeId: cafeObjectId, ...tables }),
-    Table.countDocuments({ cafeId: cafeObjectId, status: 'Occupied', ...tables }),
-    Table.countDocuments({ cafeId: cafeObjectId, status: 'Available', ...tables }),
-    Order.countDocuments({
-      cafeId: cafeObjectId,
-      status: 'ready',
-      ...STAFF_VISIBLE_PAYMENT_FILTER,
-      ...orders,
+    prisma.table.count({ where: { cafeId: cid, ...tablesFilter } }),
+    prisma.table.count({ where: { cafeId: cid, status: 'Occupied', ...tablesFilter } }),
+    prisma.table.count({ where: { cafeId: cid, status: 'Available', ...tablesFilter } }),
+    prisma.order.count({
+      where: {
+        cafeId: cid,
+        status: 'ready',
+        ...STAFF_VISIBLE_PAYMENT_FILTER,
+        ...ordersFilter,
+      },
     }),
-    Order.countDocuments({
-      cafeId: cafeObjectId,
-      status: { $in: ['served', 'completed'] },
-      'timestampsByStatus.servedAt': { $gte: start, $lte: end },
-      ...STAFF_VISIBLE_PAYMENT_FILTER,
-      ...orders,
+    prisma.order.count({
+      where: {
+        cafeId: cid,
+        status: { in: ['served', 'completed'] },
+        servedAt: { gte: start, lte: end },
+        ...STAFF_VISIBLE_PAYMENT_FILTER,
+        ...ordersFilter,
+      },
     }),
-    AssistanceRequest.countDocuments({
-      cafeId: cafeObjectId,
-      status: 'pending',
-      ...orders,
+    prisma.assistanceRequest.count({
+      where: {
+        cafeId: cid,
+        status: 'pending',
+        ...ordersFilter,
+      },
     }),
   ]);
 

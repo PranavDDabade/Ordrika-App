@@ -137,9 +137,10 @@ export async function updateKitchenOrderStatus(orderNumber, status) {
 
 export const KITCHEN_REJECTION_OPTIONS = Object.freeze([
   { id: 'out_of_stock', label: 'Item out of stock', hint: 'Marks the chosen items Sold out on the menu' },
-  { id: 'kitchen_busy', label: 'Kitchen too busy', hint: 'Guest is asked to try again a little later' },
-  { id: 'closing', label: 'Kitchen closing', hint: 'Last orders have passed' },
-  { id: 'other', label: 'Other reason', hint: 'Add a short note for the guest' },
+  { id: 'kitchen_busy', label: 'Kitchen is too busy right now', hint: 'Guest is asked to try again a little later' },
+  { id: 'equipment_issue', label: 'Equipment or preparation issue', hint: 'Appliance or station unavailable right now' },
+  { id: 'closing', label: 'Kitchen closing soon', hint: 'Last orders for this session have passed' },
+  { id: 'other', label: 'Other reason (enter manually)', hint: 'Write your own custom reason below' },
 ]);
 
 /** body: { reason, outOfStockItemIds?: string[], note?: string } */

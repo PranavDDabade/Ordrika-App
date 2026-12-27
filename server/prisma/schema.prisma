@@ -1,0 +1,761 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Cafe {
+  id               String    @id @default(uuid()) @db.Uuid
+  name             String
+  slug             String    @unique
+  publicUrl        String    @default("") @map("public_url")
+  contactEmail     String    @map("contact_email")
+  phone            String    @default("")
+  gstin            String    @default("")
+  location         String    @default("")
+  address          String    @default("")
+  timezone         String    @default("America / New York (EST)")
+  status           String    @default("Active")
+  suspensionReason String    @default("") @map("suspension_reason")
+  suspendedAt      DateTime? @map("suspended_at")
+  businessHours    Json      @default("{\"weekday\":\"7:00 am – 8:00 pm\",\"weekend\":\"8:00 am – 9:00 pm\"}") @map("business_hours")
+  preferences      Json      @default("{\"acceptNewOrders\":true,\"acceptOrdersOutsideHours\":false,\"tableService\":true,\"guestCheckout\":true,\"requireCustomerDetails\":false,\"payBeforeCooking\":false,\"paymentMethods\":\"both\",\"kitchenAutoAccept\":false,\"soundAlerts\":true,\"dailySummary\":true}")
+  upi              Json      @default("{\"enabled\":false,\"vpa\":\"\",\"payeeName\":\"\",\"qrAssetId\":null}")
+  branding         Json      @default("{\"logoAssetId\":null,\"themeId\":\"roastery\",\"customColors\":{\"primary\":\"\",\"accent\":\"\"},\"defaultLanguage\":\"en\"}")
+  loyalty          Json      @default("{\"enabled\":false,\"pointsPer100Rupees\":5,\"minRedeemPoints\":50,\"maxRedeemPercent\":20}")
+  notifications    Json      @default("{\"whatsappEnabled\":false,\"smsEnabled\":false}")
+  taxRateBps       Int       @default(0) @map("tax_rate_bps")
+  wifiName         String    @default("") @map("wifi_name")
+  openUntilLabel   String    @default("") @map("open_until_label")
+  seasonalPromo    Json      @default("{\"title\":\"\",\"subtitle\":\"\"}") @map("seasonal_promo")
+  subscriptionId   String?   @map("subscription_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  users                     User[]
+  assets                    Asset[]
+  categories                Category[]
+  menuItems                 MenuItem[]
+  tables                    Table[]
+  tableSessions             TableSession[]
+  billingParties            BillingParty[]
+  counters                  Counter[]
+  orders                    Order[]
+  payments                  Payment[]
+  billPayments              BillPayment[]
+  upiPayments               UpiPayment[]
+  feedbacks                 Feedback[]
+  assistanceRequests        AssistanceRequest[]
+  coupons                   Coupon[]
+  loyaltyAccounts           LoyaltyAccount[]
+  securityEvents            SecurityEvent[]
+  subscription              Subscription?
+  subscriptionPayments      SubscriptionPayment[]
+  subscriptionNotifications SubscriptionNotification[]
+  invoices                  Invoice[]
+
+  @@map("cafes")
+}
+
+model User {
+  id                String    @id @default(uuid()) @db.Uuid
+  name              String
+  email             String
+  passwordHash      String?   @map("password_hash")
+  role              String
+  cafeId            String?   @map("cafe_id") @db.Uuid
+  status            String    @default("Active")
+  shiftDetails      Json      @default("{\"floor\":\"\",\"shiftHours\":\"\"}") @map("shift_details")
+  lastLoginAt       DateTime? @map("last_login_at")
+  tokenVersion      Int       @default(0) @map("token_version")
+  activeSessions    Json      @default("[]") @map("active_sessions")
+  inviteTokenHash   String?   @map("invite_token_hash")
+  inviteExpiresAt   DateTime? @map("invite_expires_at")
+  inviteUsedAt      DateTime? @map("invite_used_at")
+  resetTokenHash    String?   @map("reset_token_hash")
+  resetExpiresAt    DateTime? @map("reset_expires_at")
+  resetRequestedAt  DateTime? @map("reset_requested_at")
+  passwordChangedAt DateTime? @map("password_changed_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  cafe                     Cafe?                 @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  uploadedAssets           Asset[]
+  assignedTables           Table[]               @relation("AssignedWaiter")
+  waiterOrders             Order[]               @relation("OrderWaiter")
+  acknowledgedAssistances  AssistanceRequest[]
+  securityEvents           SecurityEvent[]
+  ownedSubscriptionPayment SubscriptionPayment[]
+
+  @@unique([email, cafeId])
+  @@index([email])
+  @@index([cafeId])
+  @@index([inviteTokenHash])
+  @@index([resetTokenHash])
+  @@map("users")
+}
+
+model Asset {
+  id          String   @id @default(uuid()) @db.Uuid
+  cafeId      String   @map("cafe_id") @db.Uuid
+  kind        String
+  contentType String   @map("content_type")
+  size        Int
+  sha256      String
+  data        Bytes
+  uploadedBy  String?  @map("uploaded_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  cafe     Cafe  @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  uploader User? @relation(fields: [uploadedBy], references: [id], onDelete: SetNull)
+
+  @@index([cafeId])
+  @@index([cafeId, sha256, kind])
+  @@map("assets")
+}
+
+model Category {
+  id           String   @id @default(uuid()) @db.Uuid
+  cafeId       String   @map("cafe_id") @db.Uuid
+  name         String
+  slug         String
+  displayOrder Int      @default(0) @map("display_order")
+  visibility   String   @default("Published")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  cafe      Cafe       @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  menuItems MenuItem[]
+
+  @@unique([cafeId, slug])
+  @@index([cafeId, displayOrder])
+  @@map("categories")
+}
+
+model MenuItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  cafeId          String   @map("cafe_id") @db.Uuid
+  categoryId      String   @map("category_id") @db.Uuid
+  slug            String
+  name            String
+  description     String   @default("")
+  fullDescription String   @default("") @map("full_description")
+  pricePaise      Int      @map("price_paise")
+  imageUrl        String   @default("") @map("image_url")
+  availability    String   @default("Available")
+  stockQuantity   Int?     @map("stock_quantity")
+  soldOutReason   String   @default("") @map("sold_out_reason")
+  isPopular       Boolean  @default(false) @map("is_popular")
+  dietType        String   @default("") @map("diet_type")
+  badges          Json     @default("[]")
+  addOns          Json     @default("[]") @map("add_ons")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
+  cafe     Cafe     @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([cafeId, slug])
+  @@index([cafeId, categoryId])
+  @@map("menu_items")
+}
+
+model Table {
+  id               String    @id @default(uuid()) @db.Uuid
+  cafeId           String    @map("cafe_id") @db.Uuid
+  number           String
+  seats            Int
+  area             String    @default("Main floor")
+  status           String    @default("Available")
+  activeOrderId    String?   @map("active_order_id") @db.Uuid
+  sittingStartedAt DateTime? @map("sitting_started_at")
+  assignedWaiterId String?   @map("assigned_waiter_id") @db.Uuid
+  qrTokenHash      String?   @map("qr_token_hash")
+  qrTokenEncrypted String?   @map("qr_token_encrypted")
+  qrConfig         Json      @default("{\"destinationPath\":\"\",\"printFormat\":\"Table tent · A6\",\"brandColor\":\"#173F35\",\"version\":1,\"scansToday\":0,\"lastGeneratedAt\":null,\"revokedAt\":null}") @map("qr_config")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  cafe               Cafe                @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  assignedWaiter     User?               @relation("AssignedWaiter", fields: [assignedWaiterId], references: [id], onDelete: SetNull)
+  tableSessions      TableSession[]
+  billingParties     BillingParty[]
+  orders             Order[]
+  billPayments       BillPayment[]
+  upiPayments        UpiPayment[]
+  assistanceRequests AssistanceRequest[]
+
+  @@unique([cafeId, number])
+  @@index([qrTokenHash])
+  @@index([cafeId, assignedWaiterId])
+  @@map("tables")
+}
+
+model TableSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  cafeId           String    @map("cafe_id") @db.Uuid
+  tableId          String    @map("table_id") @db.Uuid
+  tableNumber      String    @map("table_number")
+  number           Int
+  status           String    @default("active")
+  isOpen           Boolean?  @map("is_open")
+  orderCount       Int       @default(0) @map("order_count")
+  startedAt        DateTime  @default(now()) @map("started_at")
+  lastActivityAt   DateTime  @default(now()) @map("last_activity_at")
+  closeRequestedAt DateTime? @map("close_requested_at")
+  closedAt         DateTime? @map("closed_at")
+  closeReason      String    @default("") @map("close_reason")
+  closedBy         Json?     @map("closed_by")
+  overrideReason   String    @default("") @map("override_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  cafe           Cafe                      @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table          Table                     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  billingParties BillingParty[]
+  participants   TableSessionParticipant[]
+  orders         Order[]
+  payments       Payment[]
+  billPayments   BillPayment[]
+  upiPayments    UpiPayment[]
+
+  @@index([cafeId, tableId, startedAt])
+  @@index([cafeId, status, lastActivityAt])
+  @@map("table_sessions")
+}
+
+model BillingParty {
+  id                String    @id @default(uuid()) @db.Uuid
+  cafeId            String    @map("cafe_id") @db.Uuid
+  tableId           String    @map("table_id") @db.Uuid
+  tableSessionId    String    @map("table_session_id") @db.Uuid
+  partyNumber       Int       @map("party_number")
+  name              String    @default("")
+  kind              String    @default("group")
+  joinCodeHash      String    @map("join_code_hash")
+  joinCodeEncrypted String?   @map("join_code_encrypted")
+  paymentStatus     String    @default("unpaid") @map("payment_status")
+  isPaidLocked      Boolean   @default(false) @map("is_paid_locked")
+  paidAt            DateTime? @map("paid_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  cafe         Cafe                      @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table        Table                     @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableSession TableSession              @relation(fields: [tableSessionId], references: [id], onDelete: Cascade)
+  participants TableSessionParticipant[]
+  orders       Order[]
+  billPayments BillPayment[]
+  upiPayments  UpiPayment[]
+
+  @@unique([tableSessionId, partyNumber])
+  @@unique([tableSessionId, joinCodeHash])
+  @@index([cafeId, tableSessionId])
+  @@map("billing_parties")
+}
+
+model TableSessionParticipant {
+  id             String   @id @default(uuid()) @db.Uuid
+  sessionId      String   @map("session_id") @db.Uuid
+  cafeId         String   @map("cafe_id") @db.Uuid
+  billingPartyId String?  @map("billing_party_id") @db.Uuid
+  participantId  String   @map("participant_id")
+  tokenHash      String   @map("token_hash")
+  displayName    String   @default("") @map("display_name")
+  joinedAt       DateTime @default(now()) @map("joined_at")
+  lastSeenAt     DateTime @default(now()) @map("last_seen_at")
+
+  session      TableSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  billingParty BillingParty? @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, participantId])
+  @@index([cafeId, tokenHash])
+  @@index([billingPartyId])
+  @@map("table_session_participants")
+}
+
+model Counter {
+  id        String   @id @default(uuid()) @db.Uuid
+  cafeId    String   @map("cafe_id") @db.Uuid
+  name      String
+  seq       Int      @default(1000)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cafe Cafe @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+
+  @@unique([cafeId, name])
+  @@map("counters")
+}
+
+model Order {
+  id                     String    @id @default(uuid()) @db.Uuid
+  cafeId                 String    @map("cafe_id") @db.Uuid
+  orderNumber            Int       @map("order_number")
+  tableId                String    @map("table_id") @db.Uuid
+  tableNumber            String    @map("table_number")
+  tableSessionId         String?   @map("table_session_id") @db.Uuid
+  billingPartyId         String?   @map("billing_party_id") @db.Uuid
+  billingPartyLabel      String    @default("") @map("billing_party_label")
+  participantId          String?   @map("participant_id")
+  participantLabel       String    @default("") @map("participant_label")
+  customerDetails        Json      @default("{\"name\":\"Guest\",\"email\":\"\",\"phone\":\"\"}") @map("customer_details")
+  notifyChannel          String?   @map("notify_channel")
+  couponCode             String    @default("") @map("coupon_code")
+  discountPaise          Int       @default(0) @map("discount_paise")
+  loyaltyPointsRedeemed  Int       @default(0) @map("loyalty_points_redeemed")
+  loyaltyDiscountPaise   Int       @default(0) @map("loyalty_discount_paise")
+  loyaltyPointsEarned    Int?      @map("loyalty_points_earned")
+  resourcesReleasedAt    DateTime? @map("resources_released_at")
+  rejection              Json      @default("{\"reason\":null,\"outOfStockItems\":[]}")
+  items                  Json
+  subtotalPaise          Int       @map("subtotal_paise")
+  taxPaise               Int       @map("tax_paise")
+  totalPaise             Int       @map("total_paise")
+  paymentMethod          String    @default("pay_at_counter") @map("payment_method")
+  paymentStatus          String    @default("Pending") @map("payment_status")
+  paidAt                 DateTime? @map("paid_at")
+  refundStatus           String    @default("none") @map("refund_status")
+  billPaymentId          String?   @map("bill_payment_id") @db.Uuid
+  upi                    Json      @default("{\"chosen\":false,\"status\":\"none\",\"paymentId\":null,\"reference\":\"\",\"rejectReason\":\"\"}")
+  latestPaymentId        String?   @map("latest_payment_id") @db.Uuid
+  status                 String    @default("new")
+  statusReason           String    @default("") @map("status_reason")
+  noteTag                String?   @map("note_tag")
+  noteText               String    @default("") @map("note_text")
+  waiterId               String?   @map("waiter_id") @db.Uuid
+  waiterNotifiedAt       DateTime? @map("waiter_notified_at")
+  timestampsByStatus     Json      @default("{}") @map("timestamps_by_status")
+  receivedAt             DateTime  @default(now()) @map("received_at")
+  readyAt                DateTime? @map("ready_at")
+  servedAt               DateTime? @map("served_at")
+  completedAt            DateTime? @map("completed_at")
+  trackingTokenHash      String    @unique @map("tracking_token_hash")
+  trackingTokenEncrypted String?   @map("tracking_token_encrypted")
+  idempotencyKey         String    @map("idempotency_key")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  cafe           Cafe            @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table          Table           @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableSession   TableSession?   @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
+  billingParty   BillingParty?   @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
+  waiter         User?           @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: SetNull)
+  payments       Payment[]
+  feedback       Feedback?
+  securityEvents SecurityEvent[]
+
+  @@unique([cafeId, orderNumber])
+  @@unique([cafeId, idempotencyKey])
+  @@index([cafeId, status, createdAt])
+  @@index([cafeId, tableId, status])
+  @@index([cafeId, tableSessionId, createdAt])
+  @@index([cafeId, billingPartyId, createdAt])
+  @@index([paymentMethod, status, createdAt])
+  @@index([cafeId, readyAt])
+  @@index([cafeId, createdAt, orderNumber])
+  @@index([createdAt])
+  @@index([cafeId, paymentStatus])
+  @@index([cafeId, status, servedAt])
+  @@index([cafeId, status, completedAt])
+  @@map("orders")
+}
+
+model Payment {
+  id                  String    @id @default(uuid()) @db.Uuid
+  cafeId              String    @map("cafe_id") @db.Uuid
+  orderId             String    @map("order_id") @db.Uuid
+  tableSessionId      String?   @map("table_session_id") @db.Uuid
+  orderNumber         Int       @map("order_number")
+  provider            String    @default("razorpay")
+  providerOrderId     String?   @map("provider_order_id")
+  providerPaymentId   String?   @map("provider_payment_id")
+  amountPaise         Int       @map("amount_paise")
+  currency            String    @default("INR")
+  status              String    @default("created")
+  method              String    @default("")
+  receipt             String    @default("")
+  failureCode         String    @default("") @map("failure_code")
+  failureDescription  String    @default("") @map("failure_description")
+  signatureVerified   Boolean   @default(false) @map("signature_verified")
+  capturedAt          DateTime? @map("captured_at")
+  failedAt            DateTime? @map("failed_at")
+  refundStatus        String    @default("none") @map("refund_status")
+  refundedAmountPaise Int       @default(0) @map("refunded_amount_paise")
+  refundState         String    @default("none") @map("refund_state")
+  providerRefundId    String?   @map("provider_refund_id")
+  refundReason        String    @default("") @map("refund_reason")
+  refundError         String    @default("") @map("refund_error")
+  refundAttempts      Int       @default(0) @map("refund_attempts")
+  refundRequestedAt   DateTime? @map("refund_requested_at")
+  refundedAt          DateTime? @map("refunded_at")
+  lastCheckedAt       DateTime? @map("last_checked_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  cafe          Cafe                  @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  order         Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  tableSession  TableSession?         @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
+  webhookEvents PaymentWebhookEvent[]
+
+  @@index([cafeId, orderId, createdAt])
+  @@index([refundState, refundRequestedAt])
+  @@map("payments")
+}
+
+model PaymentWebhookEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  paymentId  String   @map("payment_id") @db.Uuid
+  eventId    String   @unique @map("event_id")
+  eventType  String   @map("event_type")
+  receivedAt DateTime @default(now()) @map("received_at")
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId])
+  @@map("payment_webhook_events")
+}
+
+model BillPayment {
+  id                  String    @id @default(uuid()) @db.Uuid
+  cafeId              String    @map("cafe_id") @db.Uuid
+  tableId             String    @map("table_id") @db.Uuid
+  tableNumber         String    @map("table_number")
+  tableSessionId      String?   @map("table_session_id") @db.Uuid
+  billingPartyId      String?   @map("billing_party_id") @db.Uuid
+  orderIds            Json      @default("[]") @map("order_ids")
+  orderNumbers        Json      @default("[]") @map("order_numbers")
+  amountPaise         Int       @map("amount_paise")
+  currency            String    @default("INR")
+  provider            String    @default("razorpay")
+  providerOrderId     String?   @map("provider_order_id")
+  providerPaymentId   String?   @map("provider_payment_id")
+  status              String    @default("created")
+  method              String    @default("")
+  capturedAt          DateTime? @map("captured_at")
+  refundedAmountPaise Int       @default(0) @map("refunded_amount_paise")
+  providerRefundId    String?   @map("provider_refund_id")
+  refundError         String    @default("") @map("refund_error")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  cafe         Cafe          @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table        Table         @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableSession TableSession? @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
+  billingParty BillingParty? @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
+
+  @@index([cafeId, tableId, status, createdAt])
+  @@map("bill_payments")
+}
+
+model UpiPayment {
+  id              String    @id @default(uuid()) @db.Uuid
+  cafeId          String    @map("cafe_id") @db.Uuid
+  tableId         String    @map("table_id") @db.Uuid
+  tableNumber     String    @map("table_number")
+  tableSessionId  String?   @map("table_session_id") @db.Uuid
+  billingPartyId  String?   @map("billing_party_id") @db.Uuid
+  scope           String
+  orderIds        Json      @default("[]") @map("order_ids")
+  orderNumbers    Json      @default("[]") @map("order_numbers")
+  amountPaise     Int       @map("amount_paise")
+  vpa             String
+  reference       String    @default("")
+  activeReference String?   @map("active_reference")
+  status          String    @default("claimed")
+  decidedAt       DateTime? @map("decided_at")
+  decidedBy       Json?     @map("decided_by")
+  rejectReason    String    @default("") @map("reject_reason")
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @updatedAt @map("updated_at")
+
+  cafe         Cafe          @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table        Table         @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  tableSession TableSession? @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
+  billingParty BillingParty? @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
+
+  @@index([cafeId, status, createdAt])
+  @@map("upi_payments")
+}
+
+model Feedback {
+  id          String   @id @default(uuid()) @db.Uuid
+  cafeId      String   @map("cafe_id") @db.Uuid
+  orderId     String   @unique @map("order_id") @db.Uuid
+  orderNumber Int      @map("order_number")
+  tableNumber String   @default("") @map("table_number")
+  rating      Int
+  comment     String   @default("")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  cafe  Cafe  @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([cafeId, createdAt])
+  @@map("feedbacks")
+}
+
+model AssistanceRequest {
+  id             String    @id @default(uuid()) @db.Uuid
+  cafeId         String    @map("cafe_id") @db.Uuid
+  tableId        String    @map("table_id") @db.Uuid
+  tableNumber    String    @map("table_number")
+  requestType    String    @default("waiter_assistance") @map("request_type")
+  message        String    @default("")
+  status         String    @default("pending")
+  acknowledgedBy String?   @map("acknowledged_by") @db.Uuid
+  acknowledgedAt DateTime? @map("acknowledged_at")
+  resolvedAt     DateTime? @map("resolved_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  cafe            Cafe              @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  table           Table             @relation(fields: [tableId], references: [id], onDelete: Cascade)
+  acknowledger    User?             @relation(fields: [acknowledgedBy], references: [id], onDelete: SetNull)
+  securityEvents  SecurityEvent[]
+
+  @@index([cafeId, status])
+  @@index([cafeId, tableId, requestType, status])
+  @@map("assistance_requests")
+}
+
+model Coupon {
+  id               String    @id @default(uuid()) @db.Uuid
+  cafeId           String    @map("cafe_id") @db.Uuid
+  code             String
+  description      String    @default("")
+  type             String
+  value            Int
+  maxDiscountPaise Int?      @map("max_discount_paise")
+  minOrderPaise    Int       @default(0) @map("min_order_paise")
+  startsAt         DateTime? @map("starts_at")
+  endsAt           DateTime? @map("ends_at")
+  usageLimit       Int?      @map("usage_limit")
+  usedCount        Int       @default(0) @map("used_count")
+  active           Boolean   @default(true)
+  showToGuests     Boolean   @default(false) @map("show_to_guests")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  cafe Cafe @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+
+  @@unique([cafeId, code])
+  @@map("coupons")
+}
+
+model LoyaltyAccount {
+  id             String    @id @default(uuid()) @db.Uuid
+  cafeId         String    @map("cafe_id") @db.Uuid
+  phone          String
+  name           String    @default("")
+  pointsBalance  Int       @default(0) @map("points_balance")
+  lifetimePoints Int       @default(0) @map("lifetime_points")
+  visits         Int       @default(0)
+  lastVisitAt    DateTime? @map("last_visit_at")
+  otpHash        String?   @map("otp_hash")
+  otpExpiresAt   DateTime? @map("otp_expires_at")
+  otpAttempts    Int       @default(0) @map("otp_attempts")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  cafe Cafe @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+
+  @@unique([cafeId, phone])
+  @@map("loyalty_accounts")
+}
+
+model SecurityEvent {
+  id                  String   @id @default(uuid()) @db.Uuid
+  event               String
+  userId              String?  @map("user_id") @db.Uuid
+  userName            String   @map("user_name")
+  cafeId              String?  @map("cafe_id") @db.Uuid
+  workspaceName       String   @map("workspace_name")
+  occurredAt          DateTime @default(now()) @map("occurred_at")
+  action              String   @default("")
+  orderId             String?  @map("order_id") @db.Uuid
+  orderNumber         Int?     @map("order_number")
+  assistanceRequestId String?  @map("assistance_request_id") @db.Uuid
+  tableNumber         String   @default("") @map("table_number")
+  previousStatus      String   @default("") @map("previous_status")
+  newStatus           String   @default("") @map("new_status")
+  reason              String   @default("")
+  subscriptionId      String?  @map("subscription_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  cafe              Cafe?              @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  order             Order?             @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  assistanceRequest AssistanceRequest? @relation(fields: [assistanceRequestId], references: [id], onDelete: SetNull)
+  subscription      Subscription?      @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([cafeId, occurredAt])
+  @@index([cafeId, orderId, occurredAt])
+  @@index([occurredAt])
+  @@map("security_events")
+}
+
+model BillingSettings {
+  id                   String    @id @default(uuid()) @db.Uuid
+  key                  String    @unique @default("billing")
+  trialDays            Int       @default(7) @map("trial_days")
+  supportEmail         String    @default("") @map("support_email")
+  defaultPlansSeededAt DateTime? @map("default_plans_seeded_at")
+  createdAt            DateTime  @default(now()) @map("created_at")
+  updatedAt            DateTime  @updatedAt @map("updated_at")
+
+  @@map("billing_settings")
+}
+
+model SubscriptionPlan {
+  id                  String   @id @default(uuid()) @db.Uuid
+  name                String   @unique
+  slug                String   @unique
+  monthlyPricePaise   Int      @map("monthly_price_paise")
+  yearlyPricePaise    Int?     @map("yearly_price_paise")
+  tagline             String   @default("")
+  description         String   @default("")
+  entitlements        Json     @default("[]")
+  features            Json     @default("[]")
+  isFeatured          Boolean  @default(false) @map("is_featured")
+  billingIntervalDays Int      @default(30) @map("billing_interval_days")
+  limits              Json     @default("{\"maxTables\":null,\"maxStaff\":null}")
+  isActive            Boolean  @default(true) @map("is_active")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  subscriptions        Subscription[]
+  subscriptionPayments SubscriptionPayment[]
+
+  @@map("subscription_plans")
+}
+
+model Subscription {
+  id                     String    @id @default(uuid()) @db.Uuid
+  cafeId                 String    @unique @map("cafe_id") @db.Uuid
+  planId                 String?   @map("plan_id") @db.Uuid
+  status                 String    @default("Active")
+  startDate              DateTime  @map("start_date")
+  renewalDate            DateTime  @map("renewal_date")
+  billingCycle           String?   @map("billing_cycle")
+  source                 String    @default("admin")
+  planSnapshot           Json      @default("{\"name\":\"\",\"slug\":\"\",\"pricePaise\":0}") @map("plan_snapshot")
+  lastPaymentId          String?   @map("last_payment_id") @db.Uuid
+  trial                  Json      @default("{\"startedAt\":null,\"endsAt\":null}")
+  trialOwnerEmail        String?   @map("trial_owner_email")
+  cancelledAt            DateTime? @map("cancelled_at")
+  terminatedAt           DateTime? @map("terminated_at")
+  expiredAt              DateTime? @map("expired_at")
+  suspendedAt            DateTime? @map("suspended_at")
+  statusBeforeSuspension String    @default("") @map("status_before_suspension")
+  cancellations          Json      @default("[]")
+  billingDetails         Json      @default("{\"contactEmail\":\"\",\"cardLast4\":\"\",\"brand\":\"\",\"autoRetry\":true}") @map("billing_details")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
+
+  cafe          Cafe                       @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan?          @relation(fields: [planId], references: [id], onDelete: SetNull)
+  payments      SubscriptionPayment[]
+  notifications SubscriptionNotification[]
+  invoices      Invoice[]
+  events        SecurityEvent[]
+
+  @@index([status, renewalDate])
+  @@map("subscriptions")
+}
+
+model SubscriptionPayment {
+  id                  String    @id @default(uuid()) @db.Uuid
+  cafeId              String    @map("cafe_id") @db.Uuid
+  ownerId             String    @map("owner_id") @db.Uuid
+  subscriptionId      String    @map("subscription_id") @db.Uuid
+  planId              String    @map("plan_id") @db.Uuid
+  planSnapshot        Json      @map("plan_snapshot")
+  billingCycle        String    @map("billing_cycle")
+  amountPaise         Int       @map("amount_paise")
+  currency            String    @default("INR")
+  providerOrderId     String?   @map("provider_order_id")
+  providerPaymentId   String?   @map("provider_payment_id")
+  status              String    @default("created")
+  method              String    @default("")
+  signatureVerified   Boolean   @default(false) @map("signature_verified")
+  failureCode         String    @default("") @map("failure_code")
+  failureDescription  String    @default("") @map("failure_description")
+  capturedAt          DateTime? @map("captured_at")
+  failedAt            DateTime? @map("failed_at")
+  refundedAmountPaise Int       @default(0) @map("refunded_amount_paise")
+  refundedAt          DateTime? @map("refunded_at")
+  periodStart         DateTime? @map("period_start")
+  periodEnd           DateTime? @map("period_end")
+  invoiceId           String?   @map("invoice_id") @db.Uuid
+  lastCheckedAt       DateTime? @map("last_checked_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  cafe          Cafe                              @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  owner         User                              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  subscription  Subscription                      @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan                  @relation(fields: [planId], references: [id], onDelete: Cascade)
+  webhookEvents SubscriptionPaymentWebhookEvent[]
+
+  @@index([cafeId, createdAt])
+  @@index([status, createdAt])
+  @@map("subscription_payments")
+}
+
+model SubscriptionPaymentWebhookEvent {
+  id                    String   @id @default(uuid()) @db.Uuid
+  subscriptionPaymentId String   @map("subscription_payment_id") @db.Uuid
+  eventId               String   @unique @map("event_id")
+  eventType             String   @map("event_type")
+  receivedAt            DateTime @default(now()) @map("received_at")
+
+  subscriptionPayment SubscriptionPayment @relation(fields: [subscriptionPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([subscriptionPaymentId])
+  @@map("subscription_payment_webhook_events")
+}
+
+model SubscriptionNotification {
+  id             String    @id @default(uuid()) @db.Uuid
+  cafeId         String    @map("cafe_id") @db.Uuid
+  subscriptionId String    @map("subscription_id") @db.Uuid
+  type           String
+  severity       String    @default("info")
+  message        String
+  dedupeKey      String    @unique @map("dedupe_key")
+  readAt         DateTime? @map("read_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  cafe         Cafe         @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([cafeId, createdAt])
+  @@map("subscription_notifications")
+}
+
+model Invoice {
+  id               String   @id @default(uuid()) @db.Uuid
+  invoiceNumber    String   @unique @map("invoice_number")
+  cafeId           String   @map("cafe_id") @db.Uuid
+  subscriptionId   String?  @map("subscription_id") @db.Uuid
+  planNameSnapshot String   @map("plan_name_snapshot")
+  amountPaise      Int      @map("amount_paise")
+  status           String   @default("Paid")
+  issuedAt         DateTime @default(now()) @map("issued_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  cafe         Cafe          @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+
+  @@index([cafeId, issuedAt])
+  @@map("invoices")
+}

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { BellRing, ChevronLeft, PauseCircle, ReceiptText, Users } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import AssistanceSheet from './AssistanceSheet.jsx';
+import BillingPartyModal from './BillingPartyModal.jsx';
 import CafeLogo from './CafeLogo.jsx';
 import LanguageSwitch from './LanguageSwitch.jsx';
 import { useT } from '../../../i18n/I18nProvider.jsx';
@@ -17,6 +18,7 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
   const t = useT();
   const [scrolled, setScrolled] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 6);
@@ -30,13 +32,17 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
   const openCount = openOrderSessions?.length || 0;
   // Who this phone is at the table, and how many phones joined the table's session
   const sessionActive = tableSession?.status === 'active' && tableSession.participant;
+  const party = tableSession?.billingParty;
   const sessionText = sessionActive
     ? [
-        t('session.you', { label: tableSession.participant.label }),
+        party?.name || t('session.you', { label: tableSession.participant.label }),
+        party?.joinCode ? `Code: ${party.joinCode}` : null,
         tableSession.participantCount > 1
           ? t('session.people', { n: tableSession.participantCount })
           : t('session.onePerson'),
-      ].join(' · ')
+      ]
+        .filter(Boolean)
+        .join(' · ')
     : null;
   const sessionNotice =
     tableSession?.status === 'closing'
@@ -77,13 +83,15 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
                 </span>
               )}
               {sessionText && (
-                <span
+                <button
+                  type="button"
+                  onClick={() => setPartyModalOpen(true)}
                   data-testid="table-session-chip"
-                  className="mt-0.5 inline-flex items-start gap-1 font-sans text-[11px] leading-[14px] text-primary"
+                  className="mt-0.5 inline-flex items-start gap-1 text-left font-sans text-[11px] leading-[14px] text-primary hover:underline focus:outline-none"
                 >
                   <Users className="w-3 h-3 mt-px shrink-0" aria-hidden="true" />
                   <span>{sessionText}</span>
-                </span>
+                </button>
               )}
             </div>
           </div>
@@ -149,6 +157,7 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
         )}
       </AnimatePresence>
       <AssistanceSheet open={sheetOpen} onClose={() => setSheetOpen(false)} />
+      <BillingPartyModal open={partyModalOpen} onClose={() => setPartyModalOpen(false)} />
     </>
   );
 }

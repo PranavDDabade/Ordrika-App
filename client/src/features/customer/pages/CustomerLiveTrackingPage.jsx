@@ -18,7 +18,7 @@ import {
 } from '../../../context/CustomerSessionContext.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
-import { downloadReceipt } from '../../../utils/receipt.js';
+import { computeGstSplit, downloadReceipt } from '../../../utils/receipt.js';
 import OrderActions from '../components/OrderActions.jsx';
 import OrderUpiPayment from '../components/OrderUpiPayment.jsx';
 import BillLink from '../components/BillLink.jsx';
@@ -38,6 +38,7 @@ const STATUS_KEYS = ['new', 'accepted', 'preparing', 'ready', 'served', 'complet
 export default function CustomerLiveTrackingPage() {
   const navigate = useNavigate();
   const {
+    cafe,
     activeOrderSession,
     orderSessions,
     focusOrder,
@@ -305,17 +306,49 @@ export default function CustomerLiveTrackingPage() {
             </div>
           )}
 
-          {order && (
+          {order && (() => {
+            const cafeAddress = order.cafeAddress || cafe?.address || cafe?.location || '';
+            const cafePhone = order.cafePhone || cafe?.phone || '';
+            const cafeGstin = order.cafeGstin || cafe?.gstin || '';
+            const taxRateBps = Number.isInteger(order.taxRateBps)
+              ? order.taxRateBps
+              : cafe?.orderingPreferences?.taxRateBps || 0;
+            const discountTotal =
+              Number(order.discountPaise || 0) +
+              Number(
+                order.loyaltyPointsRedeemed > 0
+                  ? order.loyaltyDiscountPaise || order.loyaltyPointsRedeemed * 100
+                  : 0
+              );
+            const gst = computeGstSplit({
+              taxPaise: order.taxPaise,
+              taxRateBps,
+              taxablePaise: Math.max(0, Number(order.subtotalPaise || 0) - discountTotal),
+            });
+            return (
              <section aria-label={t('track.receipt')} className="w-full bg-surface rounded-lg p-5 flex flex-col gap-3 shadow-card print:shadow-none">
-              <div className="flex items-center justify-between">
-                <div className="flex flex-col">
-                  <h2 className="font-display font-semibold text-[17px] text-text">{order.cafeName || t('track.receipt')}</h2>
-                  <span className="font-sans text-[12px] text-muted">
-                    {t('common.order', { n: order.orderNumber })} · {t('common.table', { n: order.tableNumber })}
+              <div className="flex items-start justify-between gap-2 pb-3 border-b border-dashed border-border">
+                <div className="flex flex-col min-w-0">
+                  <h2 className="font-display font-semibold text-[17px] text-text uppercase tracking-wide">
+                    {order.cafeName || cafe?.name || t('track.receipt')}
+                  </h2>
+                  {cafeAddress && (
+                    <span className="font-sans text-[12px] text-muted">{cafeAddress}</span>
+                  )}
+                  {cafePhone && (
+                    <span className="font-sans text-[12px] text-muted">Ph: {cafePhone}</span>
+                  )}
+                  {cafeGstin && (
+                    <span className="font-sans font-semibold text-[12px] text-text mt-0.5">
+                      GSTIN: {cafeGstin}
+                    </span>
+                  )}
+                  <span className="font-sans text-[12px] text-muted mt-1">
+                    {cafeGstin ? 'TAX INVOICE' : 'RECEIPT'} · Invoice #{order.orderNumber} · {t('common.table', { n: order.tableNumber })}
                     {order.createdAt ? ` · ${new Date(order.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
                   </span>
                 </div>
-                <div className="flex items-center gap-1.5 print:hidden">
+                <div className="flex items-center gap-1.5 print:hidden shrink-0">
                 {splittableOrders.length > 0 && (
                   <button
                     type="button"
@@ -329,7 +362,7 @@ export default function CustomerLiveTrackingPage() {
                 )}
                 <button
                   type="button"
-                  onClick={() => downloadReceipt(order)}
+                  onClick={() => downloadReceipt(order, cafe)}
                   aria-label={t('track.downloadReceipt')}
                   className="w-9 h-9 rounded-full bg-background text-primary flex items-center justify-center hover:bg-secondary"
                 >
@@ -345,28 +378,52 @@ export default function CustomerLiveTrackingPage() {
                 </button>
                 </div>
               </div>
-              <ul className="flex flex-col gap-2.5">
-                {(order.items || []).map((item, idx) => (
-                  <li key={`${item.name}-${idx}`} className="flex items-start justify-between gap-3 font-sans text-[13px] leading-[19px]">
-                    <div className="min-w-0">
-                      <p className="text-text">
-                        <span className="font-semibold tabular">{item.quantity}×</span> {item.name}
-                      </p>
-                      {item.selectedAddOns?.length > 0 && (
-                        <p className="text-muted text-[12px]">+ {item.selectedAddOns.map((a) => a.label).join(', ')}</p>
-                      )}
-                      {item.specialInstructions && (
-                        <p className="text-muted text-[12px] italic">“{item.specialInstructions}”</p>
-                      )}
-                    </div>
-                    <span className="text-text whitespace-nowrap tabular">{formatPaise(item.lineTotalPaise)}</span>
-                  </li>
-                ))}
-              </ul>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse font-sans text-[13px]">
+                  <thead>
+                    <tr className="border-b border-dashed border-border text-muted text-[11px] uppercase tracking-wider">
+                      <th className="py-1.5 text-left font-semibold">Item</th>
+                      <th className="py-1.5 text-right font-semibold">Price</th>
+                      <th className="py-1.5 text-center font-semibold w-10">Qty</th>
+                      <th className="py-1.5 text-right font-semibold">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(order.items || []).map((item, idx) => {
+                      const qty = Math.max(1, Number(item.quantity || 1));
+                      const unitPaise = Number.isInteger(item.unitPricePaise)
+                        ? item.unitPricePaise
+                        : Math.round((item.lineTotalPaise || 0) / qty);
+                      return (
+                        <tr key={`${item.name}-${idx}`} className="align-top border-b border-border/40 last:border-b-0">
+                          <td className="py-2 pr-2">
+                            <p className="text-text font-medium">{item.name}</p>
+                            {item.selectedAddOns?.length > 0 && (
+                              <p className="text-muted text-[11px]">+ {item.selectedAddOns.map((a) => a.label).join(', ')}</p>
+                            )}
+                            {item.specialInstructions && (
+                              <p className="text-muted text-[11px] italic">“{item.specialInstructions}”</p>
+                            )}
+                          </td>
+                          <td className="py-2 text-right whitespace-nowrap text-muted tabular">
+                            {formatPaise(unitPaise)}
+                          </td>
+                          <td className="py-2 text-center whitespace-nowrap text-text tabular">
+                            {qty}
+                          </td>
+                          <td className="py-2 text-right whitespace-nowrap text-text tabular">
+                            {formatPaise(item.lineTotalPaise)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
               <div className="pt-3 border-t border-dashed border-border flex flex-col gap-1.5 font-sans text-[13px]">
                 <div className="flex justify-between text-muted">
-                  <span>{t('bill.itemTotal')}</span>
-                  <span className="tabular">{formatPaise(order.subtotalPaise)}</span>
+                  <span>Sub-Total</span>
+                  <span className="tabular text-text">{formatPaise(order.subtotalPaise)}</span>
                 </div>
                 {order.discountPaise > 0 && (
                   <div className="flex justify-between text-success">
@@ -381,16 +438,19 @@ export default function CustomerLiveTrackingPage() {
                   </div>
                 )}
                 <div className="flex justify-between text-muted">
-                  <span>{t('bill.taxes')}</span>
-                  <span className="tabular">{formatPaise(order.taxPaise)}</span>
+                  <span>CGST ({gst.cgstRateLabel})</span>
+                  <span className="tabular text-text">{formatPaise(gst.cgstPaise)}</span>
                 </div>
-                <div className="flex justify-between font-semibold text-[15px] text-text pt-1">
-                  <span>{t('bill.total')}</span>
-                  <span className="tabular">{formatPaise(order.totalPaise)}</span>
+                <div className="flex justify-between text-muted">
+                  <span>SGST ({gst.sgstRateLabel})</span>
+                  <span className="tabular text-text">{formatPaise(gst.sgstPaise)}</span>
                 </div>
-                <p className="text-[12px] text-muted">
-                  {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {order.paymentStatus}
-                </p>
+                <div className="flex justify-between items-baseline font-semibold text-[15px] text-text pt-2 border-t border-dashed border-border">
+                  <span className="font-normal text-[12px] text-muted">
+                    Mode: {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? 'Cash / Counter' : 'Online'} · {order.paymentStatus}
+                  </span>
+                  <span className="tabular">Total: {formatPaise(order.totalPaise)}</span>
+                </div>
                 {order.loyaltyPointsEarned > 0 && (
                   <p className="mt-1 self-start inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-[12px] font-semibold text-primary">
                     <Gift className="w-3.5 h-3.5" />
@@ -399,7 +459,8 @@ export default function CustomerLiveTrackingPage() {
                 )}
               </div>
             </section>
-          )}
+            );
+          })()}
         </motion.div>
       </AnimatePresence>
 

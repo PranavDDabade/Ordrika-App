@@ -6,6 +6,7 @@ import MetricCard from './MetricCard';
 import CustomerFeedbackCard from './CustomerFeedbackCard';
 import {
   downloadAdminOverviewCsv,
+  downloadAdminOverviewExcel,
   getAdminOrdersReport,
   getAdminPopularItemsReport,
   getAdminReportsOverview,
@@ -99,6 +100,17 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
     }
   }, [realtimeTick, loadReports]);
 
+  const handleExportExcel = async () => {
+    setExportError('');
+    try {
+      await downloadAdminOverviewExcel({ token, startDate, endDate });
+      return true;
+    } catch (err) {
+      setExportError(err?.message || 'Unable to export Excel report.');
+      return false;
+    }
+  };
+
   const handleExportCsv = async () => {
     setExportError('');
     try {
@@ -136,10 +148,10 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
       <PageHeader
         title="Reports"
         subtitle="Turn everyday orders into better business decisions."
-        actionLabel="Export CSV"
-        feedbackLabel="CSV exported"
+        actionLabel="Export Excel"
+        feedbackLabel="Excel exported"
         disabled={isLoading}
-        onAction={handleExportCsv}
+        onAction={handleExportExcel}
       />
 
       <div className="w-full flex flex-wrap items-center gap-3">
@@ -191,6 +203,14 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
             className="bg-surface border border-border rounded-sm px-2 py-1 text-text text-[12px]"
           />
           {overview?.timezone && <span>· {overview.timezone}</span>}
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={handleExportCsv}
+            className="ml-auto px-3 py-1 rounded-sm border border-border bg-surface text-text font-sans text-[12px] hover:bg-background disabled:opacity-60 transition-colors"
+          >
+            Export CSV
+          </button>
         </div>
       </div>
 

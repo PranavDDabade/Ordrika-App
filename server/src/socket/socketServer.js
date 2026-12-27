@@ -2,6 +2,7 @@ import { Server } from 'socket.io';
 import { socketAuthMiddleware } from './socketAuth.js';
 import {
   getAuthorizedStaffRooms,
+  getBillingPartyRoom,
   getCustomerMenuRoom,
   getOrderRoom,
   getParticipantRoom,
@@ -13,7 +14,7 @@ import { setSocketServer } from './socketEvents.js';
 import { verifyCustomerOrderTracking } from '../services/orderService.js';
 import { resolveTableByQrToken } from '../services/qrService.js';
 import { formatSessionForGuest, resolveParticipant } from '../services/tableSessionService.js';
-import { Order } from '../models/Order.js';
+import { prisma } from '../config/db.js';
 
 const BLOCKED_ARBITRARY_ROOM_EVENTS = [
   'join',
@@ -138,8 +139,9 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
           rawTrackingToken: payload?.trackingToken,
         });
 
-        const orderRoom = getOrderRoom(cafe._id, order.orderNumber);
-        const menuRoom = getCustomerMenuRoom(cafe._id);
+        const cid = cafe.id || cafe._id;
+        const orderRoom = getOrderRoom(cid, order.orderNumber);
+        const menuRoom = getCustomerMenuRoom(cid);
 
         if (!socket.rooms.has(orderRoom)) {
           socket.join(orderRoom);
@@ -179,8 +181,9 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
       try {
         const { cafe, table } = await resolveTableByQrToken(payload?.cafeSlug, payload?.qrToken);
 
-        const tableRoom = getTableRoom(cafe._id, table.number);
-        const menuRoom = getCustomerMenuRoom(cafe._id);
+        const cid = cafe.id || cafe._id;
+        const tableRoom = getTableRoom(cid, table.number);
+        const menuRoom = getCustomerMenuRoom(cid);
 
         if (!socket.rooms.has(tableRoom)) {
           socket.join(tableRoom);
@@ -231,30 +234,41 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
           });
         }
 
-        // Leave rooms of an earlier session this socket was in (e.g. the table was closed)
+        const cid = cafe.id || cafe._id;
+        const sid = session.id || session._id;
+        const partyId = participant.billingPartyId ? String(participant.billingPartyId) : null;
+
+        // Leave rooms of an earlier session or switched billing party
         for (const room of socket.rooms) {
           if (
-            (room.startsWith('tablesession:') || room.startsWith('participant:')) &&
-            room !== getTableSessionRoom(cafe._id, session._id) &&
-            room !== getParticipantRoom(cafe._id, session._id, participant.participantId)
+            (room.startsWith('tablesession:') ||
+              room.startsWith('participant:') ||
+              room.startsWith('billingparty:')) &&
+            room !== getTableSessionRoom(cid, sid) &&
+            room !== getParticipantRoom(cid, sid, participant.participantId) &&
+            (!partyId || room !== getBillingPartyRoom(cid, sid, partyId))
           ) {
             socket.leave(room);
           }
         }
-
-        const ownOrders = await Order.find({
-          cafeId: cafe._id,
-          tableSessionId: session._id,
-          participantId: participant.participantId,
-        })
-          .select('orderNumber')
-          .lean();
+        const ownOrders = await prisma.order.findMany({
+          where: {
+            cafeId: String(cid),
+            tableSessionId: String(sid),
+            OR: [
+              { participantId: participant.participantId },
+              ...(partyId ? [{ billingPartyId: partyId }] : []),
+            ],
+          },
+          select: { orderNumber: true },
+        });
         const rooms = [
-          getTableSessionRoom(cafe._id, session._id),
-          getParticipantRoom(cafe._id, session._id, participant.participantId),
-          getTableRoom(cafe._id, table.number),
-          getCustomerMenuRoom(cafe._id),
-          ...ownOrders.map((o) => getOrderRoom(cafe._id, o.orderNumber)),
+          getTableSessionRoom(cid, sid),
+          getParticipantRoom(cid, sid, participant.participantId),
+          ...(partyId ? [getBillingPartyRoom(cid, sid, partyId)] : []),
+          getTableRoom(cid, table.number),
+          getCustomerMenuRoom(cid),
+          ...ownOrders.map((o) => getOrderRoom(cid, o.orderNumber)),
         ];
         for (const room of rooms) {
           if (!socket.rooms.has(room)) socket.join(room);
@@ -262,7 +276,7 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
 
         return reply({
           ok: true,
-          session: formatSessionForGuest(session, participant),
+          session: formatSessionForGuest(session, participant, participant.billingParty),
           orderNumbers: ownOrders.map((o) => o.orderNumber),
         });
       } catch (err) {

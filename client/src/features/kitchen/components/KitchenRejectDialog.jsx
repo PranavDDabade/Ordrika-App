@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, RefreshCw, X } from 'lucide-react';
 import { KITCHEN_REJECTION_OPTIONS } from '../../../services/kitchenService.js';
 
 /**
- * Reject an order with a reason. "Item out of stock" asks which dish ran out, then the server
- * marks those dishes Sold out so the next guest can't order them, and tells this guest why.
+ * Reject an order using a preset reason dropdown plus manual text allowance.
+ * "Item out of stock" asks which dish ran out so the server marks those dishes Sold out.
  */
 export default function KitchenRejectDialog({ order, onClose, onConfirm }) {
   const [reason, setReason] = useState('out_of_stock');
@@ -26,10 +26,17 @@ export default function KitchenRejectDialog({ order, onClose, onConfirm }) {
     ? [...new Map(order.items.filter((i) => i.menuItemId).map((i) => [i.menuItemId, i])).values()]
     : [];
 
+  const selectedOption =
+    KITCHEN_REJECTION_OPTIONS.find((opt) => opt.id === reason) || KITCHEN_REJECTION_OPTIONS[0];
+
   const submit = async (e) => {
     e.preventDefault();
     if (reason === 'out_of_stock' && picked.length === 0) {
       setError('Tick the item(s) that ran out.');
+      return;
+    }
+    if (reason === 'other' && !note.trim()) {
+      setError('Please enter a custom reason for rejecting this order.');
       return;
     }
     setBusy(true);
@@ -74,31 +81,28 @@ export default function KitchenRejectDialog({ order, onClose, onConfirm }) {
               </button>
             </div>
 
-            <div className="flex flex-col gap-2" role="radiogroup" aria-label="Reason">
-              {KITCHEN_REJECTION_OPTIONS.map((opt) => {
-                const active = reason === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => setReason(opt.id)}
-                    className={`text-left rounded-md px-3.5 py-2.5 flex items-center gap-3 transition-colors ${
-                      active ? 'bg-danger/10 ring-2 ring-danger' : 'bg-background hover:bg-secondary/50'
-                    }`}
-                  >
-                    <span className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${active ? 'border-danger' : 'border-border'}`}>
-                      {active && <span className="w-2 h-2 rounded-full bg-danger" />}
-                    </span>
-                    <span>
-                      <span className="block font-sans font-semibold text-[14px] text-text">{opt.label}</span>
-                      <span className="block font-sans text-[12px] text-muted">{opt.hint}</span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <label className="flex flex-col gap-1.5">
+              <span className="font-sans font-semibold text-[13px] text-text">Rejection reason</span>
+              <div className="relative">
+                <select
+                  aria-label="Rejection reason"
+                  value={reason}
+                  onChange={(e) => {
+                    setReason(e.target.value);
+                    setError('');
+                  }}
+                  className="w-full appearance-none bg-background rounded-md pl-3.5 pr-9 py-2.5 font-sans text-[14px] text-text border border-border focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  {KITCHEN_REJECTION_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-muted pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" aria-hidden="true" />
+              </div>
+              <span className="font-sans text-[11px] text-muted">{selectedOption.hint}</span>
+            </label>
 
             {reason === 'out_of_stock' && (
               <motion.fieldset initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} className="flex flex-col gap-2">
@@ -127,14 +131,29 @@ export default function KitchenRejectDialog({ order, onClose, onConfirm }) {
               </motion.fieldset>
             )}
 
-            <label className="flex flex-col gap-1">
-              <span className="font-sans text-[12px] text-muted">Note for the guest (optional)</span>
-              <input
+            <label className="flex flex-col gap-1.5">
+              <span className="font-sans text-[12px] text-muted">
+                {reason === 'other'
+                  ? 'Custom reason for the guest (required)'
+                  : 'Additional note / manual reason (optional)'}
+              </span>
+              <textarea
+                rows={2}
                 value={note}
+                required={reason === 'other'}
                 maxLength={160}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={reason === 'out_of_stock' ? 'Try our cold coffee instead!' : 'Back in 20 minutes'}
-                className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  if (error) setError('');
+                }}
+                placeholder={
+                  reason === 'out_of_stock'
+                    ? 'e.g. Freshly sold out — try our cold coffee instead!'
+                    : reason === 'other'
+                      ? 'Write your reason for rejecting this order...'
+                      : 'Optional note for the guest (e.g. Back in 20 minutes)'
+                }
+                className="bg-background rounded-md px-3 py-2 font-sans text-[14px] text-text border border-border resize-none focus:outline-none focus:ring-2 focus:ring-primary"
               />
             </label>
 

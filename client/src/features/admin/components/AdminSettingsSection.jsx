@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RefreshCw, X } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import PageHeader from './PageHeader';
 import {
   getAdminSettings,
+  updateAdminBranding,
   updateAdminBusinessHours,
   updateAdminPreferences,
   updateAdminProfileSettings,
@@ -14,6 +15,7 @@ import { useAuth } from '../../../context/AuthContext';
 import PaymentOptionsCard from './PaymentOptionsCard';
 import UpiSettingsCard from './UpiSettingsCard';
 import { BrandingPanel, GuestMessagesPanel, LoyaltyPanel } from './AdminBrandingPanels';
+import { publishBrandingUpdate } from '../../../theme/useCafeTheme.js';
 
 const SETTINGS_TABS = [
   { id: 'cafe-profile', label: 'Cafe profile' },
@@ -84,6 +86,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     publicUrl: '',
     contactEmail: '',
     phone: '',
+    gstin: '',
     location: '',
     address: '',
     timezone: 'Asia/Kolkata',
@@ -117,6 +120,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
 
   const [isHoursOpen, setIsHoursOpen] = useState(false);
   const [hoursDraft, setHoursDraft] = useState({ weekday: '', weekend: '' });
+  const brandingDraftRef = useRef(null);
 
   const applySettingsPayload = useCallback((settings) => {
     if (!settings) return;
@@ -171,6 +175,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
           publicUrl: profile.publicUrl,
           contactEmail: profile.contactEmail,
           phone: profile.phone,
+          gstin: profile.gstin,
           location: profile.location,
           address: profile.address,
           timezone: profile.timezone,
@@ -184,6 +189,17 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         }
         const nextTaxBps = Math.round(parsedPercent * 100);
         latestSettings = await updateAdminTaxSettings(nextTaxBps);
+
+        if (activeTab === 'branding' && brandingDraftRef.current) {
+          const savedBranding = await updateAdminBranding(brandingDraftRef.current);
+          if (savedBranding) {
+            setBranding(savedBranding);
+            publishBrandingUpdate(savedBranding, {
+              cafeId: user?.cafe?.id || user?.cafeId || '',
+              cafeSlug: user?.cafe?.slug || '',
+            });
+          }
+        }
       }
 
       latestSettings = await updateAdminPreferences({
@@ -401,6 +417,41 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="w-full bg-background rounded-md p-4 flex flex-col gap-0.5 focus-within:ring-2 focus-within:ring-primary">
                 <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                  Phone
+                </span>
+                <input
+                  type="text"
+                  disabled={!isOwner}
+                  placeholder="+91 98765 43210"
+                  value={profile.phone}
+                  onChange={(e) =>
+                    setProfile((prev) => ({ ...prev, phone: e.target.value }))
+                  }
+                  className="w-full bg-transparent font-sans font-normal text-[14px] leading-[22px] text-text focus:outline-none disabled:opacity-70"
+                />
+              </label>
+
+              <label className="w-full bg-background rounded-md p-4 flex flex-col gap-0.5 focus-within:ring-2 focus-within:ring-primary">
+                <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
+                  GSTIN (shown on customer bills)
+                </span>
+                <input
+                  type="text"
+                  disabled={!isOwner}
+                  maxLength={15}
+                  placeholder="27AABCU9603R1ZM"
+                  value={profile.gstin}
+                  onChange={(e) =>
+                    setProfile((prev) => ({ ...prev, gstin: e.target.value.toUpperCase() }))
+                  }
+                  className="w-full bg-transparent font-sans font-normal text-[14px] leading-[22px] text-text uppercase focus:outline-none disabled:opacity-70"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="w-full bg-background rounded-md p-4 flex flex-col gap-0.5 focus-within:ring-2 focus-within:ring-primary">
+                <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
                   Wi-Fi name
                 </span>
                 <input
@@ -505,6 +556,9 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
           branding={branding}
           cafeName={profile.name}
           isOwner={isOwner}
+          onDraftChange={(draft) => {
+            brandingDraftRef.current = draft;
+          }}
           onSaved={(next) => next && setBranding(next)}
           onError={setActionError}
         />
@@ -533,7 +587,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
 
           <label className="w-full bg-background rounded-md p-4 flex flex-col gap-1 focus-within:ring-2 focus-within:ring-primary">
             <span className="font-sans text-[12px] text-muted">
-              Cafe tax rate (%) — stored as integer basis points on server (0%–50%)
+              Cafe GST rate (%) — split equally into CGST + SGST on customer bills (0%–50%)
             </span>
             <input
               type="number"
@@ -545,6 +599,10 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
               onChange={(e) => setTaxRatePercent(e.target.value)}
               className="w-full bg-transparent font-sans text-[14px] text-text focus:outline-none disabled:opacity-70"
             />
+            <span className="font-sans text-[11px] text-muted pt-1">
+              Split preview: CGST {((Number(taxRatePercent) || 0) / 2).toFixed(2)}% + SGST{' '}
+              {((Number(taxRatePercent) || 0) / 2).toFixed(2)}%
+            </span>
           </label>
 
         </section>

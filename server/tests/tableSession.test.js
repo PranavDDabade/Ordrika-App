@@ -8,14 +8,8 @@ import http from 'node:http';
 import { after, before, test } from 'node:test';
 import { io as ioClient } from 'socket.io-client';
 import { createApp } from '../src/app.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { getEnv } from '../src/config/env.js';
-import { AssistanceRequest } from '../src/models/AssistanceRequest.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { MenuItem } from '../src/models/MenuItem.js';
-import { Order } from '../src/models/Order.js';
-import { Payment } from '../src/models/Payment.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { Table } from '../src/models/Table.js';
 import { TableSession } from '../src/models/TableSession.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
@@ -79,15 +73,17 @@ async function login(email) {
 }
 
 async function newTable(targetCafe, number) {
-  await Table.deleteOne({ cafeId: targetCafe._id, number });
+  await prisma.table.deleteMany({ where: { cafeId: targetCafe.id, number } });
   const qrToken = crypto.randomBytes(24).toString('hex');
-  const table = await Table.create({
-    cafeId: targetCafe._id,
-    number,
-    seats: 4,
-    area: 'Main floor',
-    status: 'Available',
-    qrTokenHash: Table.hashQrToken(qrToken),
+  const table = await prisma.table.create({
+    data: {
+      cafeId: targetCafe.id,
+      number,
+      seats: 4,
+      area: 'Main floor',
+      status: 'Available',
+      qrTokenHash: Table.hashQrToken(qrToken),
+    },
   });
   return { table, qrToken };
 }
@@ -105,7 +101,7 @@ function orderBody(tableKey, lines, extra = {}) {
     tableNumber: tables[tableKey].table.number,
     idempotencyKey: crypto.randomUUID(),
     paymentMethod: 'pay_at_counter',
-    items: lines.map(([item, quantity]) => ({ menuItemId: String(item._id), quantity })),
+    items: lines.map(([item, quantity]) => ({ menuItemId: String(item.id), quantity })),
     ...extra,
   };
 }
@@ -189,43 +185,46 @@ async function moveThroughKitchen(orderNumber, statuses) {
 }
 
 before(async () => {
-  await connectDB(getEnv().mongodbUri);
-  await TableSession.createIndexes();
-  cafe = await Cafe.findOne({ slug: SLUG });
+  await connectDB(getEnv().databaseUrl);
+  cafe = await prisma.cafe.findUnique({ where: { slug: SLUG } });
   assert.ok(cafe, 'run npm run seed first');
-  originalPreferences = cafe.preferences.toObject();
-  await Cafe.updateOne(
-    { _id: cafe._id },
-    {
-      $set: {
-        'preferences.paymentMethods': 'both',
-        'preferences.payBeforeCooking': false,
-        'preferences.acceptNewOrders': true,
-        'preferences.acceptOrdersOutsideHours': true,
-        'upi.enabled': false,
+  originalPreferences = { ...(cafe.preferences || {}) };
+  await prisma.cafe.update({
+    where: { id: cafe.id },
+    data: {
+      preferences: {
+        ...originalPreferences,
+        paymentMethods: 'both',
+        payBeforeCooking: false,
+        acceptNewOrders: true,
+        acceptOrdersOutsideHours: true,
       },
-    }
-  );
-  items = await MenuItem.find({
-    cafeId: cafe._id,
-    availability: { $ne: 'Sold out' },
-    stockQuantity: null,
-  })
-    .sort({ name: 1 })
-    .limit(3);
-  assert.equal(items.length, 3, 'need three menu items without stock tracking');
-
-  otherCafe = await Cafe.findOneAndUpdate(
-    { slug: `other-cafe-${RUN}` },
-    {
-      $setOnInsert: {
-        name: `Other Cafe ${RUN}`,
-        slug: `other-cafe-${RUN}`,
-        contactEmail: `owner-${RUN}@other-cafe.local`,
+      upi: {
+        ...(cafe.upi || {}),
+        enabled: false,
       },
     },
-    { upsert: true, new: true }
-  );
+  });
+  items = await prisma.menuItem.findMany({
+    where: {
+      cafeId: cafe.id,
+      availability: { not: 'Sold out' },
+      stockQuantity: null,
+    },
+    orderBy: { name: 'asc' },
+    take: 3,
+  });
+  assert.equal(items.length, 3, 'need three menu items without stock tracking');
+
+  otherCafe = await prisma.cafe.upsert({
+    where: { slug: `other-cafe-${RUN}` },
+    update: {},
+    create: {
+      name: `Other Cafe ${RUN}`,
+      slug: `other-cafe-${RUN}`,
+      contactEmail: `owner-${RUN}@other-cafe.local`,
+    },
+  });
 
   const app = createApp({ nodeEnv: 'test', razorpayGateway, razorpayConfig: RZP });
   httpServer = http.createServer(app);
@@ -246,21 +245,30 @@ before(async () => {
 
 after(async () => {
   for (const s of sockets) s.disconnect();
-  const tableIds = Object.values(tables).map((t) => t.table._id);
-  const orders = await Order.find({ tableId: { $in: tableIds } }).select('_id').lean();
-  await Promise.all([
-    Payment.deleteMany({ orderId: { $in: orders.map((o) => o._id) } }),
-    Order.deleteMany({ tableId: { $in: tableIds } }),
-    TableSession.deleteMany({ tableId: { $in: tableIds } }),
-    AssistanceRequest.deleteMany({ tableId: { $in: tableIds } }),
-    SecurityEvent.deleteMany({ cafeId: cafe._id, event: 'table_session', tableNumber: { $in: Object.values(tables).map((t) => t.table.number) } }),
-    Table.deleteMany({ _id: { $in: tableIds } }),
-    Cafe.deleteOne({ _id: otherCafe._id }),
-    Cafe.updateOne({ _id: cafe._id }, { $set: { preferences: originalPreferences } }),
-  ]);
-  io.close();
-  await new Promise((resolve) => httpServer.close(resolve));
-  await disconnectDB();
+  try {
+    const tableIds = Object.values(tables).map((t) => t.table.id);
+    const orders = await prisma.order.findMany({ where: { tableId: { in: tableIds } }, select: { id: true } });
+    await prisma.$transaction([
+      prisma.payment.deleteMany({ where: { orderId: { in: orders.map((o) => o.id) } } }),
+      prisma.order.deleteMany({ where: { tableId: { in: tableIds } } }),
+      prisma.tableSession.deleteMany({ where: { tableId: { in: tableIds } } }),
+      prisma.assistanceRequest.deleteMany({ where: { tableId: { in: tableIds } } }),
+      prisma.securityEvent.deleteMany({
+        where: {
+          cafeId: cafe.id,
+          event: 'table_session',
+          tableNumber: { in: Object.values(tables).map((t) => t.table.number) },
+        },
+      }),
+      prisma.table.deleteMany({ where: { id: { in: tableIds } } }),
+      prisma.cafe.delete({ where: { id: otherCafe.id } }),
+      prisma.cafe.update({ where: { id: cafe.id }, data: { preferences: originalPreferences } }),
+    ]);
+  } finally {
+    io.close();
+    await new Promise((resolve) => httpServer.close(resolve));
+    await disconnectDB();
+  }
 });
 
 test('1. The first guest to scan an unused table QR code starts a session', async () => {
@@ -278,9 +286,10 @@ test('1. The first guest to scan an unused table QR code starts a session', asyn
   guests.sessionNumber = session.number;
 
   // Only the hash of the credential is stored
-  const stored = await TableSession.findOne({ tableId: tables.main.table._id, isOpen: true })
-    .select('+participants.tokenHash')
-    .lean();
+  const stored = await prisma.tableSession.findFirst({
+    where: { tableId: tables.main.table.id, isOpen: true },
+    include: { participants: true },
+  });
   assert.equal(stored.participants.length, 1);
   assert.notEqual(stored.participants[0].tokenHash, participantToken);
   assert.equal(stored.participants[0].tokenHash, TableSession.hashParticipantToken(participantToken));
@@ -324,7 +333,7 @@ test('2 & 3. A second and third phone join the same session; a phone that rejoin
   assert.equal(again.body.data.session.participantCount, 3);
 
   assert.equal(
-    await TableSession.countDocuments({ tableId: tables.main.table._id, isOpen: true }),
+    await prisma.tableSession.count({ where: { tableId: tables.main.table.id, isOpen: true } }),
     1
   );
 });
@@ -345,22 +354,24 @@ test('4, 5, 6 & 11. Each guest orders on their own; all orders join the session 
   assert.equal(new Set(['A', 'B', 'C'].map((k) => guests[k].orderNumber)).size, 3);
   assert.equal(new Set(['A', 'B', 'C'].map((k) => guests[k].trackingToken)).size, 3);
 
-  const orders = await Order.find({
-    orderNumber: { $in: ['A', 'B', 'C'].map((k) => guests[k].orderNumber) },
-    cafeId: cafe._id,
-  }).lean();
-  const session = await TableSession.findOne({ tableId: tables.main.table._id, isOpen: true }).lean();
+  const orders = await prisma.order.findMany({
+    where: {
+      orderNumber: { in: ['A', 'B', 'C'].map((k) => guests[k].orderNumber) },
+      cafeId: cafe.id,
+    },
+  });
+  const session = await prisma.tableSession.findFirst({ where: { tableId: tables.main.table.id, isOpen: true } });
   assert.equal(session.orderCount, 3);
   for (const key of ['A', 'B', 'C']) {
     const order = orders.find((o) => o.orderNumber === guests[key].orderNumber);
-    assert.equal(String(order.tableSessionId), String(session._id), 'same session');
-    assert.equal(String(order.tableId), String(tables.main.table._id));
-    assert.equal(String(order.cafeId), String(cafe._id));
+    assert.equal(String(order.tableSessionId), String(session.id), 'same session');
+    assert.equal(String(order.tableId), String(tables.main.table.id));
+    assert.equal(String(order.cafeId), String(cafe.id));
     assert.equal(order.participantId, guests[key].participantId);
     // 6. Each order holds only that guest's dishes, priced by the server
     assert.deepEqual(
       order.items.map((i) => [String(i.menuItemId), i.quantity]),
-      plans[key].map(([item, qty]) => [String(item._id), qty])
+      plans[key].map(([item, qty]) => [String(item.id), qty])
     );
   }
   assert.deepEqual(
@@ -391,7 +402,7 @@ test('4, 5, 6 & 11. Each guest orders on their own; all orders join the session 
   assert.equal(list.status, 200);
   const listed = list.body.data.orders.filter((o) => o.tableNumber === tables.main.table.number);
   assert.equal(listed.length, 3);
-  assert.ok(listed.every((o) => o.participantLabel && o.tableSessionId === String(session._id)));
+  assert.ok(listed.every((o) => o.participantLabel && o.tableSessionId === String(session.id)));
 });
 
 test('7 & 8. A guest cannot see or change another guest\'s order', async () => {
@@ -406,7 +417,7 @@ test('7 & 8. A guest cannot see or change another guest\'s order', async () => {
     token: guests.A.trackingToken,
   });
   assert.ok([401, 403, 404].includes(cancel.status), `got ${cancel.status}`);
-  const stillB = await Order.findOne({ cafeId: cafe._id, orderNumber: guests.B.orderNumber }).lean();
+  const stillB = await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: guests.B.orderNumber } });
   assert.equal(stillB.status, 'new');
 
   // A participant credential does not unlock another guest's orders either
@@ -421,7 +432,10 @@ test('9. Many phones scanning at the same moment share one session', async () =>
   const results = await Promise.all(Array.from({ length: 12 }, () => join('rush')));
   for (const r of results) assert.equal(r.status, 201, JSON.stringify(r.body));
   assert.equal(new Set(results.map((r) => r.body.data.session.number)).size, 1);
-  const open = await TableSession.find({ tableId: tables.rush.table._id, isOpen: true }).lean();
+  const open = await prisma.tableSession.findMany({
+    where: { tableId: tables.rush.table.id, isOpen: true },
+    include: { participants: true },
+  });
   assert.equal(open.length, 1);
   assert.equal(open[0].participants.length, 12);
   assert.equal(new Set(open[0].participants.map((p) => p.participantId)).size, 12);
@@ -436,7 +450,7 @@ test('10. Sending the same order twice creates it once', async () => {
   const statuses = [first.status, second.status].sort();
   assert.deepEqual(statuses, [200, 201], JSON.stringify([first.body, second.body]));
   assert.equal(first.body.data.order.orderNumber, second.body.data.order.orderNumber);
-  assert.equal(await Order.countDocuments({ cafeId: cafe._id, idempotencyKey: body.idempotencyKey }), 1);
+  assert.equal(await prisma.order.count({ where: { cafeId: cafe.id, idempotencyKey: body.idempotencyKey } }), 1);
   guests.C.secondOrderNumber = first.body.data.order.orderNumber;
   // Cancel it so the rest of the table flow stays simple
   const res = await api(`/api/public/${SLUG}/orders/${guests.C.secondOrderNumber}/cancel`, {
@@ -458,7 +472,7 @@ test('12. The waiter sees every order at the table, who placed it, and the money
   assert.equal(card.session.totals.outstandingPaise, expectedTotal);
   assert.equal(card.session.paymentStatus, 'unpaid');
 
-  const detail = await api(`/api/waiter/tables/${tables.main.table._id}/session`, {
+  const detail = await api(`/api/waiter/tables/${tables.main.table.id}/session`, {
     token: tokens.waiter,
   });
   assert.equal(detail.status, 200, JSON.stringify(detail.body));
@@ -548,19 +562,19 @@ test('15 & 16. One guest paying online does not pay for or close anyone else', a
   assert.equal(again.status, 200);
   assert.equal(again.body.alreadyVerified, true, 'verifying twice does not pay twice');
 
-  const paidOrder = await Order.findOne({ cafeId: cafe._id, orderNumber: guests.A.onlineOrderNumber }).lean();
-  const payments = await Payment.find({ orderId: paidOrder._id }).lean();
+  const paidOrder = await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: guests.A.onlineOrderNumber } });
+  const payments = await prisma.payment.findMany({ where: { orderId: paidOrder.id } });
   assert.equal(payments.length, 1);
   assert.equal(String(payments[0].tableSessionId), String(paidOrder.tableSessionId));
 
   for (const key of ['A', 'B', 'C']) {
-    const other = await Order.findOne({ cafeId: cafe._id, orderNumber: guests[key].orderNumber }).lean();
+    const other = await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: guests[key].orderNumber } });
     assert.equal(other.paymentStatus, 'Pending', `${key}'s order is untouched`);
   }
-  assert.equal(await Payment.countDocuments({ tableSessionId: paidOrder.tableSessionId }), 1);
+  assert.equal(await prisma.payment.count({ where: { tableSessionId: paidOrder.tableSessionId } }), 1);
 
   // 16. Still the same open session
-  const session = await TableSession.findOne({ tableId: tables.main.table._id, isOpen: true }).lean();
+  const session = await prisma.tableSession.findFirst({ where: { tableId: tables.main.table.id, isOpen: true } });
   assert.equal(session.status, 'active');
   assert.equal(session.number, guests.sessionNumber);
 });
@@ -573,7 +587,7 @@ test('17. The session cannot close while orders, payments or waiter calls are op
   });
   assert.equal(call.status, 201, JSON.stringify(call.body));
 
-  const close = await api(`/api/waiter/tables/${tables.main.table._id}/session/close`, {
+  const close = await api(`/api/waiter/tables/${tables.main.table.id}/session/close`, {
     method: 'POST',
     token: tokens.waiter,
   });
@@ -584,18 +598,18 @@ test('17. The session cannot close while orders, payments or waiter calls are op
   assert.ok(types.has('assistance_open'));
 
   // A waiter cannot force it closed
-  const forced = await api(`/api/waiter/tables/${tables.main.table._id}/session/close`, {
+  const forced = await api(`/api/waiter/tables/${tables.main.table.id}/session/close`, {
     method: 'POST',
     token: tokens.waiter,
     body: { override: true, reason: 'They left' },
   });
   assert.equal(forced.status, 403);
-  assert.ok(await TableSession.exists({ tableId: tables.main.table._id, isOpen: true }));
+  assert.ok(await prisma.tableSession.findFirst({ where: { tableId: tables.main.table.id, isOpen: true }, select: { id: true } }));
 
-  await AssistanceRequest.updateMany(
-    { tableId: tables.main.table._id },
-    { $set: { status: 'resolved', resolvedAt: new Date() } }
-  );
+  await prisma.assistanceRequest.updateMany({
+    where: { tableId: tables.main.table.id },
+    data: { status: 'resolved', resolvedAt: new Date() },
+  });
 });
 
 test('18 & 19. Staff finish the orders; the session closes and old credentials stop working', async () => {
@@ -628,7 +642,7 @@ test('18 & 19. Staff finish the orders; the session closes and old credentials s
     body: { paymentCollected: true },
   });
   assert.equal(first.status, 200, JSON.stringify(first.body));
-  assert.ok(await TableSession.exists({ tableId: tables.main.table._id, isOpen: true }));
+  assert.ok(await prisma.tableSession.findFirst({ where: { tableId: tables.main.table.id, isOpen: true }, select: { id: true } }));
 
   for (const n of [guests.A.orderNumber, guests.C.orderNumber, online]) {
     const done = await api(`/api/waiter/orders/${n}/complete`, {
@@ -641,10 +655,12 @@ test('18 & 19. Staff finish the orders; the session closes and old credentials s
 
   const closed = await closedSeen;
   assert.equal(closed.number, guests.sessionNumber);
-  const closedRecord = await TableSession.findOne({ tableId: tables.main.table._id, number: guests.sessionNumber }).lean();
+  const closedRecord = await prisma.tableSession.findFirst({
+    where: { tableId: tables.main.table.id, number: guests.sessionNumber },
+  });
   assert.equal(closedRecord.status, 'closed');
   assert.equal(closedRecord.closeReason, 'completed');
-  assert.equal(closedRecord.isOpen, undefined);
+  assert.equal(closedRecord.isOpen, null);
 
   // 19. Old credentials: no session view, no orders, no socket rooms
   const view = await api(`/api/public/${SLUG}/table-session`, {
@@ -661,12 +677,12 @@ test('18 & 19. Staff finish the orders; the session closes and old credentials s
   assert.equal(sock.ack.code, 'TABLE_SESSION_ENDED');
 
   // Staff still see the history
-  const history = await Order.countDocuments({ tableSessionId: closedRecord._id });
+  const history = await prisma.order.count({ where: { tableSessionId: closedRecord.id } });
   assert.equal(history, 5);
 });
 
 test('18. Staff close a session with nothing open; owners can override with an audited reason', async () => {
-  const rushClose = await api(`/api/waiter/tables/${tables.rush.table._id}/session/close`, {
+  const rushClose = await api(`/api/waiter/tables/${tables.rush.table.id}/session/close`, {
     method: 'POST',
     token: tokens.waiter,
   });
@@ -679,7 +695,7 @@ test('18. Staff close a session with nothing open; owners can override with an a
   assert.equal(order.status, 201);
 
   // Last orders: new orders and new phones are refused, the guest's phone is told
-  const closing = await api(`/api/waiter/tables/${tables.blocked.table._id}/session/closing`, {
+  const closing = await api(`/api/waiter/tables/${tables.blocked.table.id}/session/closing`, {
     method: 'POST',
     token: tokens.waiter,
     body: { closing: true },
@@ -691,29 +707,33 @@ test('18. Staff close a session with nothing open; owners can override with an a
   assert.equal(refused.body.error.code, 'TABLE_SESSION_CLOSING');
   assert.equal((await join('blocked')).status, 409);
 
-  const noReason = await api(`/api/admin/tables/${tables.blocked.table._id}/session/close`, {
+  const noReason = await api(`/api/admin/tables/${tables.blocked.table.id}/session/close`, {
     method: 'POST',
     token: tokens.owner,
     body: { override: true },
   });
   assert.equal(noReason.status, 400);
 
-  const overridden = await api(`/api/admin/tables/${tables.blocked.table._id}/session/close`, {
+  const overridden = await api(`/api/admin/tables/${tables.blocked.table.id}/session/close`, {
     method: 'POST',
     token: tokens.owner,
     body: { override: true, reason: 'Guests walked out after an argument' },
   });
   assert.equal(overridden.status, 200, JSON.stringify(overridden.body));
   assert.equal(overridden.body.data.closeReason, 'override');
-  const audit = await SecurityEvent.findOne({
-    cafeId: cafe._id,
-    action: 'table.session.override_closed',
-    tableNumber: tables.blocked.table.number,
-  }).lean();
+  const audit = await prisma.securityEvent.findFirst({
+    where: {
+      cafeId: cafe.id,
+      action: 'table.session.override_closed',
+      tableNumber: tables.blocked.table.number,
+    },
+  });
   assert.ok(audit, 'override is in the audit log');
   assert.match(audit.reason, /walked out/);
   // The open order is still there for staff to finish
-  const kept = await Order.findOne({ cafeId: cafe._id, orderNumber: order.body.data.order.orderNumber }).lean();
+  const kept = await prisma.order.findFirst({
+    where: { cafeId: cafe.id, orderNumber: order.body.data.order.orderNumber },
+  });
   assert.equal(kept.status, 'new');
 });
 
@@ -784,7 +804,7 @@ test('22. Socket subscriptions without valid credentials are refused', async () 
   });
   assert.equal(otherCafeAck.ok, false);
 
-  const arbitrary = await emitWithAck(guest, 'join_room', { room: `tablesession:${cafe._id}:x` });
+  const arbitrary = await emitWithAck(guest, 'join_room', { room: `tablesession:${cafe.id}:x` });
   assert.equal(arbitrary?.ok, false);
   const spoof = await emitWithAck(guest, 'table:session_closed', {});
   assert.equal(spoof?.ok, false);

@@ -1,17 +1,14 @@
-import mongoose from 'mongoose';
-import { BillPayment } from '../models/BillPayment.js';
-import { Order } from '../models/Order.js';
-import { Table } from '../models/Table.js';
-import { findOpenBillOrders } from './orderService.js';
+import { prisma, withTransaction } from '../config/db.js';
+import { findOpenBillOrders, releaseTableForPaidOrders } from './orderService.js';
 import {
   getRazorpayGateway,
   resolveRazorpayConfig,
   verifyCheckoutSignature,
 } from './razorpayClient.js';
 import { getPaymentOptions } from '../utils/paymentOptions.js';
-import { emitPaymentCaptured, emitTableStatusUpdated } from '../socket/socketEvents.js';
+import { emitPaymentCaptured, emitTableSessionUpdated, emitTableStatusUpdated } from '../socket/socketEvents.js';
+import { findOpenSession, lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
-// A checkout started this recently for the same orders and amount is reused, not duplicated
 const REUSE_WINDOW_MS = 30 * 60 * 1000;
 
 function billError(message, statusCode) {
@@ -23,7 +20,7 @@ function billError(message, statusCode) {
 function checkoutPayload({ keyId, billPayment, cafe }) {
   return {
     keyId,
-    billPaymentId: billPayment._id.toString(),
+    billPaymentId: String(billPayment.id || billPayment._id),
     razorpayOrderId: billPayment.providerOrderId,
     amount: billPayment.amountPaise,
     currency: billPayment.currency,
@@ -34,38 +31,52 @@ function checkoutPayload({ keyId, billPayment, cafe }) {
 }
 
 const sameIds = (a, b) =>
-  a.length === b.length && a.map(String).sort().join() === b.map(String).sort().join();
+  (a || []).length === (b || []).length &&
+  (a || []).map(String).sort().join() === (b || []).map(String).sort().join();
 
-/**
- * POST /api/public/:cafeSlug/bill/payment
- * Starts one Razorpay checkout for everything the table still owes.
- */
-export async function startTableBillPayment({ cafe, table, razorpayGateway = null, razorpayConfig = {} }) {
+export async function startTableBillPayment({
+  cafe,
+  table,
+  billingParty = null,
+  razorpayGateway = null,
+  razorpayConfig = {},
+}) {
   if (!getPaymentOptions(cafe).onlineAllowed) {
     throw billError('This cafe takes payment at the counter only.', 409);
   }
   if (getPaymentOptions(cafe).upi) {
     throw billError('This cafe now takes UPI payments directly. Please pay by UPI below.', 409);
   }
-  const orders = await findOpenBillOrders({ cafe, table });
+  const orders = await findOpenBillOrders({
+    cafe,
+    table,
+    billingPartyId: billingParty?.id || null,
+  });
   const amountPaise = orders.reduce((sum, order) => sum + (order.totalPaise || 0), 0);
   if (orders.length === 0 || amountPaise <= 0) {
-    throw billError('There is nothing left to pay on this table.', 409);
+    throw billError('There is nothing left to pay on this bill.', 409);
   }
 
   const config = resolveRazorpayConfig(razorpayConfig);
   if (!config.keyId) {
     throw billError('Online payment is not set up for this cafe yet.', 503);
   }
-  const orderIds = orders.map((order) => order._id);
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+  const partyId = billingParty?.id ? String(billingParty.id) : null;
+  const orderIds = orders.map((order) => String(order.id || order._id));
 
-  const recent = await BillPayment.findOne({
-    cafeId: cafe._id,
-    tableId: table._id,
-    status: 'created',
-    amountPaise,
-    createdAt: { $gte: new Date(Date.now() - REUSE_WINDOW_MS) },
-  }).sort({ createdAt: -1 });
+  const recent = await prisma.billPayment.findFirst({
+    where: {
+      cafeId,
+      tableId,
+      billingPartyId: partyId,
+      status: 'created',
+      amountPaise,
+      createdAt: { gte: new Date(Date.now() - REUSE_WINDOW_MS) },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
   if (recent && recent.providerOrderId && sameIds(recent.orderIds, orderIds)) {
     return checkoutPayload({ keyId: config.keyId, billPayment: recent, cafe });
   }
@@ -77,72 +88,100 @@ export async function startTableBillPayment({ cafe, table, razorpayGateway = nul
       amount: amountPaise,
       currency: config.currency,
       receipt: `bill_${String(table.number).slice(0, 10)}_${Date.now().toString(36)}`,
-      notes: { cafeId: String(cafe._id), tableNumber: String(table.number), kind: 'table_bill' },
+      notes: {
+        cafeId,
+        tableNumber: String(table.number),
+        ...(partyId ? { billingPartyId: partyId } : {}),
+        kind: 'table_bill',
+      },
     });
   } catch (err) {
     console.error('[bill] Razorpay order failed:', err?.error?.description || err?.message);
     throw billError('Could not start the online payment. Please try again.', 502);
   }
 
-  const billPayment = await BillPayment.create({
-    cafeId: cafe._id,
-    tableId: table._id,
-    tableNumber: table.number,
-    tableSessionId: orders[0]?.tableSessionId || null,
-    orderIds,
-    orderNumbers: orders.map((order) => order.orderNumber),
-    amountPaise,
-    currency: config.currency,
-    providerOrderId: gatewayOrder.id,
+  const billPayment = await prisma.billPayment.create({
+    data: {
+      cafeId,
+      tableId,
+      tableNumber: table.number,
+      tableSessionId: orders[0]?.tableSessionId || null,
+      billingPartyId: partyId,
+      orderIds,
+      orderNumbers: orders.map((order) => order.orderNumber),
+      amountPaise,
+      currency: config.currency,
+      providerOrderId: gatewayOrder.id,
+    },
   });
   return checkoutPayload({ keyId: config.keyId, billPayment, cafe });
 }
 
-/**
- * Marks the bill's orders paid once Razorpay has captured the money. Safe to call more than
- * once (browser, webhook and refresh can all report the same payment).
- * Orders settled another way in the meantime are refunded from this payment.
- */
 export async function applyBillCapture({ billPaymentId, gatewayPayment, razorpayGateway, razorpayConfig }) {
-  const session = await mongoose.startSession();
-  let outcome = null;
-  try {
-    await session.withTransaction(async () => {
-      outcome = null;
-      const billPayment = await BillPayment.findById(billPaymentId).session(session);
-      if (!billPayment || billPayment.status === 'captured') return;
+  const id = String(billPaymentId);
+  const outcome = await withTransaction(async (tx) => {
+    const found = await tx.billPayment.findUnique({ where: { id } });
+    if (!found || found.status === 'captured') return null;
 
-      const now = new Date();
-      billPayment.status = 'captured';
-      billPayment.providerPaymentId = gatewayPayment.id;
-      billPayment.method = gatewayPayment.method || '';
-      billPayment.capturedAt = now;
+    const orderIds = Array.isArray(found.orderIds) ? found.orderIds.map(String) : [];
+    // An order can have moved to another bill after this payment was started
+    const orderParties = orderIds.length
+      ? await tx.order.findMany({ where: { id: { in: orderIds } }, select: { billingPartyId: true } })
+      : [];
+    const partyIds = [
+      ...new Set([found.billingPartyId, ...orderParties.map((o) => o.billingPartyId)].filter(Boolean)),
+    ];
+    await lockBillingParties(partyIds, tx);
+    // Checked again: the browser and the webhook can report the same payment together
+    const billPayment = await tx.billPayment.findUnique({ where: { id } });
+    if (!billPayment || billPayment.status === 'captured') return null;
 
-      const orders = await Order.find({ _id: { $in: billPayment.orderIds } }).session(session);
-      const paid = [];
-      let overpaidPaise = 0;
-      for (const order of orders) {
-        const stillOwed =
-          order.paymentMethod === 'pay_at_counter' &&
-          order.paymentStatus === 'Pending' &&
-          !['cancelled', 'rejected'].includes(order.status);
-        if (!stillOwed) {
-          overpaidPaise += order.totalPaise || 0;
-          continue;
-        }
-        order.paymentStatus = 'Paid';
-        order.paidAt = now;
-        order.billPaymentId = billPayment._id;
-        await order.save({ session });
-        paid.push(order);
+    const now = new Date();
+    const orders = orderIds.length
+      ? await tx.order.findMany({ where: { id: { in: orderIds } } })
+      : [];
+
+    const paid = [];
+    let overpaidPaise = 0;
+    for (const order of orders) {
+      const stillOwed =
+        order.paymentMethod === 'pay_at_counter' &&
+        order.paymentStatus === 'Pending' &&
+        !['cancelled', 'rejected'].includes(order.status);
+      if (!stillOwed) {
+        overpaidPaise += order.totalPaise || 0;
+        continue;
       }
-      billPayment.refundedAmountPaise = Math.min(overpaidPaise, billPayment.amountPaise);
-      await billPayment.save({ session });
-      outcome = { billPayment, paid };
+      const updatedOrder = await tx.order.update({
+        where: { id: order.id },
+        data: {
+          paymentStatus: 'Paid',
+          paidAt: now,
+          billPaymentId: billPayment.id,
+        },
+      });
+      paid.push(updatedOrder);
+    }
+
+    const updatedBillPayment = await tx.billPayment.update({
+      where: { id: billPayment.id },
+      data: {
+        status: 'captured',
+        providerPaymentId: gatewayPayment.id,
+        method: gatewayPayment.method || '',
+        capturedAt: now,
+        refundedAmountPaise: Math.min(overpaidPaise, billPayment.amountPaise),
+      },
     });
-  } finally {
-    await session.endSession();
-  }
+
+    for (const pid of partyIds) {
+      await syncBillingPartyPaymentState(pid, tx, { settledAsBill: pid === billPayment.billingPartyId });
+    }
+    await releaseTableForPaidOrders(paid, tx);
+
+    return { billPayment: updatedBillPayment, paid };
+  });
+
   if (!outcome) return { alreadyApplied: true };
 
   const { billPayment, paid } = outcome;
@@ -153,8 +192,12 @@ export async function applyBillCapture({ billPaymentId, gatewayPayment, razorpay
       payment: { amountPaise: order.totalPaise, currency: billPayment.currency, capturedAt: billPayment.capturedAt },
     });
   }
-  const table = await Table.findById(billPayment.tableId);
-  if (table) emitTableStatusUpdated({ cafeId: table.cafeId, table });
+  const table = await prisma.table.findUnique({ where: { id: billPayment.tableId } });
+  if (table) {
+    emitTableStatusUpdated({ cafeId: table.cafeId, table });
+    const session = await findOpenSession({ cafeId: table.cafeId, tableId: table.id });
+    if (session) emitTableSessionUpdated({ cafeId: table.cafeId, tableId: table.id, session });
+  }
 
   if (billPayment.refundedAmountPaise > 0) {
     try {
@@ -163,11 +206,17 @@ export async function applyBillCapture({ billPaymentId, gatewayPayment, razorpay
         amount: billPayment.refundedAmountPaise,
         notes: { reason: 'Part of the table bill was already paid' },
       });
-      await BillPayment.updateOne({ _id: billPayment._id }, { $set: { providerRefundId: refund?.id || null } });
+      await prisma.billPayment.update({
+        where: { id: billPayment.id },
+        data: { providerRefundId: refund?.id || null },
+      });
     } catch (err) {
       const message = err?.error?.description || err?.message || 'Refund failed';
-      console.error(`[bill] Refund for bill payment ${billPayment._id} failed:`, message);
-      await BillPayment.updateOne({ _id: billPayment._id }, { $set: { refundError: message } });
+      console.error(`[bill] Refund for bill payment ${billPayment.id} failed:`, message);
+      await prisma.billPayment.update({
+        where: { id: billPayment.id },
+        data: { refundError: message },
+      });
     }
   }
   return { alreadyApplied: false, paidOrderNumbers: paid.map((o) => o.orderNumber) };
@@ -189,10 +238,6 @@ async function captureIfNeeded(gateway, gatewayPayment, billPayment) {
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/bill/payment/verify
- * Checks the browser's Razorpay result with Razorpay itself before marking anything paid.
- */
 export async function verifyTableBillPayment({
   cafe,
   table,
@@ -207,10 +252,13 @@ export async function verifyTableBillPayment({
     throw billError('razorpay_order_id, razorpay_payment_id and razorpay_signature are required.', 400);
   }
 
-  const billPayment = await BillPayment.findOne({
-    cafeId: cafe._id,
-    tableId: table._id,
-    providerOrderId: razorpayOrderId,
+  const billPayment = await prisma.billPayment.findFirst({
+    where: {
+      cafeId: String(cafe.id || cafe._id),
+      tableId: String(table.id || table._id),
+      // Not limited to the guest's current bill: they may have switched while paying
+      providerOrderId: razorpayOrderId,
+    },
   });
   if (!billPayment) throw billError('This bill payment was not found.', 404);
 
@@ -240,7 +288,7 @@ export async function verifyTableBillPayment({
   }
 
   const result = await applyBillCapture({
-    billPaymentId: billPayment._id,
+    billPaymentId: billPayment.id,
     gatewayPayment,
     razorpayGateway,
     razorpayConfig,
@@ -248,17 +296,23 @@ export async function verifyTableBillPayment({
   return { verified: true, amountPaise: billPayment.amountPaise, ...result };
 }
 
-/**
- * Picks up a bill payment the browser never reported (closed tab, lost signal).
- * Returns true when something was newly marked paid.
- */
-export async function refreshTableBillPayments({ cafe, table, razorpayGateway = null, razorpayConfig = {} }) {
-  const pending = await BillPayment.find({
-    cafeId: cafe._id,
-    tableId: table._id,
-    status: 'created',
-    createdAt: { $gte: new Date(Date.now() - 12 * 60 * 60 * 1000) },
-  }).limit(5);
+export async function refreshTableBillPayments({
+  cafe,
+  table,
+  billingParty = null,
+  razorpayGateway = null,
+  razorpayConfig = {},
+}) {
+  const pending = await prisma.billPayment.findMany({
+    where: {
+      cafeId: String(cafe.id || cafe._id),
+      tableId: String(table.id || table._id),
+      billingPartyId: billingParty?.id ? String(billingParty.id) : null,
+      status: 'created',
+      createdAt: { gte: new Date(Date.now() - 12 * 60 * 60 * 1000) },
+    },
+    take: 5,
+  });
   if (pending.length === 0) return false;
 
   let gateway;
@@ -280,7 +334,7 @@ export async function refreshTableBillPayments({ cafe, table, razorpayGateway = 
       const gatewayPayment = await captureIfNeeded(gateway, candidate, billPayment);
       if (gatewayPayment.status === 'captured') {
         const result = await applyBillCapture({
-          billPaymentId: billPayment._id,
+          billPaymentId: billPayment.id,
           gatewayPayment,
           razorpayGateway,
           razorpayConfig,
@@ -293,13 +347,12 @@ export async function refreshTableBillPayments({ cafe, table, razorpayGateway = 
   return changed;
 }
 
-/** Webhook path: returns null when the Razorpay order is not a table bill. */
 export async function handleBillWebhook({ providerOrderId, paymentEntity, razorpayGateway, razorpayConfig }) {
-  const billPayment = await BillPayment.findOne({ providerOrderId });
+  const billPayment = await prisma.billPayment.findFirst({ where: { providerOrderId } });
   if (!billPayment) return null;
   if (paymentEntity?.status === 'captured' && Number(paymentEntity.amount) === billPayment.amountPaise) {
     await applyBillCapture({
-      billPaymentId: billPayment._id,
+      billPaymentId: billPayment.id,
       gatewayPayment: paymentEntity,
       razorpayGateway,
       razorpayConfig,

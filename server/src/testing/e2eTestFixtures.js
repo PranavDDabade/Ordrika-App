@@ -1,17 +1,9 @@
-import mongoose from 'mongoose';
-import { Cafe } from '../models/Cafe.js';
-import { User } from '../models/User.js';
-import { Category } from '../models/Category.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { Table } from '../models/Table.js';
-import { Order } from '../models/Order.js';
-import { Payment } from '../models/Payment.js';
-import { AssistanceRequest } from '../models/AssistanceRequest.js';
-import { SubscriptionPlan } from '../models/SubscriptionPlan.js';
-import { Subscription } from '../models/Subscription.js';
-import { Invoice } from '../models/Invoice.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
-import { Counter } from '../models/Counter.js';
+import crypto from 'node:crypto';
+import { prisma } from '../config/db.js';
+import { hashPassword } from '../models/User.js';
+import { hashQrToken } from '../models/Table.js';
+import { encryptQrToken } from '../utils/tokenCrypto.js';
+import { extractPostgresDbName } from './testEnvGuard.js';
 
 export const E2E_FIXTURE_SPEC = Object.freeze({
   planSlugs: ['e2e-starter', 'e2e-pro'],
@@ -176,24 +168,23 @@ export const E2E_FIXTURE_SPEC = Object.freeze({
   ],
 });
 
-/**
- * Seeds isolated E2E test fixtures into the currently connected test MongoDB database.
- * Caller must enforce testEnvGuard prior to connecting.
- */
+function assertIsolatedDbName() {
+  const dbName = extractPostgresDbName(process.env.DATABASE_URL) || String(process.env.TEST_DB_NAME || '');
+  if (!dbName.toLowerCase().includes('test') || dbName.toLowerCase() === 'test') {
+    throw new Error(`Refusing to operate on non-isolated DB "${dbName}".`);
+  }
+  return dbName;
+}
+
 export async function seedE2EFixtures({ password } = {}) {
   const fixturePassword = String(password || process.env.E2E_FIXTURE_PASSWORD || '').trim();
   if (!fixturePassword || fixturePassword.length < 8) {
     throw new Error('E2E_FIXTURE_PASSWORD (min 8 chars) is required to seed isolated E2E fixtures.');
   }
 
-  const dbName = mongoose.connection?.name || '';
-  if (!dbName.toLowerCase().includes('test') || dbName.toLowerCase() === 'test') {
-    throw new Error(`Refusing to seed E2E fixtures into non-isolated DB "${dbName}".`);
-  }
+  const dbName = assertIsolatedDbName();
+  const passwordHash = await hashPassword(fixturePassword);
 
-  const passwordHash = await User.hashPassword(fixturePassword);
-
-  // 1. Plans
   const planSpecs = [
     {
       name: 'E2E Starter',
@@ -219,158 +210,184 @@ export async function seedE2EFixtures({ password } = {}) {
 
   const plansBySlug = {};
   for (const spec of planSpecs) {
-    plansBySlug[spec.slug] = await SubscriptionPlan.findOneAndUpdate(
-      { slug: spec.slug },
-      { $set: spec },
-      { new: true, upsert: true, runValidators: true }
-    );
+    plansBySlug[spec.slug] = await prisma.subscriptionPlan.upsert({
+      where: { slug: spec.slug },
+      create: spec,
+      update: spec,
+    });
   }
 
-  // 2. Platform users
   const platformUsers = [];
   for (const spec of E2E_FIXTURE_SPEC.platformUsers) {
-    const userDoc = await User.findOneAndUpdate(
-      { email: spec.email, cafeId: null },
-      {
-        $set: {
-          name: spec.name,
-          role: spec.role,
-          status: 'Active',
-          passwordHash,
-          activeSessions: [],
-        },
-      },
-      { new: true, upsert: true, runValidators: true }
-    );
-    platformUsers.push({ id: userDoc._id.toString(), email: userDoc.email, role: userDoc.role });
+    const existing = await prisma.user.findFirst({ where: { email: spec.email, cafeId: null } });
+    const userDoc = existing
+      ? await prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            name: spec.name,
+            role: spec.role,
+            status: 'Active',
+            passwordHash,
+            activeSessions: [],
+          },
+        })
+      : await prisma.user.create({
+          data: {
+            email: spec.email,
+            name: spec.name,
+            role: spec.role,
+            cafeId: null,
+            status: 'Active',
+            passwordHash,
+            activeSessions: [],
+          },
+        });
+    platformUsers.push({ id: userDoc.id, email: userDoc.email, role: userDoc.role });
   }
 
-  // 3. Two independent cafes + staff + categories + items + tables + subscriptions + invoices
   const cafesSummary = [];
   for (const cafeSpec of E2E_FIXTURE_SPEC.cafes) {
-    const cafeDoc = await Cafe.findOneAndUpdate(
-      { slug: cafeSpec.slug },
-      {
-        $set: {
-          name: cafeSpec.name,
-          slug: cafeSpec.slug,
-          publicUrl: `${cafeSpec.slug}.cafeflow.test`,
-          contactEmail: cafeSpec.contactEmail,
-          location: cafeSpec.location,
-          address: cafeSpec.address,
-          timezone: cafeSpec.timezone,
-          taxRateBps: cafeSpec.taxRateBps,
-          status: 'Active',
-          suspensionReason: '',
-          suspendedAt: null,
-          businessHours: cafeSpec.businessHours,
-          preferences: {
-            acceptNewOrders: true,
-            tableService: true,
-            guestCheckout: true,
-            requireCustomerDetails: false,
-            kitchenAutoAccept: false,
-            soundAlerts: true,
-            dailySummary: true,
-          },
-          wifiName: `${cafeSpec.slug}-guest`,
-          openUntilLabel: 'Open until 9 pm',
-          seasonalPromo: {
-            title: 'Morning test special',
-            subtitle: 'Freshly brewed for E2E verification',
-          },
-        },
+    const cafeData = {
+      name: cafeSpec.name,
+      slug: cafeSpec.slug,
+      publicUrl: `${cafeSpec.slug}.cafeflow.test`,
+      contactEmail: cafeSpec.contactEmail,
+      location: cafeSpec.location,
+      address: cafeSpec.address,
+      timezone: cafeSpec.timezone,
+      taxRateBps: cafeSpec.taxRateBps,
+      status: 'Active',
+      suspensionReason: '',
+      suspendedAt: null,
+      businessHours: cafeSpec.businessHours,
+      preferences: {
+        acceptNewOrders: true,
+        acceptOrdersOutsideHours: true,
+        tableService: true,
+        guestCheckout: true,
+        requireCustomerDetails: false,
+        payBeforeCooking: false,
+        paymentMethods: 'both',
+        kitchenAutoAccept: false,
+        soundAlerts: true,
+        dailySummary: true,
       },
-      { new: true, upsert: true, runValidators: true }
-    );
+      wifiName: `${cafeSpec.slug}-guest`,
+      openUntilLabel: 'Open until 9 pm',
+      seasonalPromo: {
+        title: 'Morning test special',
+        subtitle: 'Freshly brewed for E2E verification',
+      },
+    };
+
+    let cafeDoc = await prisma.cafe.upsert({
+      where: { slug: cafeSpec.slug },
+      create: cafeData,
+      update: cafeData,
+    });
 
     const plan = plansBySlug[cafeSpec.planSlug];
     const startDate = new Date();
     const renewalDate = new Date(startDate.getTime() + 30 * 24 * 60 * 60 * 1000);
 
-    const subDoc = await Subscription.findOneAndUpdate(
-      { cafeId: cafeDoc._id },
-      {
-        $set: {
-          cafeId: cafeDoc._id,
-          planId: plan._id,
-          status: 'Active',
-          startDate,
-          renewalDate,
-          billingDetails: { contactEmail: cafeSpec.contactEmail },
-        },
+    const subDoc = await prisma.subscription.upsert({
+      where: { cafeId: cafeDoc.id },
+      create: {
+        cafeId: cafeDoc.id,
+        planId: plan.id,
+        status: 'Active',
+        startDate,
+        renewalDate,
+        billingDetails: { contactEmail: cafeSpec.contactEmail, cardLast4: '', brand: '', autoRetry: true },
       },
-      { new: true, upsert: true, runValidators: true }
-    );
+      update: {
+        planId: plan.id,
+        status: 'Active',
+        startDate,
+        renewalDate,
+        billingDetails: { contactEmail: cafeSpec.contactEmail, cardLast4: '', brand: '', autoRetry: true },
+      },
+    });
 
-    cafeDoc.subscriptionId = subDoc._id;
-    await cafeDoc.save();
+    cafeDoc = await prisma.cafe.update({
+      where: { id: cafeDoc.id },
+      data: { subscriptionId: subDoc.id },
+    });
 
     const invoiceNum = `INV-E2E-${cafeSpec.slug.toUpperCase().replace(/[^A-Z0-9]/g, '')}`;
-    await Invoice.findOneAndUpdate(
-      { invoiceNumber: invoiceNum },
-      {
-        $set: {
-          invoiceNumber: invoiceNum,
-          cafeId: cafeDoc._id,
-          subscriptionId: subDoc._id,
-          planNameSnapshot: plan.name,
-          amountPaise: plan.monthlyPricePaise,
-          status: 'Paid',
-          issuedAt: startDate,
-        },
+    await prisma.invoice.upsert({
+      where: { invoiceNumber: invoiceNum },
+      create: {
+        invoiceNumber: invoiceNum,
+        cafeId: cafeDoc.id,
+        subscriptionId: subDoc.id,
+        planNameSnapshot: plan.name,
+        amountPaise: plan.monthlyPricePaise,
+        status: 'Paid',
+        issuedAt: startDate,
       },
-      { new: true, upsert: true, runValidators: true }
-    );
+      update: {
+        cafeId: cafeDoc.id,
+        subscriptionId: subDoc.id,
+        planNameSnapshot: plan.name,
+        amountPaise: plan.monthlyPricePaise,
+        status: 'Paid',
+        issuedAt: startDate,
+      },
+    });
 
-    // Staff
     const staffByRole = {};
     const staffSummary = [];
     for (const sSpec of cafeSpec.staff) {
-      const sDoc = await User.findOneAndUpdate(
-        { email: sSpec.email, cafeId: cafeDoc._id },
-        {
-          $set: {
-            name: sSpec.name,
-            role: sSpec.role,
-            status: sSpec.status,
-            passwordHash,
-            activeSessions: [],
-          },
+      const sDoc = await prisma.user.upsert({
+        where: { email_cafeId: { email: sSpec.email, cafeId: cafeDoc.id } },
+        create: {
+          email: sSpec.email,
+          cafeId: cafeDoc.id,
+          name: sSpec.name,
+          role: sSpec.role,
+          status: sSpec.status,
+          passwordHash,
+          activeSessions: [],
         },
-        { new: true, upsert: true, runValidators: true }
-      );
+        update: {
+          name: sSpec.name,
+          role: sSpec.role,
+          status: sSpec.status,
+          passwordHash,
+          activeSessions: [],
+        },
+      });
       staffByRole[sSpec.role] = sDoc;
-      staffSummary.push({ id: sDoc._id.toString(), email: sDoc.email, role: sDoc.role });
+      staffSummary.push({ id: sDoc.id, email: sDoc.email, role: sDoc.role });
     }
 
-    // Categories
     const categoriesBySlug = {};
     for (const cSpec of cafeSpec.categories) {
-      categoriesBySlug[cSpec.slug] = await Category.findOneAndUpdate(
-        { cafeId: cafeDoc._id, slug: cSpec.slug },
-        { $set: { ...cSpec, cafeId: cafeDoc._id } },
-        { new: true, upsert: true, runValidators: true }
-      );
+      categoriesBySlug[cSpec.slug] = await prisma.category.upsert({
+        where: { cafeId_slug: { cafeId: cafeDoc.id, slug: cSpec.slug } },
+        create: { ...cSpec, cafeId: cafeDoc.id },
+        update: cSpec,
+      });
     }
 
-    // Menu items
     const itemsSummary = [];
     for (const mSpec of cafeSpec.menuItems) {
       const { categorySlug, ...rest } = mSpec;
-      const mDoc = await MenuItem.findOneAndUpdate(
-        { cafeId: cafeDoc._id, slug: mSpec.slug },
-        {
-          $set: {
-            ...rest,
-            cafeId: cafeDoc._id,
-            categoryId: categoriesBySlug[categorySlug]._id,
-          },
+      const mDoc = await prisma.menuItem.upsert({
+        where: { cafeId_slug: { cafeId: cafeDoc.id, slug: mSpec.slug } },
+        create: {
+          ...rest,
+          cafeId: cafeDoc.id,
+          categoryId: categoriesBySlug[categorySlug].id,
         },
-        { new: true, upsert: true, runValidators: true }
-      );
+        update: {
+          ...rest,
+          categoryId: categoriesBySlug[categorySlug].id,
+        },
+      });
       itemsSummary.push({
-        id: mDoc._id.toString(),
+        id: mDoc.id,
         slug: mDoc.slug,
         name: mDoc.name,
         pricePaise: mDoc.pricePaise,
@@ -379,37 +396,44 @@ export async function seedE2EFixtures({ password } = {}) {
       });
     }
 
-    // Tables & QR hashes
     const tablesSummary = [];
     for (const tSpec of cafeSpec.tables) {
-      const qrTokenHash = Table.hashQrToken(tSpec.qrToken);
-      const tDoc = await Table.findOneAndUpdate(
-        { cafeId: cafeDoc._id, number: tSpec.number },
-        {
-          $set: {
-            cafeId: cafeDoc._id,
-            number: tSpec.number,
-            seats: tSpec.seats,
-            area: tSpec.area,
-            status: 'Available',
-            activeOrderId: null,
-            assignedWaiterId: staffByRole.waiter?._id || null,
-            qrTokenHash,
-            qrConfig: {
-              destinationPath: `/customer/welcome?cafe=${cafeSpec.slug}&table=${tSpec.number}`,
-              printFormat: 'Table tent · A6',
-              brandColor: '#173F35',
-              version: 1,
-              scansToday: 0,
-              lastGeneratedAt: new Date(),
-              revokedAt: null,
-            },
+      const qrTokenHash = hashQrToken(tSpec.qrToken);
+      const tableId = crypto.randomUUID();
+      const tDoc = await prisma.table.upsert({
+        where: { cafeId_number: { cafeId: cafeDoc.id, number: tSpec.number } },
+        create: {
+          id: tableId,
+          cafeId: cafeDoc.id,
+          number: tSpec.number,
+          seats: tSpec.seats,
+          area: tSpec.area,
+          status: 'Available',
+          activeOrderId: null,
+          assignedWaiterId: staffByRole.waiter?.id || null,
+          qrTokenHash,
+          qrTokenEncrypted: encryptQrToken(tSpec.qrToken, { cafeId: cafeDoc.id, tableId }),
+          qrConfig: {
+            destinationPath: `/customer/welcome?cafe=${cafeSpec.slug}&table=${tSpec.number}`,
+            printFormat: 'Table tent · A6',
+            brandColor: '#173F35',
+            version: 1,
+            scansToday: 0,
+            lastGeneratedAt: new Date().toISOString(),
+            revokedAt: null,
           },
         },
-        { new: true, upsert: true, runValidators: true }
-      );
+        update: {
+          seats: tSpec.seats,
+          area: tSpec.area,
+          status: 'Available',
+          activeOrderId: null,
+          assignedWaiterId: staffByRole.waiter?.id || null,
+          qrTokenHash,
+        },
+      });
       tablesSummary.push({
-        id: tDoc._id.toString(),
+        id: tDoc.id,
         number: tDoc.number,
         area: tDoc.area,
         qrToken: tSpec.qrToken,
@@ -417,15 +441,14 @@ export async function seedE2EFixtures({ password } = {}) {
       });
     }
 
-    // Ensure clean Counter floor starting at 2000 for isolated E2E orders
-    await Counter.findOneAndUpdate(
-      { cafeId: cafeDoc._id, name: 'orderNumber' },
-      { $setOnInsert: { seq: 2000 } },
-      { upsert: true }
-    );
+    await prisma.counter.upsert({
+      where: { cafeId_name: { cafeId: cafeDoc.id, name: 'orderNumber' } },
+      create: { cafeId: cafeDoc.id, name: 'orderNumber', seq: 2000 },
+      update: {},
+    });
 
     cafesSummary.push({
-      id: cafeDoc._id.toString(),
+      id: cafeDoc.id,
       slug: cafeDoc.slug,
       name: cafeDoc.name,
       taxRateBps: cafeDoc.taxRateBps,
@@ -454,59 +477,70 @@ export async function seedE2EFixtures({ password } = {}) {
   };
 }
 
-/**
- * Deletes ONLY records belonging to the isolated E2E fixture cafes, platform emails, and plans.
- * Never drops the database or removes unrelated records.
- */
 export async function cleanupE2EFixtures() {
-  const dbName = mongoose.connection?.name || '';
-  if (!dbName.toLowerCase().includes('test') || dbName.toLowerCase() === 'test') {
-    throw new Error(`Refusing cleanup on non-isolated database "${dbName}".`);
-  }
+  const dbName = assertIsolatedDbName();
 
-  const e2eCafes = await Cafe.find({ slug: { $in: E2E_FIXTURE_SPEC.cafeSlugs } }).select('_id');
-  const cafeIds = e2eCafes.map((c) => c._id);
+  const e2eCafes = await prisma.cafe.findMany({
+    where: { slug: { in: E2E_FIXTURE_SPEC.cafeSlugs } },
+    select: { id: true },
+  });
+  const cafeIds = e2eCafes.map((c) => c.id);
 
   const e2eEmails = [
     ...E2E_FIXTURE_SPEC.platformUsers.map((u) => u.email),
     ...E2E_FIXTURE_SPEC.cafes.flatMap((c) => c.staff.map((s) => s.email)),
   ];
-  const e2eUsers = await User.find({
-    $or: [{ email: { $in: e2eEmails } }, ...(cafeIds.length ? [{ cafeId: { $in: cafeIds } }] : [])],
-  }).select('_id');
-  const userIds = e2eUsers.map((u) => u._id);
+  const e2eUsers = await prisma.user.findMany({
+    where: {
+      OR: [
+        { email: { in: e2eEmails } },
+        ...(cafeIds.length ? [{ cafeId: { in: cafeIds } }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+  const userIds = e2eUsers.map((u) => u.id);
 
   const counts = {};
   if (cafeIds.length > 0) {
-    counts.orders = (await Order.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.payments = (await Payment.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.assistance = (await AssistanceRequest.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.tables = (await Table.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.menuItems = (await MenuItem.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.categories = (await Category.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.invoices = (await Invoice.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.subscriptions = (await Subscription.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.counters = (await Counter.deleteMany({ cafeId: { $in: cafeIds } })).deletedCount;
-    counts.cafes = (await Cafe.deleteMany({ _id: { $in: cafeIds } })).deletedCount;
+    counts.orders = (await prisma.order.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.payments = (await prisma.payment.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.assistance = (
+      await prisma.assistanceRequest.deleteMany({ where: { cafeId: { in: cafeIds } } })
+    ).count;
+    counts.tables = (await prisma.table.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.menuItems = (await prisma.menuItem.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.categories = (await prisma.category.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.invoices = (await prisma.invoice.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.subscriptions = (
+      await prisma.subscription.deleteMany({ where: { cafeId: { in: cafeIds } } })
+    ).count;
+    counts.counters = (await prisma.counter.deleteMany({ where: { cafeId: { in: cafeIds } } })).count;
+    counts.cafes = (await prisma.cafe.deleteMany({ where: { id: { in: cafeIds } } })).count;
   }
 
-  const securityFilter = {
-    $or: [
-      ...(cafeIds.length ? [{ cafeId: { $in: cafeIds } }] : []),
-      ...(userIds.length ? [{ userId: { $in: userIds } }] : []),
-    ],
-  };
-  if (securityFilter.$or.length > 0) {
-    counts.securityEvents = (await SecurityEvent.deleteMany(securityFilter)).deletedCount;
+  if (cafeIds.length || userIds.length) {
+    counts.securityEvents = (
+      await prisma.securityEvent.deleteMany({
+        where: {
+          OR: [
+            ...(cafeIds.length ? [{ cafeId: { in: cafeIds } }] : []),
+            ...(userIds.length ? [{ userId: { in: userIds } }] : []),
+          ],
+        },
+      })
+    ).count;
   }
 
   if (userIds.length > 0) {
-    counts.users = (await User.deleteMany({ _id: { $in: userIds } })).deletedCount;
+    counts.users = (await prisma.user.deleteMany({ where: { id: { in: userIds } } })).count;
   }
 
   counts.plans = (
-    await SubscriptionPlan.deleteMany({ slug: { $in: E2E_FIXTURE_SPEC.planSlugs } })
-  ).deletedCount;
+    await prisma.subscriptionPlan.deleteMany({
+      where: { slug: { in: E2E_FIXTURE_SPEC.planSlugs } },
+    })
+  ).count;
 
   return { databaseName: dbName, deletedCounts: counts };
 }

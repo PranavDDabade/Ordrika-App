@@ -2,7 +2,7 @@ import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
-import mongoose from 'mongoose';
+import { isDbConnected, prisma } from './config/db.js';
 import authRoutes from './routes/authRoutes.js';
 import { createPublicRoutes } from './routes/publicRoutes.js';
 import { createRazorpayWebhookRoutes } from './routes/razorpayWebhookRoutes.js';
@@ -44,6 +44,7 @@ export function createApp({
         return callback(corsError);
       },
       credentials: true,
+      exposedHeaders: ['Content-Disposition'],
     })
   );
 
@@ -52,14 +53,14 @@ export function createApp({
 
   app.use(express.json({ limit: '1mb' }));
 
-  app.get('/api/health', (_req, res) => {
-    const readyStates = {
-      0: 'disconnected',
-      1: 'connected',
-      2: 'connecting',
-      3: 'disconnecting',
-    };
-    const dbState = readyStates[mongoose.connection.readyState] || 'unknown';
+  app.get('/api/health', async (_req, res) => {
+    let dbState = isDbConnected() ? 'connected' : 'disconnected';
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      dbState = 'connected';
+    } catch {
+      dbState = 'disconnected';
+    }
     res.status(200).json({
       ok: true,
       service: 'cafeflow-server',

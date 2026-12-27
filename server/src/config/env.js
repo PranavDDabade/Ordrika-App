@@ -18,15 +18,15 @@ export function validateEnv() {
     throw new Error(`Invalid PORT "${rawPort}". Must be an integer between 1 and 65535.`);
   }
 
-  const mongodbUri = (process.env.MONGODB_URI || '').trim();
-  if (!mongodbUri) {
+  const databaseUrl = (process.env.DATABASE_URL || '').trim();
+  if (!databaseUrl) {
     throw new Error(
-      'Missing required environment variable MONGODB_URI. Copy server/.env.example to server/.env and configure MONGODB_URI.'
+      'Missing required environment variable DATABASE_URL. Copy server/.env.example to server/.env and configure DATABASE_URL.'
     );
   }
-  if (!mongodbUri.startsWith('mongodb://') && !mongodbUri.startsWith('mongodb+srv://')) {
+  if (!databaseUrl.startsWith('postgresql://') && !databaseUrl.startsWith('postgres://')) {
     throw new Error(
-      'Invalid MONGODB_URI format. Expected a mongodb:// or mongodb+srv:// connection string.'
+      'Invalid DATABASE_URL format. Expected a postgresql:// or postgres:// connection string.'
     );
   }
 
@@ -116,7 +116,7 @@ export function validateEnv() {
   return {
     nodeEnv,
     port,
-    mongodbUri,
+    databaseUrl,
     corsOrigins,
     jwtSecret,
     jwtExpiresIn,

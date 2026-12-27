@@ -2,18 +2,14 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
+import ExcelJS from 'exceljs';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
 import { Table } from '../src/models/Table.js';
 import { Order } from '../src/models/Order.js';
-import { Payment } from '../src/models/Payment.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { getAdminDashboard } from '../src/services/adminService.js';
 import { STAFF_VISIBLE_PAYMENT_FILTER } from '../src/services/orderService.js';
 
@@ -88,151 +84,183 @@ async function insertOrder({
   timestampsByStatus = {},
 }) {
   const { tokenHash } = Order.generateTrackingTokenPair();
-  return Order.create({
-    cafeId: cafe._id,
-    orderNumber,
-    tableId: table._id,
-    tableNumber: table.number,
-    customerDetails: { name: 'Guest', email: 'guest@example.com' },
-    items: [
-      {
-        menuItemId: menuItem._id,
-        nameSnapshot: menuItem.name,
-        unitPricePaise: menuItem.pricePaise,
-        quantity: 2,
-        selectedAddOns: [],
-        specialInstructions: '',
-        lineTotalPaise: totalPaise,
-      },
-    ],
-    subtotalPaise: totalPaise,
-    taxPaise: 0,
-    totalPaise,
-    paymentMethod,
-    paymentStatus,
-    status,
-    timestampsByStatus: { receivedAt: createdAt, ...timestampsByStatus },
-    trackingTokenHash: tokenHash,
-    trackingTokenEncrypted: 'v1:mock:mock:mock',
-    idempotencyKey: `admin-test-${cafe.slug}-${orderNumber}-${crypto.randomBytes(4).toString('hex')}`,
-    createdAt,
+  return prisma.order.create({
+    data: {
+      cafeId: cafe.id,
+      orderNumber,
+      tableId: table.id,
+      tableNumber: table.number,
+      customerDetails: { name: 'Guest', email: 'guest@example.com' },
+      items: [
+        {
+          menuItemId: menuItem.id,
+          nameSnapshot: menuItem.name,
+          unitPricePaise: menuItem.pricePaise,
+          quantity: 2,
+          selectedAddOns: [],
+          specialInstructions: '',
+          lineTotalPaise: totalPaise,
+        },
+      ],
+      subtotalPaise: totalPaise,
+      taxPaise: 0,
+      totalPaise,
+      paymentMethod,
+      paymentStatus,
+      status,
+      receivedAt: createdAt,
+      readyAt: timestampsByStatus.readyAt || null,
+      servedAt: timestampsByStatus.servedAt || null,
+      completedAt: timestampsByStatus.completedAt || null,
+      timestampsByStatus: { receivedAt: createdAt, ...timestampsByStatus },
+      trackingTokenHash: tokenHash,
+      trackingTokenEncrypted: 'v1:mock:mock:mock',
+      idempotencyKey: `admin-test-${cafe.slug}-${orderNumber}-${crypto.randomBytes(4).toString('hex')}`,
+      createdAt,
+    },
   });
 }
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   const ts = Date.now();
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
 
-  cafeA = await Cafe.create({
-    name: 'Admin Test Cafe A',
-    slug: `admin-cafe-a-${ts}`,
-    contactEmail: `admin-a-${ts}@cafeflow.local`,
-    timezone: 'America/New_York',
-    taxRateBps: 0,
+  cafeA = await prisma.cafe.create({
+    data: {
+      name: 'Admin Test Cafe A',
+      slug: `admin-cafe-a-${ts}`,
+      contactEmail: `admin-a-${ts}@cafeflow.local`,
+      timezone: 'America/New_York',
+      taxRateBps: 0,
+    },
   });
-  cafeB = await Cafe.create({
-    name: 'Admin Test Cafe B',
-    slug: `admin-cafe-b-${ts}`,
-    contactEmail: `admin-b-${ts}@cafeflow.local`,
-    timezone: 'Asia/Kolkata',
-    taxRateBps: 0,
+  cafeB = await prisma.cafe.create({
+    data: {
+      name: 'Admin Test Cafe B',
+      slug: `admin-cafe-b-${ts}`,
+      contactEmail: `admin-b-${ts}@cafeflow.local`,
+      timezone: 'Asia/Kolkata',
+      taxRateBps: 0,
+    },
   });
-  createdCafeIds.push(cafeA._id, cafeB._id);
+  createdCafeIds.push(cafeA.id, cafeB.id);
 
-  ownerA = await User.create({
-    name: 'Owner A',
-    email: `owner-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'owner',
-    cafeId: cafeA._id,
-    status: 'Active',
+  ownerA = await prisma.user.create({
+    data: {
+      name: 'Owner A',
+      email: `owner-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'owner',
+      cafeId: cafeA.id,
+      status: 'Active',
+    },
   });
-  managerA = await User.create({
-    name: 'Manager A',
-    email: `manager-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'manager',
-    cafeId: cafeA._id,
-    status: 'Active',
+  managerA = await prisma.user.create({
+    data: {
+      name: 'Manager A',
+      email: `manager-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'manager',
+      cafeId: cafeA.id,
+      status: 'Active',
+    },
   });
-  waiterA = await User.create({
-    name: 'Waiter A',
-    email: `waiter-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'waiter',
-    cafeId: cafeA._id,
-    status: 'On shift',
+  waiterA = await prisma.user.create({
+    data: {
+      name: 'Waiter A',
+      email: `waiter-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'waiter',
+      cafeId: cafeA.id,
+      status: 'On shift',
+    },
   });
-  kitchenA = await User.create({
-    name: 'Kitchen A',
-    email: `kitchen-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'kitchen',
-    cafeId: cafeA._id,
-    status: 'On shift',
+  kitchenA = await prisma.user.create({
+    data: {
+      name: 'Kitchen A',
+      email: `kitchen-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'kitchen',
+      cafeId: cafeA.id,
+      status: 'On shift',
+    },
   });
-  waiterB = await User.create({
-    name: 'Waiter B',
-    email: `waiter-b-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'waiter',
-    cafeId: cafeB._id,
-    status: 'On shift',
+  waiterB = await prisma.user.create({
+    data: {
+      name: 'Waiter B',
+      email: `waiter-b-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'waiter',
+      cafeId: cafeB.id,
+      status: 'On shift',
+    },
   });
-  createdUserIds.push(ownerA._id, managerA._id, waiterA._id, kitchenA._id, waiterB._id);
+  createdUserIds.push(ownerA.id, managerA.id, waiterA.id, kitchenA.id, waiterB.id);
 
-  catA1 = await Category.create({
-    cafeId: cafeA._id,
-    name: 'Breakfast',
-    slug: 'breakfast',
-    displayOrder: 1,
-    visibility: 'Published',
+  catA1 = await prisma.category.create({
+    data: {
+      cafeId: cafeA.id,
+      name: 'Breakfast',
+      slug: 'breakfast',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
-  catB1 = await Category.create({
-    cafeId: cafeB._id,
-    name: 'Cafe B Cat',
-    slug: 'cafe-b-cat',
-    displayOrder: 1,
-    visibility: 'Published',
-  });
-
-  itemA1 = await MenuItem.create({
-    cafeId: cafeA._id,
-    categoryId: catA1._id,
-    slug: 'avocado-toast',
-    name: 'Avocado toast',
-    description: 'Poached egg · sourdough',
-    pricePaise: 1250,
-    availability: 'Available',
-    isPopular: true,
-  });
-  const itemB1 = await MenuItem.create({
-    cafeId: cafeB._id,
-    categoryId: catB1._id,
-    slug: 'cafe-b-item',
-    name: 'Cafe B Item',
-    pricePaise: 9999,
-    availability: 'Available',
+  catB1 = await prisma.category.create({
+    data: {
+      cafeId: cafeB.id,
+      name: 'Cafe B Cat',
+      slug: 'cafe-b-cat',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
 
-  tableA1 = await Table.create({
-    cafeId: cafeA._id,
-    number: '01',
-    seats: 2,
-    area: 'Main floor',
-    status: 'Occupied',
-    qrTokenHash: Table.hashQrToken(crypto.randomBytes(24).toString('hex')),
+  itemA1 = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeA.id,
+      categoryId: catA1.id,
+      slug: 'avocado-toast',
+      name: 'Avocado toast',
+      description: 'Poached egg · sourdough',
+      pricePaise: 1250,
+      availability: 'Available',
+      isPopular: true,
+    },
   });
-  tableB1 = await Table.create({
-    cafeId: cafeB._id,
-    number: '01',
-    seats: 4,
-    area: 'Patio',
-    status: 'Occupied',
-    qrTokenHash: Table.hashQrToken(crypto.randomBytes(24).toString('hex')),
+  const itemB1 = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeB.id,
+      categoryId: catB1.id,
+      slug: 'cafe-b-item',
+      name: 'Cafe B Item',
+      pricePaise: 9999,
+      availability: 'Available',
+    },
+  });
+
+  tableA1 = await prisma.table.create({
+    data: {
+      cafeId: cafeA.id,
+      number: '01',
+      seats: 2,
+      area: 'Main floor',
+      status: 'Occupied',
+      qrTokenHash: Table.hashQrToken(crypto.randomBytes(24).toString('hex')),
+    },
+  });
+  tableB1 = await prisma.table.create({
+    data: {
+      cafeId: cafeB.id,
+      number: '01',
+      seats: 4,
+      area: 'Patio',
+      status: 'Occupied',
+      qrTokenHash: Table.hashQrToken(crypto.randomBytes(24).toString('hex')),
+    },
   });
 
   // Cafe A Orders:
@@ -248,7 +276,7 @@ before(async () => {
     totalPaise: 2500,
     timestampsByStatus: { servedAt: new Date() },
   });
-  await Table.updateOne({ _id: tableA1._id }, { $set: { activeOrderId: ord6001._id } });
+  await prisma.table.update({ where: { id: tableA1.id }, data: { activeOrderId: ord6001.id } });
 
   // #6002: paid razorpay (captured Payment, total 3000) + an extra failed Payment attempt on same order
   const ord6002 = await insertOrder({
@@ -261,28 +289,32 @@ before(async () => {
     paymentStatus: 'Paid',
     totalPaise: 3000,
   });
-  await Payment.create({
-    cafeId: cafeA._id,
-    orderId: ord6002._id,
-    orderNumber: 6002,
-    provider: 'razorpay',
-    providerOrderId: `order_fail_${ts}`,
-    amountPaise: 3000,
-    currency: 'INR',
-    status: 'failed',
+  await prisma.payment.create({
+    data: {
+      cafeId: cafeA.id,
+      orderId: ord6002.id,
+      orderNumber: 6002,
+      provider: 'razorpay',
+      providerOrderId: `order_fail_${ts}`,
+      amountPaise: 3000,
+      currency: 'INR',
+      status: 'failed',
+    },
   });
-  await Payment.create({
-    cafeId: cafeA._id,
-    orderId: ord6002._id,
-    orderNumber: 6002,
-    provider: 'razorpay',
-    providerOrderId: `order_cap_${ts}`,
-    providerPaymentId: `pay_cap_${ts}`,
-    amountPaise: 3000,
-    currency: 'INR',
-    status: 'captured',
-    signatureVerified: true,
-    capturedAt: new Date(),
+  await prisma.payment.create({
+    data: {
+      cafeId: cafeA.id,
+      orderId: ord6002.id,
+      orderNumber: 6002,
+      provider: 'razorpay',
+      providerOrderId: `order_cap_${ts}`,
+      providerPaymentId: `pay_cap_${ts}`,
+      amountPaise: 3000,
+      currency: 'INR',
+      status: 'captured',
+      signatureVerified: true,
+      capturedAt: new Date(),
+    },
   });
 
   // #6003: pending razorpay (MUST NOT count in revenue!)
@@ -347,17 +379,15 @@ before(async () => {
 
 after(async () => {
   if (createdCafeIds.length > 0) {
-    await Promise.all([
-      SecurityEvent.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Payment.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Order.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Table.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      MenuItem.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Category.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      User.deleteMany({ _id: { $in: createdUserIds } }),
-      User.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Cafe.deleteMany({ _id: { $in: createdCafeIds } }),
-    ]);
+    await prisma.securityEvent.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.payment.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.order.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.table.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.menuItem.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.category.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
+    await prisma.user.deleteMany({ where: { cafeId: { in: createdCafeIds } } });
+    await prisma.cafe.deleteMany({ where: { id: { in: createdCafeIds } } });
   }
   if (server) {
     await new Promise((resolve) => server.close(resolve));
@@ -380,7 +410,7 @@ test('1. Authorization: owner/manager allowed, waiter/kitchen/platform/unauth de
   // Client cafeId override rejected (403)
   assert.equal(
     (
-      await apiRequest(`/api/admin/dashboard?cafeId=${cafeB._id.toString()}`, {
+      await apiRequest(`/api/admin/dashboard?cafeId=${cafeB.id}`, {
         token: ownerAToken,
       })
     ).status,
@@ -408,19 +438,19 @@ test('2. Dashboard: revenue excludes pending/failed Razorpay, avoids double coun
 
   // Timezone boundary test on 2026-12-25T20:00Z (#6005 createdAt 2026-12-25T10:00Z = 4000 paise)
   const nyDash = await getAdminDashboard({
-    cafeId: cafeA._id.toString(),
+    cafeId: cafeA.id,
     now: new Date('2026-12-25T20:00:00.000Z'),
   });
   assert.equal(nyDash.todaysRevenuePaise, 4000);
 
   // Switch Cafe A timezone temporarily to Asia/Kolkata -> 2026-12-25T20:00Z is Dec 26 IST -> 10:00Z is yesterday!
-  await Cafe.updateOne({ _id: cafeA._id }, { $set: { timezone: 'Asia/Kolkata' } });
+  await prisma.cafe.update({ where: { id: cafeA.id }, data: { timezone: 'Asia/Kolkata' } });
   const istDash = await getAdminDashboard({
-    cafeId: cafeA._id.toString(),
+    cafeId: cafeA.id,
     now: new Date('2026-12-25T20:00:00.000Z'),
   });
   assert.equal(istDash.todaysRevenuePaise, 0);
-  await Cafe.updateOne({ _id: cafeA._id }, { $set: { timezone: 'America/New_York' } });
+  await prisma.cafe.update({ where: { id: cafeA.id }, data: { timezone: 'America/New_York' } });
 });
 
 test('3. Orders: list/filter/pagination, safe details, completion releases table, concurrency, rejection/cancellation, and payment immutability', async () => {
@@ -472,17 +502,20 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
   assert.equal(winner.data.data.order.paymentStatus, 'Pending'); // Payment unchanged!
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
-  const releasedT1 = await Table.findById(tableA1._id);
+  const releasedT1 = await prisma.table.findUnique({ where: { id: tableA1.id } });
   // Other guests at this table still have open orders, so it is handed to the newest of them.
   // Unpaid/failed Razorpay orders never hold a table, so they are skipped.
-  const stillOpen = await Order.find({
-    tableId: tableA1._id,
-    status: { $nin: ['completed', 'cancelled', 'rejected'] },
-    ...STAFF_VISIBLE_PAYMENT_FILTER,
-  }).sort({ createdAt: -1 });
+  const stillOpen = await prisma.order.findMany({
+    where: {
+      tableId: tableA1.id,
+      status: { notIn: ['completed', 'cancelled', 'rejected'] },
+      ...STAFF_VISIBLE_PAYMENT_FILTER,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
   assert.ok(stillOpen.length > 0);
   assert.equal(releasedT1.status, 'Occupied');
-  assert.equal(String(releasedT1.activeOrderId), String(stillOpen[0]._id));
+  assert.equal(String(releasedT1.activeOrderId), String(stillOpen[0].id));
 
   // Cancelling #6002 requires a reason. It has no Razorpay payment record, so nothing is refunded.
   const missingReason = await apiRequest('/api/admin/orders/6002/status', {
@@ -509,7 +542,7 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
       await apiRequest('/api/admin/menu', {
         method: 'POST',
         token: managerAToken,
-        body: { name: 'Bad Price', categoryId: catA1._id.toString(), pricePaise: -50 },
+        body: { name: 'Bad Price', categoryId: catA1.id, pricePaise: -50 },
       })
     ).status,
     400
@@ -519,7 +552,7 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
       await apiRequest('/api/admin/menu', {
         method: 'POST',
         token: managerAToken,
-        body: { name: 'Cross Cat', categoryId: catB1._id.toString(), pricePaise: 500 },
+        body: { name: 'Cross Cat', categoryId: catB1.id, pricePaise: 500 },
       })
     ).status,
     400
@@ -531,7 +564,7 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
     token: managerAToken,
     body: {
       name: 'Matcha Latte',
-      categoryId: catA1._id.toString(),
+      categoryId: catA1.id,
       pricePaise: 650,
       addOns: [{ label: 'Oat milk', pricePaise: 100 }],
     },
@@ -548,12 +581,12 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
   assert.equal(availRes.data.data.item.availability, 'Sold out');
 
   // Update itemA1 price & name, then delete Matcha, confirm historical Order #6001 snapshot is intact
-  await apiRequest(`/api/admin/menu/${itemA1._id.toString()}`, {
+  await apiRequest(`/api/admin/menu/${itemA1.id}`, {
     method: 'PATCH',
     token: ownerAToken,
     body: { name: 'Renamed Avocado Toast', pricePaise: 9999 },
   });
-  const ord6001After = await Order.findOne({ cafeId: cafeA._id, orderNumber: 6001 });
+  const ord6001After = await prisma.order.findFirst({ where: { cafeId: cafeA.id, orderNumber: 6001 } });
   assert.equal(ord6001After.items[0].nameSnapshot, 'Avocado toast');
   assert.equal(ord6001After.items[0].unitPricePaise, 1250);
 
@@ -586,7 +619,7 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
   // Referenced category (catA1 has itemA1) cannot be deleted -> 409
   assert.equal(
     (
-      await apiRequest(`/api/admin/categories/${catA1._id.toString()}`, {
+      await apiRequest(`/api/admin/categories/${catA1.id}`, {
         method: 'DELETE',
         token: ownerAToken,
       })
@@ -598,7 +631,7 @@ test('4. Menu & Categories: CRUD, validation, cross-cafe blocked, reorder, refer
   const reorderRes = await apiRequest('/api/admin/categories/reorder', {
     method: 'PATCH',
     token: managerAToken,
-    body: { categoryIds: [cat2Id, catA1._id.toString()] },
+    body: { categoryIds: [cat2Id, catA1.id] },
   });
   assert.equal(reorderRes.status, 200);
   assert.equal(reorderRes.data.data.categories[0].id, cat2Id);
@@ -619,7 +652,7 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
   const createTable = await apiRequest('/api/admin/tables', {
     method: 'POST',
     token: managerAToken,
-    body: { number: '10', seats: 4, area: 'Patio', assignedWaiterId: waiterA._id.toString() },
+    body: { number: '10', seats: 4, area: 'Patio', assignedWaiterId: waiterA.id },
   });
   assert.equal(createTable.status, 201);
   const t10Id = createTable.data.data.table.id;
@@ -642,7 +675,7 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
       await apiRequest(`/api/admin/tables/${t10Id}/assignment`, {
         method: 'PATCH',
         token: managerAToken,
-        body: { waiterId: waiterB._id.toString() },
+        body: { waiterId: waiterB.id },
       })
     ).status,
     400
@@ -652,7 +685,7 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
       await apiRequest(`/api/admin/tables/${t10Id}/assignment`, {
         method: 'PATCH',
         token: managerAToken,
-        body: { waiterId: kitchenA._id.toString() },
+        body: { waiterId: kitchenA.id },
       })
     ).status,
     400
@@ -661,15 +694,15 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
   // Lock table 10 with activeOrderId -> deletion & manual Available blocked (409)
   const dummyOrder = await insertOrder({
     cafe: cafeA,
-    table: { _id: t10Id, number: '10' },
+    table: { id: t10Id, number: '10' },
     menuItem: itemA1,
     orderNumber: 6090,
     status: 'new',
   });
-  await Table.updateOne(
-    { _id: t10Id },
-    { $set: { activeOrderId: dummyOrder._id, status: 'Occupied' } }
-  );
+  await prisma.table.update({
+    where: { id: t10Id },
+    data: { activeOrderId: dummyOrder.id, status: 'Occupied' },
+  });
 
   assert.equal(
     (await apiRequest(`/api/admin/tables/${t10Id}`, { method: 'DELETE', token: ownerAToken })).status,
@@ -688,7 +721,7 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
 
   // Cross-cafe table access denied (404)
   assert.equal(
-    (await apiRequest(`/api/admin/tables/${tableB1._id.toString()}`, { token: ownerAToken })).status,
+    (await apiRequest(`/api/admin/tables/${tableB1.id}`, { token: ownerAToken })).status,
     404
   );
 
@@ -700,9 +733,9 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
   const t10Row = qrList.data.data.qrCodes.find((r) => r.tableId === t10Id);
   assert.equal(t10Row.canShow, true);
   // Legacy table (hash only, no encrypted copy) cannot be re-shown until regenerated once
-  const legacyRow = qrList.data.data.qrCodes.find((r) => r.tableId === tableA1._id.toString());
+  const legacyRow = qrList.data.data.qrCodes.find((r) => r.tableId === tableA1.id);
   assert.equal(legacyRow.canShow, false);
-  const legacyShow = await apiRequest(`/api/admin/tables/${tableA1._id.toString()}/qr-code`, {
+  const legacyShow = await apiRequest(`/api/admin/tables/${tableA1.id}/qr-code`, {
     token: ownerAToken,
   });
   assert.equal(legacyShow.status, 200);
@@ -722,7 +755,7 @@ test('5 & 6. Tables & QR Codes: CRUD, duplicate number, active-order locks, wait
   );
   // Cross-cafe show blocked
   assert.equal(
-    (await apiRequest(`/api/admin/tables/${tableB1._id.toString()}/qr-code`, { token: ownerAToken }))
+    (await apiRequest(`/api/admin/tables/${tableB1.id}/qr-code`, { token: ownerAToken }))
       .status,
     404
   );
@@ -825,7 +858,7 @@ test('7. Staff: invitations, role promotion guard, hidden tokens in list, cross-
   );
   assert.equal(
     (
-      await apiRequest(`/api/admin/staff/${ownerA._id.toString()}/status`, {
+      await apiRequest(`/api/admin/staff/${ownerA.id}/status`, {
         method: 'PATCH',
         token: managerAToken,
         body: { status: 'Suspended' },
@@ -835,7 +868,7 @@ test('7. Staff: invitations, role promotion guard, hidden tokens in list, cross-
   );
   assert.equal(
     (
-      await apiRequest(`/api/admin/staff/${managerA._id.toString()}`, {
+      await apiRequest(`/api/admin/staff/${managerA.id}`, {
         method: 'PATCH',
         token: managerAToken,
         body: { role: 'waiter' },
@@ -865,7 +898,7 @@ test('7. Staff: invitations, role promotion guard, hidden tokens in list, cross-
   // Cross-cafe staff modification returns 404
   assert.equal(
     (
-      await apiRequest(`/api/admin/staff/${waiterB._id.toString()}`, {
+      await apiRequest(`/api/admin/staff/${waiterB.id}`, {
         method: 'PATCH',
         token: ownerAToken,
         body: { name: 'Hacked' },
@@ -875,7 +908,7 @@ test('7. Staff: invitations, role promotion guard, hidden tokens in list, cross-
   );
 
   // Owner suspends kitchenA -> kitchenA JWT immediately revoked
-  const suspendRes = await apiRequest(`/api/admin/staff/${kitchenA._id.toString()}/status`, {
+  const suspendRes = await apiRequest(`/api/admin/staff/${kitchenA.id}/status`, {
     method: 'PATCH',
     token: ownerAToken,
     body: { status: 'Suspended' },
@@ -917,6 +950,25 @@ test('8. Reports & Settings: date validation, timezone revenue, CSV export, tax 
   );
   assert.equal(csvRes.status, 200);
   assert.match(csvRes.data, /netSalesPaise,4000/);
+
+  const xlsxRaw = await fetch(
+    `${baseUrl}/api/admin/reports/overview?startDate=2026-12-25&endDate=2026-12-25&format=xlsx`,
+    { headers: { Authorization: `Bearer ${ownerAToken}` } }
+  );
+  assert.equal(xlsxRaw.status, 200);
+  assert.match(
+    xlsxRaw.headers.get('content-type') || '',
+    /application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet/
+  );
+  assert.match(xlsxRaw.headers.get('content-disposition') || '', /\.xlsx"/);
+  const xlsxBuf = Buffer.from(await xlsxRaw.arrayBuffer());
+  assert.equal(xlsxBuf.subarray(0, 2).toString('utf8'), 'PK');
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(xlsxBuf);
+  assert.deepEqual(
+    wb.worksheets.map((ws) => ws.name),
+    ['Executive Summary', 'Daily Performance', 'Sales by Category', 'Top Selling Items', 'Order Details']
+  );
 
   const revRes = await apiRequest(
     '/api/admin/reports/revenue?startDate=2026-12-25&endDate=2026-12-25',

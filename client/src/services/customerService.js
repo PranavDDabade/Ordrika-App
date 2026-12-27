@@ -226,22 +226,26 @@ export async function requestWaiterAssistance({
  * The table's running bill (every unpaid counter order placed at this table).
  * Pay-after-meal dining: guests settle it at the counter or with their waiter.
  */
-export async function getTableBill({ cafeSlug, qrToken }) {
+export async function getTableBill({ cafeSlug, qrToken, participantToken }) {
   const res = await apiClient.get(`/public/${normalizeSlug(cafeSlug)}/bill`, {
     auth: false,
     skipUnauthorizedHandler: true,
     headers: {
       'x-qr-token': String(qrToken || '').trim(),
+      ...(participantToken ? { 'x-table-participant': String(participantToken) } : {}),
     },
   });
   return res?.data?.bill || null;
 }
 
-function postBill(path, { cafeSlug, qrToken }, body = {}) {
+function postBill(path, { cafeSlug, qrToken, participantToken }, body = {}) {
   return apiClient.post(`/public/${normalizeSlug(cafeSlug)}/bill/${path}`, body, {
     auth: false,
     skipUnauthorizedHandler: true,
-    headers: { 'x-qr-token': String(qrToken || '').trim() },
+    headers: {
+      'x-qr-token': String(qrToken || '').trim(),
+      ...(participantToken ? { 'x-table-participant': String(participantToken) } : {}),
+    },
   });
 }
 
@@ -311,10 +315,59 @@ export function isTableSessionEnded(err) {
  * Joins (or starts) the table's session. A phone that already belongs to it sends its
  * credential and keeps the same identity; a new phone receives participantToken once.
  */
-export async function joinTableSession({ cafeSlug, qrToken, participantToken, displayName }) {
+export async function joinTableSession({
+  cafeSlug,
+  qrToken,
+  participantToken,
+  displayName,
+  mode,
+  joinCode,
+  partyName,
+  kind,
+}) {
+  const body = {};
+  if (displayName) body.displayName = displayName;
+  if (mode) body.mode = mode;
+  if (joinCode) body.joinCode = joinCode;
+  if (partyName) body.partyName = partyName;
+  if (kind) body.kind = kind;
+
   const res = await apiClient.post(
     `/public/${normalizeSlug(cafeSlug)}/table-session/join`,
-    displayName ? { displayName } : {},
+    body,
+    {
+      auth: false,
+      skipUnauthorizedHandler: true,
+      headers: {
+        'x-qr-token': String(qrToken || '').trim(),
+        ...(participantToken ? { 'x-table-participant': participantToken } : {}),
+      },
+    }
+  );
+  return res?.data || null;
+}
+
+/** Switches to an existing billing group by code, or creates a new independent bill in the session. */
+export async function manageBillingParty({
+  cafeSlug,
+  qrToken,
+  participantToken,
+  displayName,
+  mode,
+  joinCode,
+  partyName,
+  kind,
+}) {
+  const body = {};
+  if (displayName) body.displayName = displayName;
+  if (mode) body.mode = mode;
+  if (joinCode) body.joinCode = joinCode;
+  if (partyName) body.partyName = partyName;
+  if (kind) body.kind = kind;
+
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/table-session/party`,
+    body,
     {
       auth: false,
       skipUnauthorizedHandler: true,

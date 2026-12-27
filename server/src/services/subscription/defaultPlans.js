@@ -1,11 +1,10 @@
-import { BillingSettings } from '../../models/BillingSettings.js';
-import { SubscriptionPlan } from '../../models/SubscriptionPlan.js';
+import { prisma } from '../../config/db.js';
+import { isUniqueViolation } from '../../utils/prismaErrors.js';
 import { listEntitlements } from '../../utils/planFeatures.js';
 
 const entitlements = (levels) =>
   listEntitlements({ entitlements: Object.entries(levels).map(([key, level]) => ({ key, level })) });
 
-/** Starting plans. After the first run the database is the source of truth. */
 export const DEFAULT_PLANS = Object.freeze([
   {
     name: 'Starter',
@@ -55,24 +54,29 @@ export const DEFAULT_PLANS = Object.freeze([
   },
 ]);
 
-/** Adds the starting plans once per database. Existing plans are never changed. */
 export async function ensureDefaultPlans() {
-  const settings = await BillingSettings.findOneAndUpdate(
-    { key: 'billing' },
-    { $setOnInsert: { key: 'billing' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
-  );
+  const settings = await prisma.billingSettings.upsert({
+    where: { key: 'billing' },
+    create: { key: 'billing' },
+    update: {},
+  });
   if (settings.defaultPlansSeededAt) return false;
 
   for (const plan of DEFAULT_PLANS) {
-    const taken = await SubscriptionPlan.exists({ $or: [{ slug: plan.slug }, { name: plan.name }] });
+    const taken = await prisma.subscriptionPlan.findFirst({
+      where: { OR: [{ slug: plan.slug }, { name: plan.name }] },
+      select: { id: true },
+    });
     if (taken) continue;
     try {
-      await SubscriptionPlan.create(plan);
+      await prisma.subscriptionPlan.create({ data: plan });
     } catch (err) {
-      if (err?.code !== 11000) throw err; // another server instance added it first
+      if (!isUniqueViolation(err)) throw err;
     }
   }
-  await BillingSettings.updateOne({ key: 'billing' }, { $set: { defaultPlansSeededAt: new Date() } });
+  await prisma.billingSettings.update({
+    where: { key: 'billing' },
+    data: { defaultPlansSeededAt: new Date() },
+  });
   return true;
 }

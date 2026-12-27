@@ -231,3 +231,18 @@ export async function setWaiterTableSessionClosing(tableId, closing) {
   });
   return res?.data || null;
 }
+
+export async function getWaiterBillingPartyBill(tableId, partyId) {
+  const res = await apiClient.get(
+    `/waiter/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/bill`
+  );
+  return res?.data?.bill || null;
+}
+
+export async function markWaiterBillingPartyPaid(tableId, partyId) {
+  const res = await apiClient.post(
+    `/waiter/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
+    {}
+  );
+  return res?.data || null;
+}

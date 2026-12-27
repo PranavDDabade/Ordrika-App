@@ -1,8 +1,15 @@
-import mongoose from 'mongoose';
-import { SecurityEvent } from '../../models/SecurityEvent.js';
+import { prisma } from '../../config/db.js';
+import { normalizeId } from '../../utils/id.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 
-export const SENSITIVE_PLATFORM_ACTION_PREFIXES = ['platform.user.', 'platform.revenue.', 'platform.plan.', 'platform.subscription.', 'platform.billing.', 'platform.cafe.status'];
+export const SENSITIVE_PLATFORM_ACTION_PREFIXES = [
+  'platform.user.',
+  'platform.revenue.',
+  'platform.plan.',
+  'platform.subscription.',
+  'platform.billing.',
+  'platform.cafe.status',
+];
 
 export function createPlatformError(message, statusCode) {
   const err = new Error(message);
@@ -11,11 +18,7 @@ export function createPlatformError(message, statusCode) {
 }
 
 export function toObjectId(id, label = 'ID') {
-  const str = String(id || '').trim();
-  if (!mongoose.Types.ObjectId.isValid(str)) {
-    throw createPlatformError(`Invalid ${label}.`, 400);
-  }
-  return new mongoose.Types.ObjectId(str);
+  return normalizeId(id, label, 400);
 }
 
 export function parsePagination(query = {}, defaultLimit = 20, maxLimit = 100) {
@@ -93,34 +96,34 @@ export function isSensitivePlatformAction(action) {
   return SENSITIVE_PLATFORM_ACTION_PREFIXES.some((prefix) => act.startsWith(prefix));
 }
 
-export async function recordPlatformAudit({
-  user,
-  action,
-  event,
-  cafeId = null,
-  workspaceName = 'CafeFlow',
-  previousStatus = '',
-  newStatus = '',
-  reason = '',
-  subscriptionId = null,
-}, session = null) {
-  const doc = {
-    event,
+export async function recordPlatformAudit(
+  {
+    user,
     action,
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeId ? new mongoose.Types.ObjectId(cafeId) : null,
-    workspaceName: workspaceName || 'CafeFlow',
-    previousStatus,
-    newStatus,
-    reason,
-    subscriptionId,
-    occurredAt: new Date(),
-  };
-
-  if (session) {
-    const [created] = await SecurityEvent.create([doc], { session });
-    return created;
-  }
-  return SecurityEvent.create(doc);
+    event,
+    cafeId = null,
+    workspaceName = 'CafeFlow',
+    previousStatus = '',
+    newStatus = '',
+    reason = '',
+    subscriptionId = null,
+  },
+  tx = null
+) {
+  const client = tx || prisma;
+  return client.securityEvent.create({
+    data: {
+      event,
+      action,
+      userId: user?.id || user?._id || null,
+      userName: user?.name || 'Platform Admin',
+      cafeId: cafeId ? String(cafeId) : null,
+      workspaceName: workspaceName || 'CafeFlow',
+      previousStatus,
+      newStatus,
+      reason,
+      subscriptionId: subscriptionId ? String(subscriptionId) : null,
+      occurredAt: new Date(),
+    },
+  });
 }

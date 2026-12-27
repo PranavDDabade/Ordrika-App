@@ -1,9 +1,16 @@
 import crypto from 'crypto';
-import mongoose from 'mongoose';
-import { User } from '../models/User.js';
-import { Cafe } from '../models/Cafe.js';
-import { Counter } from '../models/Counter.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
+import {
+  appendUserSession,
+  comparePassword,
+  hashPassword,
+  hashToken,
+  isLoginAllowed,
+  removeUserSession,
+  sanitizeUser,
+} from '../models/User.js';
 import { getEnv } from '../config/env.js';
 import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
@@ -34,24 +41,22 @@ function createHttpError(message, statusCode) {
 }
 
 function serializeAuthUser(user, cafeDoc = null) {
-  const json = typeof user.toJSON === 'function' ? user.toJSON() : { ...user };
-  const rawCafeId = json.cafeId && json.cafeId._id ? json.cafeId._id : json.cafeId;
-  const resolvedCafe = cafeDoc || (json.cafeId && json.cafeId.name ? json.cafeId : null);
+  const json = sanitizeUser(user);
+  const resolvedCafe = cafeDoc || (json.cafe && json.cafe.name ? json.cafe : null);
 
   return {
-    id: String(json._id),
+    id: String(json.id || json._id),
     name: json.name,
     email: json.email,
     role: json.role,
-    cafeId: rawCafeId ? String(rawCafeId) : null,
+    cafeId: json.cafeId ? String(json.cafeId) : null,
     cafe: resolvedCafe
       ? {
-          id: String(resolvedCafe._id),
+          id: String(resolvedCafe.id || resolvedCafe._id),
           name: resolvedCafe.name,
           slug: resolvedCafe.slug,
           status: resolvedCafe.status,
           location: resolvedCafe.location || '',
-          // Staff screens wear the cafe's colours too
           branding: formatBranding(resolvedCafe),
         }
       : null,
@@ -63,9 +68,6 @@ function serializeAuthUser(user, cafeDoc = null) {
 
 /**
  * POST /api/auth/login
- * Authenticates cafe staff or platform admins using email + password.
- * If an email belongs to multiple cafes and neither cafeId nor cafeSlug is supplied,
- * verifies password first and returns a 409 workspace selection prompt rather than guessing.
  */
 export async function login(req, res, next) {
   try {
@@ -80,24 +82,32 @@ export async function login(req, res, next) {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const query = { email: normalizedEmail };
+    const where = { email: normalizedEmail };
 
     if (cafeId !== undefined && cafeId !== null && cafeId !== '') {
-      if (!mongoose.Types.ObjectId.isValid(String(cafeId))) {
+      if (!isValidId(String(cafeId))) {
         return next(createHttpError('Invalid cafeId format.', 400));
       }
-      query.cafeId = new mongoose.Types.ObjectId(String(cafeId));
+      where.cafeId = String(cafeId).trim();
     } else if (cafeSlug && typeof cafeSlug === 'string') {
-      const targetCafe = await Cafe.findOne({ slug: cafeSlug.trim().toLowerCase() }).select('_id');
+      const targetCafe = await prisma.cafe.findUnique({
+        where: { slug: cafeSlug.trim().toLowerCase() },
+        select: { id: true },
+      });
       if (!targetCafe) {
         return next(createHttpError('Invalid email or password.', 401));
       }
-      query.cafeId = targetCafe._id;
+      where.cafeId = targetCafe.id;
     }
 
-    const candidates = await User.find(query)
-      .select('+passwordHash +activeSessions')
-      .populate('cafeId', '_id name slug status location branding');
+    const candidates = await prisma.user.findMany({
+      where,
+      include: {
+        cafe: {
+          select: { id: true, name: true, slug: true, status: true, location: true, branding: true },
+        },
+      },
+    });
 
     if (candidates.length === 0) {
       return next(createHttpError('Invalid email or password.', 401));
@@ -107,7 +117,7 @@ export async function login(req, res, next) {
 
     if (candidates.length === 1) {
       const candidate = candidates[0];
-      const isMatch = await candidate.comparePassword(password);
+      const isMatch = await comparePassword(candidate.passwordHash, password);
       if (!isMatch) {
         return next(createHttpError('Invalid email or password.', 401));
       }
@@ -115,7 +125,7 @@ export async function login(req, res, next) {
     } else {
       const matchedUsers = [];
       for (const candidate of candidates) {
-        if (await candidate.comparePassword(password)) {
+        if (await comparePassword(candidate.passwordHash, password)) {
           matchedUsers.push(candidate);
         }
       }
@@ -133,9 +143,9 @@ export async function login(req, res, next) {
             statusCode: 409,
           },
           memberships: matchedUsers.map((m) => ({
-            cafeId: m.cafeId ? String(m.cafeId._id || m.cafeId) : null,
-            cafeName: m.cafeId?.name || 'CafeFlow Platform',
-            cafeSlug: m.cafeId?.slug || null,
+            cafeId: m.cafeId ? String(m.cafeId) : null,
+            cafeName: m.cafe?.name || 'CafeFlow Platform',
+            cafeSlug: m.cafe?.slug || null,
             role: m.role,
           })),
         });
@@ -154,11 +164,11 @@ export async function login(req, res, next) {
       );
     }
 
-    if (!user.isLoginAllowed()) {
+    if (!isLoginAllowed(user)) {
       return next(createHttpError('Account is not active.', 403));
     }
 
-    if (user.cafeId && user.cafeId.status === 'Suspended') {
+    if (user.cafe && user.cafe.status === 'Suspended') {
       return next(
         createHttpError('This cafe workspace is suspended. Contact CafeFlow support.', 403)
       );
@@ -168,24 +178,32 @@ export async function login(req, res, next) {
     const sessionId = crypto.randomBytes(24).toString('hex');
     const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtExpiresIn));
 
-    user.registerSession(sessionId, expiresAt);
-    user.lastLoginAt = new Date();
-    await user.save();
-
-    const token = signAccessToken({
-      userId: user._id.toString(),
-      role: user.role,
-      sessionId,
+    const nextSessions = appendUserSession(user.activeSessions, sessionId, expiresAt);
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        activeSessions: nextSessions,
+        lastLoginAt: new Date(),
+      },
+      include: {
+        cafe: {
+          select: { id: true, name: true, slug: true, status: true, location: true, branding: true },
+        },
+      },
     });
 
-    const populatedCafe = user.cafeId && user.cafeId.name ? user.cafeId : null;
+    const token = signAccessToken({
+      userId: String(updatedUser.id),
+      role: updatedUser.role,
+      sessionId,
+    });
 
     return res.status(200).json({
       ok: true,
       data: {
         token,
         expiresIn: env.jwtExpiresIn,
-        user: serializeAuthUser(user, populatedCafe),
+        user: serializeAuthUser(updatedUser, updatedUser.cafe),
       },
     });
   } catch (err) {
@@ -195,7 +213,6 @@ export async function login(req, res, next) {
 
 /**
  * GET /api/auth/me
- * Returns the authenticated user's safe profile and workspace metadata.
  */
 export async function getMe(req, res) {
   return res.status(200).json({
@@ -208,28 +225,29 @@ export async function getMe(req, res) {
 
 /**
  * POST /api/auth/logout
- * Revokes the current session identifier hash (or all sessions if allSessions=true).
  */
 export async function logout(req, res, next) {
   try {
     const allSessions = Boolean(req.body?.allSessions || req.body?.allDevices);
 
     if (allSessions) {
-      await User.updateOne(
-        { _id: req.auth.userId },
-        {
-          $set: { activeSessions: [] },
-          $inc: { tokenVersion: 1 },
-        }
-      );
+      await prisma.user.update({
+        where: { id: req.auth.userId },
+        data: {
+          activeSessions: [],
+          tokenVersion: { increment: 1 },
+        },
+      });
     } else {
-      const sessionIdHash = User.hashToken(req.auth.sessionId);
-      await User.updateOne(
-        { _id: req.auth.userId },
-        {
-          $pull: { activeSessions: { sessionIdHash } },
-        }
-      );
+      const existing = await prisma.user.findUnique({
+        where: { id: req.auth.userId },
+        select: { activeSessions: true },
+      });
+      const { nextSessions } = removeUserSession(existing?.activeSessions, req.auth.sessionId);
+      await prisma.user.update({
+        where: { id: req.auth.userId },
+        data: { activeSessions: nextSessions },
+      });
     }
 
     return res.status(200).json({
@@ -245,8 +263,6 @@ export async function logout(req, res, next) {
 
 /**
  * POST /api/auth/accept-invite
- * Verifies a one-time invitation token, sets the staff password, activates the account,
- * and invalidates the invitation token.
  */
 export async function acceptInvite(req, res, next) {
   try {
@@ -260,10 +276,10 @@ export async function acceptInvite(req, res, next) {
       return next(createHttpError('Password must be at least 8 characters long.', 400));
     }
 
-    const inviteTokenHash = User.hashToken(token.trim());
-    const user = await User.findOne({ inviteTokenHash }).select(
-      '+passwordHash +inviteTokenHash +inviteExpiresAt +activeSessions'
-    );
+    const inviteTokenHash = hashToken(token.trim());
+    const user = await prisma.user.findFirst({
+      where: { inviteTokenHash },
+    });
 
     if (!user) {
       return next(createHttpError('Invalid or already used invitation token.', 400));
@@ -273,29 +289,34 @@ export async function acceptInvite(req, res, next) {
       return next(createHttpError('This invitation has already been processed or is invalid.', 400));
     }
 
-    if (!user.inviteExpiresAt || user.inviteExpiresAt.getTime() <= Date.now()) {
+    if (!user.inviteExpiresAt || new Date(user.inviteExpiresAt).getTime() <= Date.now()) {
       return next(createHttpError('Invitation token has expired.', 400));
     }
 
-    await user.setPassword(password);
-    user.status = 'Active';
-    user.inviteTokenHash = null;
-    user.inviteExpiresAt = null;
-    user.inviteUsedAt = new Date();
-    user.revokeAllSessions();
-
-    await user.save();
-
-    let cafe = null;
-    if (user.cafeId) {
-      cafe = await Cafe.findById(user.cafeId).select('_id name slug status location branding');
-    }
+    const newPasswordHash = await hashPassword(password);
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash: newPasswordHash,
+        status: 'Active',
+        inviteTokenHash: null,
+        inviteExpiresAt: null,
+        inviteUsedAt: new Date(),
+        activeSessions: [],
+        tokenVersion: { increment: 1 },
+      },
+      include: {
+        cafe: {
+          select: { id: true, name: true, slug: true, status: true, location: true, branding: true },
+        },
+      },
+    });
 
     return res.status(200).json({
       ok: true,
       message: 'Invitation accepted. Account is now active.',
       data: {
-        user: serializeAuthUser(user, cafe),
+        user: serializeAuthUser(updatedUser, updatedUser.cafe),
       },
     });
   } catch (err) {
@@ -305,26 +326,27 @@ export async function acceptInvite(req, res, next) {
 
 /**
  * POST /api/auth/register
- * Public self-service signup for creating a new Cafe workspace and its Owner admin account.
- * Strictly forces role='owner' on a newly created Cafe inside a MongoDB transaction.
  */
 export async function registerCafeOwner(req, res, next) {
   try {
     const body = req.body || {};
-    const ownerName = typeof (body.ownerName ?? body.name) === 'string'
-      ? String(body.ownerName ?? body.name).trim()
-      : '';
+    const ownerName =
+      typeof (body.ownerName ?? body.name) === 'string'
+        ? String(body.ownerName ?? body.name).trim()
+        : '';
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
     const password = typeof body.password === 'string' ? body.password : '';
     const cafeName = typeof body.cafeName === 'string' ? body.cafeName.trim() : '';
-    const rawSlug = typeof body.cafeSlug === 'string' && body.cafeSlug.trim()
-      ? body.cafeSlug.trim().toLowerCase()
-      : slugifyCafeName(cafeName);
+    const rawSlug =
+      typeof body.cafeSlug === 'string' && body.cafeSlug.trim()
+        ? body.cafeSlug.trim().toLowerCase()
+        : slugifyCafeName(cafeName);
     const location = typeof body.location === 'string' ? body.location.trim().slice(0, 120) : '';
     const address = typeof body.address === 'string' ? body.address.trim().slice(0, 200) : '';
-    const timezone = typeof body.timezone === 'string' && body.timezone.trim()
-      ? body.timezone.trim()
-      : 'Asia/Kolkata';
+    const timezone =
+      typeof body.timezone === 'string' && body.timezone.trim()
+        ? body.timezone.trim()
+        : 'Asia/Kolkata';
 
     if (!ownerName || ownerName.length > 120) {
       return next(createHttpError('Owner name is required (1–120 characters).', 400));
@@ -351,19 +373,21 @@ export async function registerCafeOwner(req, res, next) {
     }
 
     const env = getEnv();
-    const passwordHash = await User.hashPassword(password);
+    const passwordHash = await hashPassword(password);
     const sessionId = crypto.randomBytes(24).toString('hex');
-    const sessionIdHash = User.hashToken(sessionId);
     const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtExpiresIn));
+    const initialSessions = appendUserSession([], sessionId, expiresAt);
 
-    const mongoSession = await mongoose.startSession();
     let createdCafe = null;
     let createdOwner = null;
     let createdSubscription = null;
 
     try {
-      await mongoSession.withTransaction(async () => {
-        const slugTaken = await Cafe.exists({ slug: rawSlug }).session(mongoSession);
+      await withTransaction(async (tx) => {
+        const slugTaken = await tx.cafe.findUnique({
+          where: { slug: rawSlug },
+          select: { id: true },
+        });
         if (slugTaken) {
           throw createHttpError(
             `A cafe with URL slug "${rawSlug}" already exists. Please choose a different cafe URL slug.`,
@@ -371,77 +395,65 @@ export async function registerCafeOwner(req, res, next) {
           );
         }
 
-        const [cafeDoc] = await Cafe.create(
-          [
-            {
-              name: cafeName,
-              slug: rawSlug,
-              contactEmail: email,
-              location,
-              address,
-              timezone,
-              status: 'Active',
-              taxRateBps: 0,
-              shiftDetails: undefined,
-            },
-          ],
-          { session: mongoSession }
-        );
+        const cafeDoc = await tx.cafe.create({
+          data: {
+            name: cafeName,
+            slug: rawSlug,
+            contactEmail: email,
+            location,
+            address,
+            timezone,
+            status: 'Active',
+            taxRateBps: 0,
+          },
+        });
         createdCafe = cafeDoc;
 
-        await Counter.create(
-          [
-            {
-              cafeId: cafeDoc._id,
-              name: 'orderNumber',
-              seq: 1000,
-            },
-          ],
-          { session: mongoSession }
-        );
+        await tx.counter.create({
+          data: {
+            cafeId: cafeDoc.id,
+            name: 'orderNumber',
+            seq: 1000,
+          },
+        });
 
-        const [ownerDoc] = await User.create(
-          [
-            {
-              name: ownerName,
-              email,
-              passwordHash,
-              role: 'owner',
-              cafeId: cafeDoc._id,
-              status: 'Active',
-              shiftDetails: { floor: 'All', shiftHours: 'Full access' },
-              lastLoginAt: new Date(),
-              activeSessions: [{ sessionIdHash, expiresAt }],
-            },
-          ],
-          { session: mongoSession }
-        );
+        const ownerDoc = await tx.user.create({
+          data: {
+            name: ownerName,
+            email,
+            passwordHash,
+            role: 'owner',
+            cafeId: cafeDoc.id,
+            status: 'Active',
+            shiftDetails: { floor: 'All', shiftHours: 'Full access' },
+            lastLoginAt: new Date(),
+            activeSessions: initialSessions,
+          },
+        });
         createdOwner = ownerDoc;
 
-        // Every new cafe starts with its free trial, saved together with the account
         createdSubscription = await createSignupSubscription({
           cafe: cafeDoc,
           ownerEmail: email,
-          session: mongoSession,
+          session: tx,
         });
+        // Starting the trial changes the cafe's status, which the signup response includes
+        createdCafe = await tx.cafe.findUnique({ where: { id: cafeDoc.id } });
 
-        await SecurityEvent.create(
-          [
-            {
-              event: `Registered cafe "${cafeDoc.name}"`,
-              action: 'auth.cafe.registered',
-              userId: ownerDoc._id,
-              userName: ownerDoc.name,
-              cafeId: cafeDoc._id,
-              workspaceName: cafeDoc.name,
-              occurredAt: new Date(),
-            },
-          ],
-          { session: mongoSession }
-        );
+        await tx.securityEvent.create({
+          data: {
+            event: `Registered cafe "${cafeDoc.name}"`,
+            action: 'auth.cafe.registered',
+            userId: ownerDoc.id,
+            userName: ownerDoc.name,
+            cafeId: cafeDoc.id,
+            workspaceName: cafeDoc.name,
+            occurredAt: new Date(),
+          },
+        });
       });
     } catch (err) {
-      if (err?.code === 11000) {
+      if (isUniqueViolation(err)) {
         return next(
           createHttpError(
             'A cafe with this URL slug or email already exists. Please use a different slug.',
@@ -450,21 +462,18 @@ export async function registerCafeOwner(req, res, next) {
         );
       }
       throw err;
-    } finally {
-      await mongoSession.endSession();
     }
 
     const token = signAccessToken({
-      userId: createdOwner._id.toString(),
+      userId: String(createdOwner.id),
       role: createdOwner.role,
       sessionId,
     });
 
-    // Welcome email, sent after the account exists; signup never waits for it or fails on it
     const trial = createdSubscription?.trial;
     const trialDays =
       createdSubscription?.status === 'Trial' && trial?.endsAt && trial?.startedAt
-        ? Math.round((trial.endsAt.getTime() - trial.startedAt.getTime()) / 86400000)
+        ? Math.round((new Date(trial.endsAt).getTime() - new Date(trial.startedAt).getTime()) / 86400000)
         : 0;
     const welcome = welcomeEmail({
       ownerName: createdOwner.name,
@@ -476,7 +485,7 @@ export async function registerCafeOwner(req, res, next) {
       to: createdOwner.email,
       ...welcome,
       tags: [{ name: 'category', value: 'welcome' }],
-      idempotencyKey: `welcome-${createdOwner._id}`,
+      idempotencyKey: `welcome-${createdOwner.id}`,
     }).catch(() => {});
 
     return res.status(201).json({
@@ -495,8 +504,6 @@ export async function registerCafeOwner(req, res, next) {
 
 /**
  * POST /api/auth/forgot-password
- * Replies straight away with the same message whether or not the email has an account (and before
- * any lookup, so response time reveals nothing), then creates the links and sends the email.
  */
 export async function forgotPassword(req, res, next) {
   try {
@@ -514,7 +521,7 @@ export async function forgotPassword(req, res, next) {
   }
 }
 
-/** POST /api/auth/reset-password/verify { token } — who the link is for (masked email, cafe). */
+/** POST /api/auth/reset-password/verify */
 export async function verifyResetToken(req, res, next) {
   try {
     const data = await verifyPasswordResetToken({ token: req.body?.token });
@@ -524,7 +531,7 @@ export async function verifyResetToken(req, res, next) {
   }
 }
 
-/** POST /api/auth/reset-password { token, password } */
+/** POST /api/auth/reset-password */
 export async function resetPasswordHandler(req, res, next) {
   try {
     const result = await resetPassword({

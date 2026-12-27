@@ -4,13 +4,9 @@ import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
-import { Counter } from '../src/models/Counter.js';
-import { Subscription } from '../src/models/Subscription.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { sendEmail, setEmailTransport, setResendEndpoint } from '../src/services/emailService.js';
 import { escapeHtml, staffInviteEmail } from '../src/services/emailTemplates.js';
 import { FORGOT_PASSWORD_MESSAGE } from '../src/services/passwordResetService.js';
@@ -63,7 +59,7 @@ async function register(email, cafeName) {
 
 before(async () => {
   const env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
   setEmailTransport(async (message) => {
     if (transportFails) throw new Error('Resend is down');
     outbox.push(message);
@@ -77,14 +73,14 @@ before(async () => {
 
 after(async () => {
   setEmailTransport(null);
-  const cafes = await Cafe.find({ slug: { $in: createdSlugs } }).select('_id').lean();
-  const ids = cafes.map((c) => c._id);
-  await Promise.all([
-    User.deleteMany({ cafeId: { $in: ids } }),
-    Subscription.deleteMany({ cafeId: { $in: ids } }),
-    Counter.deleteMany({ cafeId: { $in: ids } }),
-    SecurityEvent.deleteMany({ cafeId: { $in: ids } }),
-    Cafe.deleteMany({ _id: { $in: ids } }),
+  const cafes = await prisma.cafe.findMany({ where: { slug: { in: createdSlugs } }, select: { id: true } });
+  const ids = cafes.map((c) => c.id);
+  await prisma.$transaction([
+    prisma.user.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.subscription.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.counter.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.securityEvent.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.cafe.deleteMany({ where: { id: { in: ids } } }),
   ]);
   await new Promise((r) => server.close(r));
   await disconnectDB();
@@ -129,7 +125,10 @@ test('2. Forgot password: unknown and known emails get the same answer; only a r
   await settle();
   assert.equal(outbox.filter((m) => m.to.startsWith('nobody.')).length, 0, 'no email for unknown address');
 
-  const stored = await User.findOne({ email: ownerEmail }).select('+resetTokenHash').lean();
+  const stored = await prisma.user.findFirst({
+    where: { email: ownerEmail },
+    select: { resetTokenHash: true },
+  });
   const raw = tokensIn(mail.text, '/reset-password')[0];
   assert.equal(stored.resetTokenHash, User.hashToken(raw), 'only the hash is stored');
   assert.notEqual(stored.resetTokenHash, raw);
@@ -146,7 +145,10 @@ test('3. Reset link: verify, reject weak password, reset, sign out everywhere, o
   await settle();
   assert.equal(outbox.length, 0, 'cooldown stops a second email within a minute');
 
-  await User.updateOne({ email: ownerEmail }, { $set: { resetRequestedAt: new Date(Date.now() - 120000) } });
+  await prisma.user.updateMany({
+    where: { email: ownerEmail },
+    data: { resetRequestedAt: new Date(Date.now() - 120000) },
+  });
   await api('/api/auth/forgot-password', { method: 'POST', body: { email: ownerEmail } });
   const mail = await waitForEmail((m) => m.to === ownerEmail);
   const token = tokensIn(mail.text, '/reset-password')[0];
@@ -181,26 +183,31 @@ test('3. Reset link: verify, reject weak password, reset, sign out everywhere, o
   assert.ok(notice, 'password changed notice sent');
   assert.match(notice.text, /\/forgot-password/);
 
-  const events = await SecurityEvent.find({ userId: owner.user.id, action: /auth\.password/ }).lean();
+  const events = await prisma.securityEvent.findMany({
+    where: { userId: owner.user.id, action: { startsWith: 'auth.password' } },
+  });
   assert.ok(events.some((e) => e.action === 'auth.password.reset'));
   assert.ok(events.some((e) => e.action === 'auth.password.reset_requested'));
 });
 
 test('4. Expired, malformed and superseded links are refused; two submits of one link change it once', async () => {
-  const user = await User.findOne({ email: ownerEmail });
+  const user = await prisma.user.findFirst({ where: { email: ownerEmail } });
   const expired = User.generateRandomToken(32);
-  await User.updateOne({ _id: user._id }, { $set: { resetTokenHash: expired.tokenHash, resetExpiresAt: new Date(Date.now() - 1000) } });
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { resetTokenHash: expired.tokenHash, resetExpiresAt: new Date(Date.now() - 1000) },
+  });
   const res = await api('/api/auth/reset-password', { method: 'POST', body: { token: expired.rawToken, password: 'Whatever!2026' } });
   assert.equal(res.status, 400);
   assert.equal(res.data.error.code, 'RESET_LINK_INVALID');
   assert.equal((await api('/api/auth/reset-password/verify', { method: 'POST', body: { token: 'zz' } })).status, 400);
 
   // A newer request replaces the older link
-  await User.updateOne({ _id: user._id }, { $set: { resetRequestedAt: null } });
+  await prisma.user.update({ where: { id: user.id }, data: { resetRequestedAt: null } });
   outbox = [];
   await api('/api/auth/forgot-password', { method: 'POST', body: { email: ownerEmail } });
   const first = tokensIn((await waitForEmail((m) => m.to === ownerEmail)).text, '/reset-password')[0];
-  await User.updateOne({ _id: user._id }, { $set: { resetRequestedAt: null } });
+  await prisma.user.update({ where: { id: user.id }, data: { resetRequestedAt: null } });
   outbox = [];
   await api('/api/auth/forgot-password', { method: 'POST', body: { email: ownerEmail } });
   const second = tokensIn((await waitForEmail((m) => m.to === ownerEmail)).text, '/reset-password')[0];
@@ -286,8 +293,8 @@ test('7. Invited and suspended accounts get no reset email', async () => {
   const pending = `kiran.${RUN}@example.com`; // invited in test 6, never accepted
   outbox = [];
   await api('/api/auth/forgot-password', { method: 'POST', body: { email: pending } });
-  const staff = await User.findOne({ email: `arjun.${RUN}@example.com` });
-  await User.updateOne({ _id: staff._id }, { $set: { status: 'Suspended' } });
+  const staff = await prisma.user.findFirst({ where: { email: `arjun.${RUN}@example.com` } });
+  await prisma.user.update({ where: { id: staff.id }, data: { status: 'Suspended' } });
   await api('/api/auth/forgot-password', { method: 'POST', body: { email: staff.email } });
   await settle();
   assert.equal(outbox.length, 0);

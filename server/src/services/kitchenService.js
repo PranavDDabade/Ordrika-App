@@ -1,15 +1,20 @@
-import mongoose from 'mongoose';
-import { Category } from '../models/Category.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { reassignTableAfterOrderClosed } from './orderService.js';
-import { emitMenuUpdated, emitTableStatusUpdated } from '../socket/socketEvents.js';
-import { Order } from '../models/Order.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
-import { STAFF_VISIBLE_PAYMENT_FILTER, validateOrderTransition } from './orderService.js';
-import { emitOrderStatusUpdated } from '../socket/socketEvents.js';
+import { prisma, withTransaction } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import {
+  buildOrderStatusUpdateData,
+  reassignTableAfterOrderClosed,
+  STAFF_VISIBLE_PAYMENT_FILTER,
+  validateOrderTransition,
+} from './orderService.js';
+import {
+  emitMenuUpdated,
+  emitOrderStatusUpdated,
+  emitTableStatusUpdated,
+} from '../socket/socketEvents.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { formatRejection } from '../utils/formatRejection.js';
 import { refundCancelledOrder } from './refundService.js';
+import { lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
 export const KITCHEN_ACTIVE_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready']);
 export const KITCHEN_TARGET_STATUSES = Object.freeze(['accepted', 'preparing', 'ready']);
@@ -20,12 +25,6 @@ export const KITCHEN_DISALLOWED_STATUSES = Object.freeze([
   'cancelled',
 ]);
 export const KITCHEN_HISTORY_STATUSES = Object.freeze(['completed', 'rejected', 'cancelled']);
-
-const STATUS_TIMESTAMP_KEYS = Object.freeze({
-  accepted: 'acceptedAt',
-  preparing: 'preparingAt',
-  ready: 'readyAt',
-});
 
 const KITCHEN_VISIBLE_PAYMENT_FILTER = STAFF_VISIBLE_PAYMENT_FILTER;
 
@@ -56,7 +55,7 @@ function parseDateFilter(rawDate) {
     throw createKitchenError('Invalid calendar date.', 400);
   }
   const end = new Date(`${str}T23:59:59.999Z`);
-  return { $gte: start, $lte: end };
+  return { gte: start, lte: end };
 }
 
 function parsePagination(query = {}, defaultLimit = 50) {
@@ -77,15 +76,17 @@ function parsePagination(query = {}, defaultLimit = 50) {
 }
 
 export function formatKitchenOrder(order) {
+  const ts = order.timestampsByStatus || {};
   return {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
-    // Which guest at the table placed it, so the kitchen can group a table's orders
     participantLabel: order.participantLabel || '',
     tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
+    billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+    billingPartyLabel: order.billingPartyLabel || '',
     status: order.status,
     items: (order.items || []).map((item) => ({
-      menuItemId: item.menuItemId ? item.menuItemId.toString() : null,
+      menuItemId: item.menuItemId ? String(item.menuItemId) : null,
       name: item.nameSnapshot,
       quantity: item.quantity,
       selectedAddOns: (item.selectedAddOns || []).map((a) => ({
@@ -101,29 +102,25 @@ export function formatKitchenOrder(order) {
     paymentStatus: order.paymentStatus,
     statusReason: order.statusReason || '',
     rejection: formatRejection(order),
-    receivedAt: order.timestampsByStatus?.receivedAt || order.createdAt || null,
-    acceptedAt: order.timestampsByStatus?.acceptedAt || null,
-    preparingAt: order.timestampsByStatus?.preparingAt || null,
-    readyAt: order.timestampsByStatus?.readyAt || null,
-    servedAt: order.timestampsByStatus?.servedAt || null,
-    completedAt: order.timestampsByStatus?.completedAt || null,
-    cancelledAt: order.timestampsByStatus?.cancelledAt || null,
-    rejectedAt: order.timestampsByStatus?.rejectedAt || null,
+    receivedAt: ts.receivedAt || order.receivedAt || order.createdAt || null,
+    acceptedAt: ts.acceptedAt || null,
+    preparingAt: ts.preparingAt || null,
+    readyAt: ts.readyAt || order.readyAt || null,
+    servedAt: ts.servedAt || order.servedAt || null,
+    completedAt: ts.completedAt || order.completedAt || null,
+    cancelledAt: ts.cancelledAt || null,
+    rejectedAt: ts.rejectedAt || null,
     waiterNotifiedAt: order.waiterNotifiedAt || null,
     createdAt: order.createdAt,
     updatedAt: order.updatedAt,
   };
 }
 
-/**
- * GET /api/kitchen/orders
- * Returns active kitchen orders (oldest first) scoped by authenticated cafeId.
- */
 export async function listActiveKitchenOrders({ cafeId, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
   const dateRange = parseDateFilter(query.date);
 
-  let statusFilter = { $in: KITCHEN_ACTIVE_STATUSES };
+  let statusFilter = { in: KITCHEN_ACTIVE_STATUSES };
   if (query.status !== undefined && String(query.status).trim() !== '') {
     const requested = String(query.status).trim().toLowerCase();
     if (!KITCHEN_ACTIVE_STATUSES.includes(requested)) {
@@ -135,22 +132,21 @@ export async function listActiveKitchenOrders({ cafeId, query = {} }) {
     statusFilter = requested;
   }
 
-  const filter = {
-    cafeId: new mongoose.Types.ObjectId(cafeId),
+  const where = {
+    cafeId: String(cafeId),
     status: statusFilter,
     ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+    ...(dateRange ? { createdAt: dateRange } : {}),
   };
 
-  if (dateRange) {
-    filter.createdAt = dateRange;
-  }
-
   const [orders, total] = await Promise.all([
-    Order.find(filter)
-      .sort({ 'timestampsByStatus.receivedAt': 1, createdAt: 1, orderNumber: 1 })
-      .skip(skip)
-      .limit(limit),
-    Order.countDocuments(filter),
+    prisma.order.findMany({
+      where,
+      orderBy: [{ receivedAt: 'asc' }, { createdAt: 'asc' }, { orderNumber: 'asc' }],
+      skip,
+      take: limit,
+    }),
+    prisma.order.count({ where }),
   ]);
 
   return {
@@ -164,15 +160,11 @@ export async function listActiveKitchenOrders({ cafeId, query = {} }) {
   };
 }
 
-/**
- * GET /api/kitchen/orders/history
- * Returns completed, rejected, and cancelled orders (newest first) scoped by cafeId.
- */
 export async function listKitchenOrderHistory({ cafeId, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20);
   const dateRange = parseDateFilter(query.date);
 
-  let statusFilter = { $in: KITCHEN_HISTORY_STATUSES };
+  let statusFilter = { in: KITCHEN_HISTORY_STATUSES };
   if (query.status !== undefined && String(query.status).trim() !== '') {
     const requested = String(query.status).trim().toLowerCase();
     if (!KITCHEN_HISTORY_STATUSES.includes(requested)) {
@@ -184,22 +176,21 @@ export async function listKitchenOrderHistory({ cafeId, query = {} }) {
     statusFilter = requested;
   }
 
-  const filter = {
-    cafeId: new mongoose.Types.ObjectId(cafeId),
+  const where = {
+    cafeId: String(cafeId),
     status: statusFilter,
     ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+    ...(dateRange ? { createdAt: dateRange } : {}),
   };
 
-  if (dateRange) {
-    filter.createdAt = dateRange;
-  }
-
   const [orders, total] = await Promise.all([
-    Order.find(filter)
-      .sort({ updatedAt: -1, orderNumber: -1 })
-      .skip(skip)
-      .limit(limit),
-    Order.countDocuments(filter),
+    prisma.order.findMany({
+      where,
+      orderBy: [{ updatedAt: 'desc' }, { orderNumber: 'desc' }],
+      skip,
+      take: limit,
+    }),
+    prisma.order.count({ where }),
   ]);
 
   return {
@@ -213,16 +204,15 @@ export async function listKitchenOrderHistory({ cafeId, query = {} }) {
   };
 }
 
-/**
- * GET /api/kitchen/orders/:orderNumber
- */
 export async function getKitchenOrderDetails({ cafeId, orderNumber }) {
   const parsedNumber = parseOrderNumber(orderNumber);
 
-  const order = await Order.findOne({
-    cafeId: new mongoose.Types.ObjectId(cafeId),
-    orderNumber: parsedNumber,
-    ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+  const order = await prisma.order.findFirst({
+    where: {
+      cafeId: String(cafeId),
+      orderNumber: parsedNumber,
+      ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+    },
   });
 
   if (!order) {
@@ -232,11 +222,6 @@ export async function getKitchenOrderDetails({ cafeId, orderNumber }) {
   return { order: formatKitchenOrder(order) };
 }
 
-/**
- * PATCH /api/kitchen/orders/:orderNumber/status
- * Atomically enforces allowed kitchen transitions (new -> accepted -> preparing -> ready)
- * and records non-duplicate audit events in SecurityEvent.
- */
 export async function updateKitchenOrderStatus({
   cafeId,
   cafeName,
@@ -266,10 +251,9 @@ export async function updateKitchenOrderStatus({
     );
   }
 
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
-  const existing = await Order.findOne({
-    cafeId: cafeObjectId,
-    orderNumber: parsedNumber,
+  const cid = String(cafeId);
+  const existing = await prisma.order.findUnique({
+    where: { cafeId_orderNumber: { cafeId: cid, orderNumber: parsedNumber } },
   });
 
   if (!existing) {
@@ -277,57 +261,50 @@ export async function updateKitchenOrderStatus({
   }
 
   if (existing.paymentMethod === 'razorpay' && existing.paymentStatus !== 'Paid') {
-    throw createKitchenError(
-      'Cannot update status for an unpaid Razorpay order.',
-      409
-    );
+    throw createKitchenError('Cannot update status for an unpaid Razorpay order.', 409);
   }
 
-  // Reuses centralized lifecycle validator (throws 409 on skipped/backward/terminal transitions)
   validateOrderTransition(existing.status, normalizedNext);
-
-  const tsField = STATUS_TIMESTAMP_KEYS[normalizedNext];
+  const updateData = buildOrderStatusUpdateData(existing, normalizedNext);
   const now = new Date();
 
-  const updated = await Order.findOneAndUpdate(
-    {
-      _id: existing._id,
-      cafeId: cafeObjectId,
+  const claimed = await prisma.order.updateMany({
+    where: {
+      id: existing.id,
+      cafeId: cid,
       status: existing.status,
       ...KITCHEN_VISIBLE_PAYMENT_FILTER,
     },
-    {
-      $set: {
-        status: normalizedNext,
-        [`timestampsByStatus.${tsField}`]: now,
-      },
-    },
-    { new: true }
-  );
+    data: updateData,
+  });
 
-  if (!updated) {
+  if (claimed.count !== 1) {
     throw createKitchenError(
       'Order status was updated concurrently by another request. Please refresh and retry.',
       409
     );
   }
 
-  await SecurityEvent.create({
-    event: `Kitchen order #${updated.orderNumber}: ${existing.status} -> ${normalizedNext}`,
-    action: 'kitchen.order.status_updated',
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeObjectId,
-    workspaceName: cafeName || 'Cafe workspace',
-    orderId: updated._id,
-    orderNumber: updated.orderNumber,
-    previousStatus: existing.status,
-    newStatus: normalizedNext,
-    occurredAt: now,
+  const updated = await prisma.order.findUnique({ where: { id: existing.id } });
+
+  await prisma.securityEvent.create({
+    data: {
+      event: `Kitchen order #${updated.orderNumber}: ${existing.status} -> ${normalizedNext}`,
+      action: 'kitchen.order.status_updated',
+      userId: user.id || user._id,
+      userName: user.name,
+      cafeId: cid,
+      workspaceName: cafeName || 'Cafe workspace',
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      previousStatus: existing.status,
+      newStatus: normalizedNext,
+      occurredAt: now,
+    },
   });
 
   emitOrderStatusUpdated({
-    cafeId: cafeObjectId,
+    cafeId: cid,
     order: updated,
     previousStatus: existing.status,
   });
@@ -340,45 +317,39 @@ export async function updateKitchenOrderStatus({
   };
 }
 
-/**
- * GET /api/kitchen/stats
- * Aggregates kitchen board counts for the authenticated cafe excluding unpaid Razorpay orders.
- */
 export async function getKitchenStats({ cafeId }) {
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const cid = String(cafeId);
   const startOfToday = new Date();
   startOfToday.setUTCHours(0, 0, 0, 0);
   const endOfToday = new Date();
   endOfToday.setUTCHours(23, 59, 59, 999);
 
-  // Active orders are few and found through the {cafeId, status} index; "completed today"
-  // uses the completedAt index. Neither reads the cafe's whole order history.
-  const completedBase = { cafeId: cafeObjectId, status: 'completed', ...KITCHEN_VISIBLE_PAYMENT_FILTER };
+  const completedBase = { cafeId: cid, status: 'completed', ...KITCHEN_VISIBLE_PAYMENT_FILTER };
   const [activeRows, completedWithTime, completedWithoutTime] = await Promise.all([
-    Order.aggregate([
-      {
-        $match: {
-          cafeId: cafeObjectId,
-          status: { $in: KITCHEN_ACTIVE_STATUSES },
-          ...KITCHEN_VISIBLE_PAYMENT_FILTER,
-        },
+    prisma.order.groupBy({
+      by: ['status'],
+      where: {
+        cafeId: cid,
+        status: { in: KITCHEN_ACTIVE_STATUSES },
+        ...KITCHEN_VISIBLE_PAYMENT_FILTER,
       },
-      { $group: { _id: '$status', count: { $sum: 1 } } },
-    ]),
-    // Two simple counts (they never overlap) so each one can use the {cafeId, status,
-    // completedAt} index; a single query with nested $or made MongoDB scan every order.
-    Order.countDocuments({
-      ...completedBase,
-      'timestampsByStatus.completedAt': { $gte: startOfToday, $lte: endOfToday },
+      _count: { _all: true },
     }),
-    Order.countDocuments({
-      ...completedBase,
-      'timestampsByStatus.completedAt': null,
-      updatedAt: { $gte: startOfToday, $lte: endOfToday },
+    prisma.order.count({
+      where: {
+        ...completedBase,
+        completedAt: { gte: startOfToday, lte: endOfToday },
+      },
+    }),
+    prisma.order.count({
+      where: {
+        ...completedBase,
+        completedAt: null,
+        updatedAt: { gte: startOfToday, lte: endOfToday },
+      },
     }),
   ]);
   const completedTodayCount = completedWithTime + completedWithoutTime;
-  const result = { byActiveStatus: activeRows };
 
   const counts = {
     new: 0,
@@ -387,9 +358,9 @@ export async function getKitchenStats({ cafeId }) {
     ready: 0,
   };
 
-  for (const row of result?.byActiveStatus || []) {
-    if (Object.hasOwn(counts, row._id)) {
-      counts[row._id] = row.count;
+  for (const row of activeRows) {
+    if (Object.hasOwn(counts, row.status)) {
+      counts[row.status] = row._count._all;
     }
   }
 
@@ -405,20 +376,14 @@ export async function getKitchenStats({ cafeId }) {
   };
 }
 
-// ─── Rejection & stock (kitchen) ─────────────────────────────────────────────
-
 export const KITCHEN_REJECTION_REASONS = Object.freeze({
   out_of_stock: 'Item out of stock',
   kitchen_busy: 'Kitchen is too busy right now',
+  equipment_issue: 'Kitchen equipment or preparation issue',
   closing: 'Kitchen is closing',
   other: 'Kitchen could not prepare this order',
 });
 
-/**
- * PATCH /api/kitchen/orders/:orderNumber/reject
- * Rejects a new/accepted/preparing order with a reason. For "out_of_stock", the chosen items
- * are marked Sold out on the menu straight away so no one else can order them.
- */
 export async function rejectKitchenOrder({
   cafeId,
   cafeName,
@@ -437,12 +402,14 @@ export async function rejectKitchenOrder({
     );
   }
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 160) : '';
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const cid = String(cafeId);
 
-  const existing = await Order.findOne({
-    cafeId: cafeObjectId,
-    orderNumber: parsedNumber,
-    ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+  const existing = await prisma.order.findFirst({
+    where: {
+      cafeId: cid,
+      orderNumber: parsedNumber,
+      ...KITCHEN_VISIBLE_PAYMENT_FILTER,
+    },
   });
   if (!existing) throw createKitchenError('Order not found.', 404);
   validateOrderTransition(existing.status, 'rejected');
@@ -462,71 +429,80 @@ export async function rejectKitchenOrder({
     .map((i) => i.nameSnapshot);
   const reasonText =
     reason === 'out_of_stock'
-      ? `Out of stock: ${[...new Set(outNames)].join(', ')}`
-      : note || KITCHEN_REJECTION_REASONS[reason];
+      ? note
+        ? `Out of stock: ${[...new Set(outNames)].join(', ')} (${note})`
+        : `Out of stock: ${[...new Set(outNames)].join(', ')}`
+      : reason === 'other'
+        ? note || KITCHEN_REJECTION_REASONS[reason]
+        : note
+          ? `${KITCHEN_REJECTION_REASONS[reason]} (${note})`
+          : KITCHEN_REJECTION_REASONS[reason];
 
   const now = new Date();
-  const session = await mongoose.startSession();
   let updated = null;
   let tableDoc = null;
-  try {
-    await session.withTransaction(async () => {
-      updated = await Order.findOneAndUpdate(
-        { _id: existing._id, cafeId: cafeObjectId, status: existing.status },
-        {
-          $set: {
-            status: 'rejected',
-            statusReason: reasonText.slice(0, 250),
-            'timestampsByStatus.rejectedAt': now,
-            rejection: { reason, outOfStockItems: outOfStockIds },
-          },
-        },
-        { new: true, session }
-      );
-      if (!updated) {
-        throw createKitchenError('Order was updated by someone else. Please refresh and retry.', 409);
-      }
-      tableDoc = await reassignTableAfterOrderClosed(
-        { cafeId: cafeObjectId, tableId: updated.tableId, closedOrderId: updated._id },
-        session
-      );
-      if (outOfStockIds.length) {
-        await MenuItem.updateMany(
-          { _id: { $in: outOfStockIds }, cafeId: cafeObjectId },
-          { $set: { availability: 'Sold out', soldOutReason: 'Marked out of stock by kitchen' } },
-          { session }
-        );
-      }
-    });
-  } finally {
-    await session.endSession();
-  }
 
-  await SecurityEvent.create({
-    event: `Kitchen rejected order #${updated.orderNumber}: ${reasonText}`,
-    action: 'kitchen.order.rejected',
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeObjectId,
-    workspaceName: cafeName || 'Cafe workspace',
-    orderId: updated._id,
-    orderNumber: updated.orderNumber,
-    previousStatus: existing.status,
-    newStatus: 'rejected',
-    occurredAt: now,
+  await withTransaction(async (tx) => {
+    await lockBillingParties([existing.billingPartyId], tx);
+    const ts = { ...(existing.timestampsByStatus || {}), rejectedAt: now.toISOString() };
+    const claimed = await tx.order.updateMany({
+      where: { id: existing.id, cafeId: cid, status: existing.status },
+      data: {
+        status: 'rejected',
+        statusReason: reasonText.slice(0, 250),
+        timestampsByStatus: ts,
+        rejection: { reason, outOfStockItems: outOfStockIds },
+      },
+    });
+    if (claimed.count !== 1) {
+      throw createKitchenError('Order was updated by someone else. Please refresh and retry.', 409);
+    }
+    updated = await tx.order.findUnique({ where: { id: existing.id } });
+    if (updated?.billingPartyId) {
+      await syncBillingPartyPaymentState(updated.billingPartyId, tx);
+    }
+    tableDoc = await reassignTableAfterOrderClosed(
+      { cafeId: cid, tableId: updated.tableId, closedOrderId: updated.id },
+      tx
+    );
+    if (outOfStockIds.length) {
+      await tx.menuItem.updateMany({
+        where: { id: { in: outOfStockIds }, cafeId: cid },
+        data: { availability: 'Sold out', soldOutReason: 'Marked out of stock by kitchen' },
+      });
+    }
   });
 
-  emitOrderStatusUpdated({ cafeId: cafeObjectId, order: updated, previousStatus: existing.status });
-  if (tableDoc) emitTableStatusUpdated({ cafeId: cafeObjectId, table: tableDoc });
+  await prisma.securityEvent.create({
+    data: {
+      event: `Kitchen rejected order #${updated.orderNumber}: ${reasonText}`,
+      action: 'kitchen.order.rejected',
+      userId: user.id || user._id,
+      userName: user.name,
+      cafeId: cid,
+      workspaceName: cafeName || 'Cafe workspace',
+      orderId: updated.id,
+      orderNumber: updated.orderNumber,
+      previousStatus: existing.status,
+      newStatus: 'rejected',
+      occurredAt: now,
+    },
+  });
+
+  emitOrderStatusUpdated({ cafeId: cid, order: updated, previousStatus: existing.status });
+  if (tableDoc) emitTableStatusUpdated({ cafeId: cid, table: tableDoc });
   for (const id of outOfStockIds) {
-    emitMenuUpdated({ cafeId: cafeObjectId, action: 'availability_updated', item: { _id: id, availability: 'Sold out' } });
+    emitMenuUpdated({
+      cafeId: cid,
+      action: 'availability_updated',
+      item: { id, availability: 'Sold out' },
+    });
   }
   await afterOrderStatusChange({ order: updated });
 
-  // A paid online order that will not be made is refunded automatically
   updated =
     (await refundCancelledOrder({
-      orderId: updated._id,
+      orderId: updated.id,
       reason: updated.statusReason,
       razorpayGateway,
       razorpayConfig,
@@ -537,10 +513,10 @@ export async function rejectKitchenOrder({
 
 function formatKitchenMenuItem(item, categoryMap) {
   return {
-    id: item._id.toString(),
+    id: item.id,
     name: item.name,
-    categoryId: item.categoryId.toString(),
-    categoryName: categoryMap.get(item.categoryId.toString())?.name || '',
+    categoryId: item.categoryId,
+    categoryName: categoryMap.get(String(item.categoryId))?.name || '',
     availability: item.availability,
     stockQuantity: Number.isInteger(item.stockQuantity) ? item.stockQuantity : null,
     soldOutReason: item.soldOutReason || '',
@@ -548,54 +524,63 @@ function formatKitchenMenuItem(item, categoryMap) {
   };
 }
 
-/** GET /api/kitchen/menu — every item with its availability and stock, grouped by category order. */
 export async function listKitchenMenu({ cafeId }) {
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
+  const cid = String(cafeId);
   const [categories, items] = await Promise.all([
-    Category.find({ cafeId: cafeObjectId }).sort({ displayOrder: 1, name: 1 }),
-    MenuItem.find({ cafeId: cafeObjectId }).sort({ name: 1 }),
+    prisma.category.findMany({
+      where: { cafeId: cid },
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+    }),
+    prisma.menuItem.findMany({
+      where: { cafeId: cid },
+      orderBy: { name: 'asc' },
+    }),
   ]);
-  const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
-  const order = new Map(categories.map((c, i) => [c._id.toString(), i]));
-  items.sort((a, b) => (order.get(a.categoryId.toString()) ?? 999) - (order.get(b.categoryId.toString()) ?? 999));
+  const categoryMap = new Map(categories.map((c) => [String(c.id), c]));
+  const order = new Map(categories.map((c, i) => [String(c.id), i]));
+  items.sort((a, b) => (order.get(String(a.categoryId)) ?? 999) - (order.get(String(b.categoryId)) ?? 999));
   return {
-    categories: categories.map((c) => ({ id: c._id.toString(), name: c.name })),
+    categories: categories.map((c) => ({ id: c.id, name: c.name })),
     items: items.map((i) => formatKitchenMenuItem(i, categoryMap)),
   };
 }
 
-/**
- * PATCH /api/kitchen/menu/:itemId/stock
- * Body: { availability?: 'Available'|'Sold out', stockQuantity?: number|null }
- * Kitchen staff can switch an item off/on and set how many portions are left.
- */
 export async function updateKitchenMenuStock({ cafeId, cafeName, user, itemId, body = {} }) {
-  if (!mongoose.Types.ObjectId.isValid(String(itemId || ''))) {
+  if (!isValidId(String(itemId || ''))) {
     throw createKitchenError('Menu item not found.', 404);
   }
-  const cafeObjectId = new mongoose.Types.ObjectId(cafeId);
-  const item = await MenuItem.findOne({ _id: itemId, cafeId: cafeObjectId });
+  const cid = String(cafeId);
+  const item = await prisma.menuItem.findFirst({
+    where: { id: String(itemId).trim(), cafeId: cid },
+  });
   if (!item) throw createKitchenError('Menu item not found.', 404);
 
   if (body.availability === undefined && body.stockQuantity === undefined) {
     throw createKitchenError('Send availability and/or stockQuantity.', 400);
   }
 
+  let nextStock = item.stockQuantity;
+  let nextAvailability = item.availability;
+  let nextReason = item.soldOutReason;
+
   if (body.stockQuantity !== undefined) {
     const raw = body.stockQuantity;
     if (raw === null || raw === '') {
-      item.stockQuantity = null;
+      nextStock = null;
     } else {
       const n = Number(raw);
       if (!Number.isInteger(n) || n < 0 || n > 100000) {
-        throw createKitchenError('stockQuantity must be a whole number between 0 and 100000, or empty.', 400);
+        throw createKitchenError(
+          'stockQuantity must be a whole number between 0 and 100000, or empty.',
+          400
+        );
       }
-      item.stockQuantity = n;
+      nextStock = n;
       if (n === 0) {
-        item.availability = 'Sold out';
-        item.soldOutReason = 'Stock ran out';
-      } else if (body.availability === undefined && item.availability === 'Sold out') {
-        item.availability = 'Available';
+        nextAvailability = 'Sold out';
+        nextReason = 'Stock ran out';
+      } else if (body.availability === undefined && nextAvailability === 'Sold out') {
+        nextAvailability = 'Available';
       }
     }
   }
@@ -604,29 +589,42 @@ export async function updateKitchenMenuStock({ cafeId, cafeName, user, itemId, b
     if (!['Available', 'Sold out'].includes(body.availability)) {
       throw createKitchenError('availability must be "Available" or "Sold out".', 400);
     }
-    item.availability = body.availability;
+    nextAvailability = body.availability;
     if (body.availability === 'Sold out') {
-      item.soldOutReason = 'Marked out of stock by kitchen';
-    } else if (item.stockQuantity === 0) {
-      // Turning an item back on with no count left switches stock tracking off
-      item.stockQuantity = null;
+      nextReason = 'Marked out of stock by kitchen';
+    } else if (nextStock === 0) {
+      nextStock = null;
     }
   }
-  if (item.availability === 'Available') item.soldOutReason = '';
+  if (nextAvailability === 'Available') nextReason = '';
 
-  await item.save();
-
-  await SecurityEvent.create({
-    event: `Kitchen set "${item.name}" to ${item.availability}${Number.isInteger(item.stockQuantity) ? ` (${item.stockQuantity} left)` : ''}`,
-    action: 'kitchen.menu.stock_updated',
-    userId: user._id,
-    userName: user.name,
-    cafeId: cafeObjectId,
-    workspaceName: cafeName || 'Cafe workspace',
-    occurredAt: new Date(),
+  const updatedItem = await prisma.menuItem.update({
+    where: { id: item.id },
+    data: {
+      stockQuantity: nextStock,
+      availability: nextAvailability,
+      soldOutReason: nextReason,
+    },
   });
 
-  emitMenuUpdated({ cafeId: cafeObjectId, action: 'availability_updated', item });
-  const category = await Category.findById(item.categoryId);
-  return { item: formatKitchenMenuItem(item, new Map(category ? [[category._id.toString(), category]] : [])) };
+  await prisma.securityEvent.create({
+    data: {
+      event: `Kitchen set "${updatedItem.name}" to ${updatedItem.availability}${Number.isInteger(updatedItem.stockQuantity) ? ` (${updatedItem.stockQuantity} left)` : ''}`,
+      action: 'kitchen.menu.stock_updated',
+      userId: user.id || user._id,
+      userName: user.name,
+      cafeId: cid,
+      workspaceName: cafeName || 'Cafe workspace',
+      occurredAt: new Date(),
+    },
+  });
+
+  emitMenuUpdated({ cafeId: cid, action: 'availability_updated', item: updatedItem });
+  const category = await prisma.category.findUnique({ where: { id: updatedItem.categoryId } });
+  return {
+    item: formatKitchenMenuItem(
+      updatedItem,
+      new Map(category ? [[String(category.id), category]] : [])
+    ),
+  };
 }

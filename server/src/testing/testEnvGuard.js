@@ -3,18 +3,18 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { validateEnv } from '../config/env.js';
 
-const FORBIDDEN_SHARED_DB_NAMES = new Set(['', 'test', 'cafeflow', 'admin', 'local', 'config', 'prod', 'production']);
+const FORBIDDEN_SHARED_DB_NAMES = new Set(['', 'test', 'cafeflow', 'admin', 'local', 'config', 'prod', 'production', 'postgres']);
 
 /**
- * Extracts the MongoDB database name from a connection URI without logging or returning credentials.
+ * Extracts the PostgreSQL database name from a connection URI without logging or returning credentials.
  */
-export function extractMongoDbName(uri) {
+export function extractPostgresDbName(uri) {
   if (!uri || typeof uri !== 'string') return '';
   try {
     const normalized = uri
       .trim()
-      .replace(/^mongodb\+srv:\/\//i, 'https://')
-      .replace(/^mongodb:\/\//i, 'http://');
+      .replace(/^postgresql:\/\//i, 'https://')
+      .replace(/^postgres:\/\//i, 'https://');
     const parsed = new URL(normalized);
     const dbName = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
     return dbName.trim();
@@ -40,20 +40,20 @@ export function assertIsolatedTestConfig(envMap, { devDbName = '' } = {}) {
     );
   }
 
-  const uri = String(envMap.MONGODB_URI || '').trim();
-  if (!uri || uri.includes('<username>') || uri.includes('<password>') || uri.includes('<cluster>')) {
+  const uri = String(envMap.DATABASE_URL || '').trim();
+  if (!uri || uri.includes('<username>') || uri.includes('<password>') || uri.includes('<host>')) {
     throw new Error(
-      'MONGODB_URI in server/.env.test is missing or still contains placeholder tokens.'
+      'DATABASE_URL in server/.env.test is missing or still contains placeholder tokens.'
     );
   }
 
-  const dbName = extractMongoDbName(uri);
+  const dbName = extractPostgresDbName(uri);
   const explicitDbName = String(envMap.TEST_DB_NAME || '').trim();
   const effectiveDbName = dbName || explicitDbName;
 
   if (!effectiveDbName) {
     throw new Error(
-      'MONGODB_URI in server/.env.test must include an explicit isolated database name (e.g. /cafeflow_e2e_test).'
+      'DATABASE_URL in server/.env.test must include an explicit isolated database name (e.g. /cafeflow_e2e_test).'
     );
   }
 
@@ -102,7 +102,7 @@ export function loadAndVerifyTestEnv({ serverRoot = process.cwd() } = {}) {
   const devEnvPath = path.join(serverRoot, '.env');
   if (fs.existsSync(devEnvPath)) {
     const parsedDevEnv = dotenv.parse(fs.readFileSync(devEnvPath, 'utf8'));
-    devDbName = extractMongoDbName(parsedDevEnv.MONGODB_URI) || 'test';
+    devDbName = extractPostgresDbName(parsedDevEnv.DATABASE_URL) || 'test';
   }
 
   const summary = assertIsolatedTestConfig(parsedTestEnv, { devDbName });

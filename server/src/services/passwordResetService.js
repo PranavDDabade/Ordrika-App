@@ -1,21 +1,16 @@
-import { User } from '../models/User.js';
-import { Cafe } from '../models/Cafe.js';
-import { SecurityEvent } from '../models/SecurityEvent.js';
+import { prisma } from '../config/db.js';
+import { generateRandomToken, hashPassword, hashToken } from '../models/User.js';
 import { appUrl, isEmailConfigured, sendEmail } from './emailService.js';
 import { passwordChangedEmail, passwordResetEmail } from './emailTemplates.js';
 
 export const RESET_TOKEN_TTL_MINUTES = 30;
-// A second request for the same account within this window sends nothing (stops inbox flooding)
 export const RESET_REQUEST_COOLDOWN_MS = 60 * 1000;
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 128;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Accounts that can reset: anyone who could sign in. Invited staff use their invite link instead,
-// and a suspended account must be restored by the cafe owner first.
 const RESETTABLE_STATUSES = ['Active', 'On shift', 'Off shift'];
 
-// The same answer whether or not the email has an account, so the form can't reveal who signs up
 export const FORGOT_PASSWORD_MESSAGE =
   'If an account uses that email, we have sent a link to reset the password. Check your inbox and spam folder.';
 
@@ -52,15 +47,17 @@ function maskEmail(email) {
 
 async function audit({ user, cafe, action, event, ip }) {
   try {
-    await SecurityEvent.create({
-      event,
-      action,
-      userId: user._id,
-      userName: user.name,
-      cafeId: user.cafeId || null,
-      workspaceName: cafe?.name || (user.cafeId ? '' : 'CafeFlow Platform'),
-      reason: ip ? `IP ${String(ip).slice(0, 60)}` : '',
-      occurredAt: new Date(),
+    await prisma.securityEvent.create({
+      data: {
+        event,
+        action,
+        userId: user.id,
+        userName: user.name,
+        cafeId: user.cafeId || null,
+        workspaceName: cafe?.name || (user.cafeId ? '' : 'CafeFlow Platform'),
+        reason: ip ? `IP ${String(ip).slice(0, 60)}` : '',
+        occurredAt: new Date(),
+      },
     });
   } catch (err) {
     console.error(`[password-reset] audit failed: ${err?.message || err}`);
@@ -69,40 +66,45 @@ async function audit({ user, cafe, action, event, ip }) {
 
 /**
  * POST /api/auth/forgot-password
- * Creates a one-time reset link for every workspace this email signs in to and emails them in one
- * message. Always resolves the same way, so callers reply with FORGOT_PASSWORD_MESSAGE whatever
- * happened. Returns how many accounts got a link (for tests and logs only, never the response).
  */
 export async function requestPasswordReset({ email: rawEmail, ip = '' }) {
   const email = normalizeEmail(rawEmail);
   if (!email) throw httpError('A valid email address is required.', 400);
 
   const now = Date.now();
-  const candidates = await User.find({ email, status: { $in: RESETTABLE_STATUSES } }).select(
-    '+resetRequestedAt'
-  );
+  const candidates = await prisma.user.findMany({
+    where: { email, status: { in: RESETTABLE_STATUSES } },
+  });
   const due = candidates.filter(
-    (u) => !u.resetRequestedAt || now - u.resetRequestedAt.getTime() >= RESET_REQUEST_COOLDOWN_MS
+    (u) => !u.resetRequestedAt || now - new Date(u.resetRequestedAt).getTime() >= RESET_REQUEST_COOLDOWN_MS
   );
   if (due.length === 0) return { accounts: 0, emailed: false };
 
-  const cafeIds = due.map((u) => u.cafeId).filter(Boolean);
+  const cafeIds = [...new Set(due.map((u) => u.cafeId).filter(Boolean))];
   const cafes = cafeIds.length
-    ? await Cafe.find({ _id: { $in: cafeIds } }).select('_id name slug status').lean()
+    ? await prisma.cafe.findMany({
+        where: { id: { in: cafeIds } },
+        select: { id: true, name: true, slug: true, status: true },
+      })
     : [];
-  const cafeById = new Map(cafes.map((c) => [String(c._id), c]));
+  const cafeById = new Map(cafes.map((c) => [c.id, c]));
 
   const expiresAt = new Date(now + RESET_TOKEN_TTL_MINUTES * 60 * 1000);
   const accounts = [];
   for (const user of due) {
-    const cafe = user.cafeId ? cafeById.get(String(user.cafeId)) : null;
-    if (user.cafeId && !cafe) continue; // account of a deleted cafe
-    const { rawToken, tokenHash } = User.generateRandomToken(32);
-    // A new request replaces any earlier link, so only the newest email works
-    await User.updateOne(
-      { _id: user._id },
-      { $set: { resetTokenHash: tokenHash, resetExpiresAt: expiresAt, resetRequestedAt: new Date(now) } }
-    );
+    const cafe = user.cafeId ? cafeById.get(user.cafeId) : null;
+    if (user.cafeId && !cafe) continue;
+    const { rawToken, tokenHash } = generateRandomToken(32);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        resetTokenHash: tokenHash,
+        resetExpiresAt: expiresAt,
+        resetRequestedAt: new Date(now),
+      },
+    });
+
     accounts.push({
       user,
       cafe,
@@ -135,14 +137,14 @@ export async function requestPasswordReset({ email: rawEmail, ip = '' }) {
   return { accounts: accounts.length, emailed: result.sent, emailConfigured: isEmailConfigured() };
 }
 
-async function findUserByResetToken(rawToken, extraFields = '') {
+async function findUserByResetToken(rawToken) {
   const token = typeof rawToken === 'string' ? rawToken.trim() : '';
   if (!/^[a-f0-9]{64}$/.test(token)) return null;
-  const user = await User.findOne({ resetTokenHash: User.hashToken(token) }).select(
-    `+resetTokenHash +resetExpiresAt ${extraFields}`.trim()
-  );
+  const user = await prisma.user.findFirst({
+    where: { resetTokenHash: hashToken(token) },
+  });
   if (!user) return null;
-  if (!user.resetExpiresAt || user.resetExpiresAt.getTime() <= Date.now()) return null;
+  if (!user.resetExpiresAt || new Date(user.resetExpiresAt).getTime() <= Date.now()) return null;
   if (!RESETTABLE_STATUSES.includes(user.status)) return null;
   return user;
 }
@@ -152,12 +154,13 @@ const INVALID_LINK =
 
 /**
  * POST /api/auth/reset-password/verify
- * Lets the reset page say whose password it is changing before the user types a new one.
  */
 export async function verifyPasswordResetToken({ token }) {
   const user = await findUserByResetToken(token);
   if (!user) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
-  const cafe = user.cafeId ? await Cafe.findById(user.cafeId).select('name').lean() : null;
+  const cafe = user.cafeId
+    ? await prisma.cafe.findUnique({ where: { id: user.cafeId }, select: { name: true } })
+    : null;
   return {
     email: maskEmail(user.email),
     cafeName: cafe?.name || '',
@@ -168,28 +171,31 @@ export async function verifyPasswordResetToken({ token }) {
 
 /**
  * POST /api/auth/reset-password
- * Sets the new password, uses up the link, signs the account out everywhere and emails a notice.
  */
 export async function resetPassword({ token, password, ip = '' }) {
   validateNewPassword(password);
-  const user = await findUserByResetToken(token, '+passwordHash +activeSessions');
+  const user = await findUserByResetToken(token);
   if (!user) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
 
-  // Use the link up first, atomically, so two submits of the same link can't both succeed
-  const claimed = await User.updateOne(
-    { _id: user._id, resetTokenHash: user.resetTokenHash },
-    { $set: { resetTokenHash: null, resetExpiresAt: null } }
-  );
-  if (claimed.modifiedCount !== 1) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
+  const newPasswordHash = await hashPassword(password);
+  const changedAt = new Date();
 
-  await user.setPassword(password);
-  user.resetTokenHash = null;
-  user.resetExpiresAt = null;
-  user.passwordChangedAt = new Date();
-  user.revokeAllSessions();
-  await user.save();
+  const claimed = await prisma.user.updateMany({
+    where: { id: user.id, resetTokenHash: user.resetTokenHash },
+    data: {
+      passwordHash: newPasswordHash,
+      resetTokenHash: null,
+      resetExpiresAt: null,
+      passwordChangedAt: changedAt,
+      activeSessions: [],
+      tokenVersion: { increment: 1 },
+    },
+  });
+  if (claimed.count !== 1) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
 
-  const cafe = user.cafeId ? await Cafe.findById(user.cafeId).select('name slug').lean() : null;
+  const cafe = user.cafeId
+    ? await prisma.cafe.findUnique({ where: { id: user.cafeId }, select: { name: true, slug: true } })
+    : null;
   await audit({
     user,
     cafe,
@@ -201,17 +207,15 @@ export async function resetPassword({ token, password, ip = '' }) {
   const notice = passwordChangedEmail({
     name: user.name,
     cafeName: cafe?.name || '',
-    when: user.passwordChangedAt,
+    when: changedAt,
     loginUrl: appUrl('/login'),
     forgotUrl: appUrl('/forgot-password'),
   });
-  // Not awaited: the new password works whether or not the notice gets through
   sendEmail({
     to: user.email,
     ...notice,
     tags: [{ name: 'category', value: 'password_changed' }],
   }).catch(() => {});
 
-  // The login page uses the slug to open the right workspace when one email has several
   return { email: user.email, cafeSlug: cafe?.slug || null };
 }

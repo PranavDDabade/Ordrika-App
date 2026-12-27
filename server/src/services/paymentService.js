@@ -1,8 +1,8 @@
+import { prisma, withTransaction } from '../config/db.js';
+import { isUniqueViolation } from '../utils/prismaErrors.js';
+import { hashTrackingToken } from '../models/Order.js';
 import { handleBillWebhook } from './billPaymentService.js';
 import { handleSubscriptionWebhook } from './subscription/subscriptionBillingService.js';
-import mongoose from 'mongoose';
-import { Order } from '../models/Order.js';
-import { Payment } from '../models/Payment.js';
 import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { resolveCafeBySlug } from './qrService.js';
 import {
@@ -13,6 +13,7 @@ import {
 } from './razorpayClient.js';
 import { refundPayment } from './refundService.js';
 import { emitPaymentCaptured, emitPaymentFailed } from '../socket/socketEvents.js';
+import { lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
 const TERMINAL_ORDER_STATUSES = ['completed', 'cancelled', 'rejected'];
 const ACTIVE_PAYMENT_ATTEMPT_STATUSES = ['created', 'pending', 'authorized'];
@@ -39,64 +40,77 @@ export async function resolveAuthorizedCustomerOrder({ cafeSlug, orderNumber, ra
     );
   }
 
-  const trackingTokenHash = Order.hashTrackingToken(rawTrackingToken.trim());
-  const order = await Order.findOne({
-    cafeId: cafe._id,
-    orderNumber: parsedNumber,
-    trackingTokenHash,
+  const trackingTokenHash = hashTrackingToken(rawTrackingToken.trim());
+  const order = await prisma.order.findFirst({
+    where: {
+      cafeId: cafe.id,
+      orderNumber: parsedNumber,
+      trackingTokenHash,
+    },
   });
 
   if (!order) {
     throw createPaymentError('Invalid tracking token or order not found.', 401);
   }
 
-  return { cafe, order };
+  return { cafe, order: { ...order, _id: order.id } };
 }
 
-/**
- * Applies a captured Razorpay payment to the order. Call inside a transaction and save both after.
- * `refund` is true when the money must go back: the order was already paid another way, or closed.
- */
-function applyCapturedPayment({ order, payment, gatewayPayment = {} }) {
-  payment.providerPaymentId = gatewayPayment.id || payment.providerPaymentId;
-  payment.method = gatewayPayment.method || payment.method || '';
-  payment.signatureVerified = true;
-  payment.capturedAt = payment.capturedAt || new Date();
+function buildCapturedPaymentAndOrderPatches({ order, payment, gatewayPayment = {} }) {
+  const now = new Date();
+  const paymentPatch = {
+    providerPaymentId: gatewayPayment.id || payment.providerPaymentId,
+    method: gatewayPayment.method || payment.method || '',
+    signatureVerified: true,
+    capturedAt: payment.capturedAt || now,
+  };
 
-  // Second online payment for the same order. The order keeps its first payment, and a unique
-  // index allows one "captured" payment per order, so this one is only marked for refund.
   if (order.paymentMethod === 'razorpay' && ['Paid', 'Refunded'].includes(order.paymentStatus)) {
-    return { duplicate: true, refund: true, newlyPaid: false };
+    return {
+      duplicate: true,
+      refund: true,
+      newlyPaid: false,
+      paymentPatch,
+      orderPatch: null,
+    };
   }
 
-  payment.status = 'captured';
+  paymentPatch.status = 'captured';
 
-  // Paid at the counter after switching away from online payment
   if (
     order.paymentMethod !== 'razorpay' &&
     (order.paymentStatus === 'Paid' || order.status === 'completed')
   ) {
-    return { duplicate: false, refund: true, newlyPaid: false };
+    return {
+      duplicate: false,
+      refund: true,
+      newlyPaid: false,
+      paymentPatch,
+      orderPatch: null,
+    };
   }
 
   const kitchenAlreadyHasOrder = order.paymentMethod !== 'razorpay';
-  order.paymentMethod = 'razorpay';
-  order.paymentStatus = 'Paid';
-  order.paidAt = order.paidAt || new Date();
-  order.latestPaymentId = payment._id;
+  const orderPatch = {
+    paymentMethod: 'razorpay',
+    paymentStatus: 'Paid',
+    paidAt: order.paidAt || now,
+    latestPaymentId: payment.id,
+  };
+
   return {
     duplicate: false,
     refund: ['cancelled', 'rejected'].includes(order.status),
     newlyPaid: !kitchenAlreadyHasOrder,
+    paymentPatch,
+    orderPatch,
   };
 }
 
-/** Notifies screens after a capture is committed, and starts a refund when one is due. */
 async function finishCapture({ order, payment, result, razorpayGateway, razorpayConfig }) {
   if (!result.duplicate) {
     emitPaymentCaptured({ cafeId: order.cafeId, order, payment, newlyPaid: result.newlyPaid });
   }
-  // The kitchen only sees online orders once paid, so that is when the guest hears "order received"
   if (!result.duplicate && result.newlyPaid && !result.refund) {
     void notifyOrderReceived({ order });
   }
@@ -106,7 +120,7 @@ async function finishCapture({ order, payment, result, razorpayGateway, razorpay
     ? `Paid after the order was ${order.status}`
     : 'Order was already paid';
   const refunded = await refundPayment({
-    paymentId: payment._id,
+    paymentId: payment.id,
     reason,
     razorpayGateway,
     razorpayConfig,
@@ -114,7 +128,6 @@ async function finishCapture({ order, payment, result, razorpayGateway, razorpay
   return refunded || order;
 }
 
-/** Captures an authorised payment, but only while the order can still be served. */
 async function captureIfAuthorized({ gateway, gatewayPayment, order, payment }) {
   if (
     gatewayPayment?.status !== 'authorized' ||
@@ -132,30 +145,29 @@ async function captureIfAuthorized({ gateway, gatewayPayment, order, payment }) 
     );
     return captured?.status === 'captured' ? { ...gatewayPayment, ...captured } : gatewayPayment;
   } catch {
-    return gatewayPayment; // Stays authorised; checked again later
+    return gatewayPayment;
   }
 }
 
-// A payment Razorpay has only just created is probably still being approved in the UPI app
 const IN_PROGRESS_WINDOW_MS = 15 * 60 * 1000;
 
-/**
- * Asks Razorpay whether an order has really been paid and saves the answer. Needed because the
- * browser can close before it reports a payment, and webhooks can be missing or late.
- * state: 'paid' | 'processing' | 'unpaid' | 'unknown' (Razorpay could not be asked)
- */
 export async function reconcileOrderPayment({ order, razorpayGateway = null, razorpayConfig = {} }) {
-  const readOrder = () => Order.findById(order._id);
+  const orderId = String(order.id || order._id);
+  const readOrder = () => prisma.order.findUnique({ where: { id: orderId } });
+
   if (order.paymentStatus === 'Paid' && order.paymentMethod === 'razorpay') {
     return { state: 'paid', order };
   }
 
-  const attempts = await Payment.find({
-    orderId: order._id,
-    provider: 'razorpay',
-    status: { $nin: FINAL_PAID_PAYMENT_STATUSES },
-    refundState: { $nin: ['pending', 'processed', 'failed'] },
-  }).sort({ createdAt: -1 });
+  const attempts = await prisma.payment.findMany({
+    where: {
+      orderId,
+      provider: 'razorpay',
+      status: { notIn: FINAL_PAID_PAYMENT_STATUSES },
+      refundState: { notIn: ['pending', 'processed', 'failed'] },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
 
   let state = 'unpaid';
   for (const payment of attempts) {
@@ -189,7 +201,7 @@ export async function reconcileOrderPayment({ order, razorpayGateway = null, raz
       });
 
       if (gatewayPayment.status === 'captured') {
-        const saved = await saveCapture({ paymentId: payment._id, gatewayPayment });
+        const saved = await saveCapture({ paymentId: payment.id, gatewayPayment });
         const fresh = saved
           ? await finishCapture({ ...saved, razorpayGateway, razorpayConfig })
           : await readOrder();
@@ -206,31 +218,34 @@ export async function reconcileOrderPayment({ order, razorpayGateway = null, raz
     }
   }
 
-  // The order may have been paid through the webhook while Razorpay was being asked
   const fresh = await readOrder();
   if (fresh.paymentMethod === 'razorpay' && fresh.paymentStatus === 'Paid') state = 'paid';
   return { state, order: fresh };
 }
 
-/** Returns null when another request already recorded this capture. */
 async function saveCapture({ paymentId, gatewayPayment }) {
-  const session = await mongoose.startSession();
-  let saved = null;
-  try {
-    await session.withTransaction(async () => {
-      saved = null;
-      const payment = await Payment.findById(paymentId).session(session);
-      if (FINAL_PAID_PAYMENT_STATUSES.includes(payment.status) || payment.capturedAt) return;
-      const order = await Order.findById(payment.orderId).session(session);
-      const result = applyCapturedPayment({ order, payment, gatewayPayment });
-      await payment.save({ session });
-      await order.save({ session });
-      saved = { order, payment, result };
+  return withTransaction(async (tx) => {
+    const payment = await tx.payment.findUnique({ where: { id: String(paymentId) } });
+    if (!payment || FINAL_PAID_PAYMENT_STATUSES.includes(payment.status) || payment.capturedAt) {
+      return null;
+    }
+    const order = await tx.order.findUnique({ where: { id: payment.orderId } });
+    await lockBillingParties([order?.billingPartyId], tx);
+    const result = buildCapturedPaymentAndOrderPatches({ order, payment, gatewayPayment });
+
+    const updatedPayment = await tx.payment.update({
+      where: { id: payment.id },
+      data: result.paymentPatch,
     });
-  } finally {
-    await session.endSession();
-  }
-  return saved;
+    const updatedOrder = result.orderPatch
+      ? await tx.order.update({ where: { id: order.id }, data: result.orderPatch })
+      : order;
+    if (updatedOrder?.billingPartyId) {
+      await syncBillingPartyPaymentState(updatedOrder.billingPartyId, tx);
+    }
+
+    return { order: updatedOrder, payment: updatedPayment, result };
+  });
 }
 
 function buildCheckoutPayload({ keyId, payment, cafe, order }) {
@@ -244,11 +259,6 @@ function buildCheckoutPayload({ keyId, payment, cafe, order }) {
   };
 }
 
-/**
- * POST /api/public/:cafeSlug/orders/:orderNumber/payment/razorpay
- * Creates (or safely reuses) a Razorpay order using persisted Order.totalPaise.
- * Does NOT hold a MongoDB transaction open during external Razorpay API calls.
- */
 export async function createRazorpayOrderForCustomer({
   cafeSlug,
   orderNumber,
@@ -286,26 +296,31 @@ export async function createRazorpayOrderForCustomer({
     throw createPaymentError('Razorpay payment gateway is not configured.', 503);
   }
 
-  // Reject if a captured/refunded Payment already exists for this order
-  const settledPayment = await Payment.findOne({
-    cafeId: cafe._id,
-    orderId: order._id,
-    status: { $in: FINAL_PAID_PAYMENT_STATUSES },
+  const cafeId = String(cafe.id);
+  const orderId = String(order.id);
+
+  const settledPayment = await prisma.payment.findFirst({
+    where: {
+      cafeId,
+      orderId,
+      status: { in: FINAL_PAID_PAYMENT_STATUSES },
+    },
+    select: { id: true },
   });
   if (settledPayment) {
     throw createPaymentError('Order has already been paid.', 409);
   }
 
-  // Reuse an existing open usable Razorpay order rather than creating duplicates
-  const existingOpen = await Payment.findOne({
-    cafeId: cafe._id,
-    orderId: order._id,
-    provider: 'razorpay',
-    status: { $in: ACTIVE_PAYMENT_ATTEMPT_STATUSES },
+  const existingOpen = await prisma.payment.findFirst({
+    where: {
+      cafeId,
+      orderId,
+      provider: 'razorpay',
+      status: { in: ACTIVE_PAYMENT_ATTEMPT_STATUSES },
+    },
   });
 
   if (existingOpen) {
-    // The customer may have paid already without the browser reporting it
     if (existingOpen.providerOrderId) {
       const { state } = await reconcileOrderPayment({ order, razorpayGateway, razorpayConfig });
       if (state === 'paid') {
@@ -329,7 +344,6 @@ export async function createRazorpayOrderForCustomer({
     }
   }
 
-  // Reserve a provisional attempt outside any transaction before calling external Razorpay SDK
   const receipt = `cf_${cafe.slug.slice(0, 12)}_${order.orderNumber}_${Date.now().toString(36)}`.slice(
     0,
     40
@@ -337,25 +351,29 @@ export async function createRazorpayOrderForCustomer({
 
   let payment;
   try {
-    payment = await Payment.create({
-      cafeId: cafe._id,
-      orderId: order._id,
-      orderNumber: order.orderNumber,
-      tableSessionId: order.tableSessionId || null,
-      provider: 'razorpay',
-      providerOrderId: null,
-      amountPaise: order.totalPaise,
-      currency,
-      status: 'pending',
-      receipt,
+    payment = await prisma.payment.create({
+      data: {
+        cafeId,
+        orderId,
+        orderNumber: order.orderNumber,
+        tableSessionId: order.tableSessionId || null,
+        provider: 'razorpay',
+        providerOrderId: null,
+        amountPaise: order.totalPaise,
+        currency,
+        status: 'pending',
+        receipt,
+      },
     });
   } catch (err) {
-    if (err?.code === 11000) {
-      const concurrentOpen = await Payment.findOne({
-        cafeId: cafe._id,
-        orderId: order._id,
-        provider: 'razorpay',
-        status: { $in: ACTIVE_PAYMENT_ATTEMPT_STATUSES },
+    if (isUniqueViolation(err)) {
+      const concurrentOpen = await prisma.payment.findFirst({
+        where: {
+          cafeId,
+          orderId,
+          provider: 'razorpay',
+          status: { in: ACTIVE_PAYMENT_ATTEMPT_STATUSES },
+        },
       });
       if (concurrentOpen?.providerOrderId) {
         return {
@@ -368,7 +386,6 @@ export async function createRazorpayOrderForCustomer({
     throw err;
   }
 
-  // External Razorpay network request runs outside DB transactions
   const gateway = getRazorpayGateway(razorpayGateway, razorpayConfig);
   let rzpOrder;
   try {
@@ -377,8 +394,8 @@ export async function createRazorpayOrderForCustomer({
       currency,
       receipt,
       notes: {
-        cafeId: cafe._id.toString(),
-        orderId: order._id.toString(),
+        cafeId,
+        orderId,
         orderNumber: String(order.orderNumber),
       },
     });
@@ -386,43 +403,37 @@ export async function createRazorpayOrderForCustomer({
       throw new Error('Gateway did not return a Razorpay order ID');
     }
   } catch (gatewayErr) {
-    await Payment.updateOne(
-      { _id: payment._id },
-      {
-        $set: {
-          status: 'failed',
-          failureCode: 'GATEWAY_ORDER_CREATE_FAILED',
-          failureDescription: 'Failed to initialize Razorpay order.',
-          failedAt: new Date(),
-        },
-      }
-    );
+    await prisma.payment.update({
+      where: { id: payment.id },
+      data: {
+        status: 'failed',
+        failureCode: 'GATEWAY_ORDER_CREATE_FAILED',
+        failureDescription: 'Failed to initialize Razorpay order.',
+        failedAt: new Date(),
+      },
+    });
     if (gatewayErr.statusCode) {
       throw gatewayErr;
     }
     throw createPaymentError('Unable to initialize Razorpay payment order. Please retry.', 502);
   }
 
-  payment.providerOrderId = rzpOrder.id;
-  payment.status = 'created';
-  await payment.save();
+  const updatedPayment = await prisma.payment.update({
+    where: { id: payment.id },
+    data: { providerOrderId: rzpOrder.id, status: 'created' },
+  });
 
-  await Order.updateOne(
-    { _id: order._id, cafeId: cafe._id },
-    { $set: { latestPaymentId: payment._id } }
-  );
+  await prisma.order.update({
+    where: { id: orderId },
+    data: { latestPaymentId: updatedPayment.id },
+  });
 
   return {
     reused: false,
-    data: buildCheckoutPayload({ keyId, payment, cafe, order }),
+    data: buildCheckoutPayload({ keyId, payment: updatedPayment, cafe, order }),
   };
 }
 
-/**
- * POST /api/public/:cafeSlug/orders/:orderNumber/payment/verify
- * Verifies HMAC-SHA256 checkout signature, fetches authoritative Razorpay payment state,
- * checks amount/currency/orderId, and marks CafeFlow order Paid only when captured.
- */
 export async function verifyRazorpayCheckoutPayment({
   cafeSlug,
   orderNumber,
@@ -437,10 +448,12 @@ export async function verifyRazorpayCheckoutPayment({
     rawTrackingToken,
   });
 
-  // An order switched to the counter can still receive the online payment that was in progress
+  const cafeId = String(cafe.id);
+  const orderId = String(order.id);
+
   if (
     order.paymentMethod !== 'razorpay' &&
-    !(await Payment.exists({ cafeId: cafe._id, orderId: order._id }))
+    !(await prisma.payment.findFirst({ where: { cafeId, orderId }, select: { id: true } }))
   ) {
     throw createPaymentError('Payment verification is only applicable to razorpay orders.', 400);
   }
@@ -459,10 +472,12 @@ export async function verifyRazorpayCheckoutPayment({
     );
   }
 
-  const payment = await Payment.findOne({
-    cafeId: cafe._id,
-    orderId: order._id,
-    providerOrderId: razorpayOrderId,
+  const payment = await prisma.payment.findFirst({
+    where: {
+      cafeId,
+      orderId,
+      providerOrderId: razorpayOrderId,
+    },
   });
 
   if (!payment) {
@@ -482,7 +497,6 @@ export async function verifyRazorpayCheckoutPayment({
     throw createPaymentError('Invalid Razorpay payment signature.', 400);
   }
 
-  // Idempotent return if this exact payment was already verified and captured (or refunded since)
   if (
     FINAL_PAID_PAYMENT_STATUSES.includes(payment.status) &&
     payment.providerPaymentId === razorpayPaymentId
@@ -498,7 +512,6 @@ export async function verifyRazorpayCheckoutPayment({
     };
   }
 
-  // Fetch authoritative payment state from Razorpay server-side API (outside transaction)
   const gateway = getRazorpayGateway(razorpayGateway, razorpayConfig);
   let gatewayPayment;
   try {
@@ -529,14 +542,14 @@ export async function verifyRazorpayCheckoutPayment({
 
   gatewayPayment = await captureIfAuthorized({ gateway, gatewayPayment, order, payment });
 
-  const session = await mongoose.startSession();
   let finalResult;
   let postCommitEvent = null;
 
   try {
-    await session.withTransaction(async () => {
-      const freshOrder = await Order.findById(order._id).session(session);
-      const freshPayment = await Payment.findById(payment._id).session(session);
+    await withTransaction(async (tx) => {
+      const freshOrder = await tx.order.findUnique({ where: { id: orderId } });
+      await lockBillingParties([freshOrder?.billingPartyId], tx);
+      const freshPayment = await tx.payment.findUnique({ where: { id: payment.id } });
 
       if (
         FINAL_PAID_PAYMENT_STATUSES.includes(freshPayment.status) &&
@@ -563,52 +576,74 @@ export async function verifyRazorpayCheckoutPayment({
         throw createPaymentError('Order has already been paid by another verified payment.', 409);
       }
 
-      freshPayment.providerPaymentId = razorpayPaymentId;
-      freshPayment.method = gatewayPayment.method || freshPayment.method || '';
-      freshPayment.signatureVerified = true;
+      let paymentPatch = {
+        providerPaymentId: razorpayPaymentId,
+        method: gatewayPayment.method || freshPayment.method || '',
+        signatureVerified: true,
+      };
+      let orderPatch = null;
 
       if (gatewayPayment.status === 'captured') {
-        const result = applyCapturedPayment({
+        const result = buildCapturedPaymentAndOrderPatches({
           order: freshOrder,
           payment: freshPayment,
           gatewayPayment,
         });
-        postCommitEvent = { type: 'captured', order: freshOrder, payment: freshPayment, result };
-      } else if (gatewayPayment.status === 'authorized') {
-        // Authorized is NOT captured: keep CafeFlow order unpaid/pending
-        freshPayment.status = 'authorized';
+        paymentPatch = { ...paymentPatch, ...result.paymentPatch };
+        orderPatch = result.orderPatch;
+
+        const savedPayment = await tx.payment.update({ where: { id: freshPayment.id }, data: paymentPatch });
+        const savedOrder = orderPatch
+          ? await tx.order.update({ where: { id: freshOrder.id }, data: orderPatch })
+          : freshOrder;
+        await syncBillingPartyPaymentState(savedOrder.billingPartyId, tx);
+
+        postCommitEvent = { type: 'captured', order: savedOrder, payment: savedPayment, result };
+        finalResult = {
+          alreadyVerified: false,
+          data: {
+            orderNumber: savedOrder.orderNumber,
+            paymentStatus: savedOrder.paymentStatus,
+            paymentState: savedPayment.status,
+            verified: savedPayment.signatureVerified,
+          },
+        };
+        return;
+      }
+
+      if (gatewayPayment.status === 'authorized') {
+        paymentPatch.status = 'authorized';
         postCommitEvent = null;
       } else if (gatewayPayment.status === 'failed') {
-        freshPayment.status = 'failed';
-        freshPayment.failureCode = gatewayPayment.error_code || 'PAYMENT_FAILED';
-        freshPayment.failureDescription = gatewayPayment.error_description || 'Payment failed';
-        freshPayment.failedAt = freshPayment.failedAt || new Date();
-        postCommitEvent = { type: 'failed', order: freshOrder, payment: freshPayment };
+        paymentPatch.status = 'failed';
+        paymentPatch.failureCode = gatewayPayment.error_code || 'PAYMENT_FAILED';
+        paymentPatch.failureDescription = gatewayPayment.error_description || 'Payment failed';
+        paymentPatch.failedAt = freshPayment.failedAt || new Date();
       } else {
-        freshPayment.status = 'pending';
+        paymentPatch.status = 'pending';
         postCommitEvent = null;
       }
 
-      await freshPayment.save({ session });
-      await freshOrder.save({ session });
+      const savedPayment = await tx.payment.update({ where: { id: freshPayment.id }, data: paymentPatch });
+      if (gatewayPayment.status === 'failed') {
+        postCommitEvent = { type: 'failed', order: freshOrder, payment: savedPayment };
+      }
 
       finalResult = {
         alreadyVerified: false,
         data: {
           orderNumber: freshOrder.orderNumber,
           paymentStatus: freshOrder.paymentStatus,
-          paymentState: freshPayment.status,
-          verified: freshPayment.signatureVerified,
+          paymentState: savedPayment.status,
+          verified: savedPayment.signatureVerified,
         },
       };
     });
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw createPaymentError('Duplicate payment capture or conflicting payment ID.', 409);
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
 
   if (postCommitEvent?.type === 'captured') {
@@ -643,11 +678,6 @@ const SUPPORTED_WEBHOOK_EVENTS = new Set([
   'payment.authorized',
 ]);
 
-/**
- * POST /api/webhooks/razorpay
- * Verifies raw-body X-Razorpay-Signature, deduplicates event IDs via unique index,
- * validates amount/currency, and handles out-of-order / late-capture webhook events atomically.
- */
 export async function processRazorpayWebhook({
   rawBodyBuffer,
   signature,
@@ -678,7 +708,6 @@ export async function processRazorpayWebhook({
     throw createPaymentError('Webhook payload missing event type or event ID.', 400);
   }
 
-  // Subscription payments have their own records (and are the only ones that need refund events)
   if (SUPPORTED_WEBHOOK_EVENTS.has(eventType) || eventType === 'refund.processed') {
     const subscriptionOutcome = await handleSubscriptionWebhook({ eventId, eventType, payload });
     if (subscriptionOutcome) return subscriptionOutcome;
@@ -692,8 +721,10 @@ export async function processRazorpayWebhook({
     };
   }
 
-  // Fast-path idempotency check
-  const alreadyProcessed = await Payment.exists({ 'webhookEvents.eventId': eventId });
+  const alreadyProcessed = await prisma.paymentWebhookEvent.findUnique({
+    where: { eventId },
+    select: { id: true },
+  });
   if (alreadyProcessed) {
     return {
       ok: true,
@@ -711,9 +742,8 @@ export async function processRazorpayWebhook({
     throw createPaymentError('Webhook payload missing Razorpay order ID.', 400);
   }
 
-  const existingPayment = await Payment.findOne({ providerOrderId });
+  const existingPayment = await prisma.payment.findFirst({ where: { providerOrderId } });
   if (!existingPayment) {
-    // Whole-table bill payments have their own records
     const billOutcome = await handleBillWebhook({
       providerOrderId,
       paymentEntity,
@@ -724,20 +754,24 @@ export async function processRazorpayWebhook({
     throw createPaymentError('Associated payment record not found.', 404);
   }
 
-  const session = await mongoose.startSession();
   let outcome;
   let postCommitWebhookEvent = null;
 
   try {
-    await session.withTransaction(async () => {
-      const freshPayment = await Payment.findById(existingPayment._id).session(session);
-      const freshOrder = await Order.findById(freshPayment.orderId).session(session);
+    await withTransaction(async (tx) => {
+      const freshPayment = await tx.payment.findUnique({ where: { id: existingPayment.id } });
+      const freshOrder = await tx.order.findUnique({ where: { id: freshPayment.orderId } });
+      await lockBillingParties([freshOrder?.billingPartyId], tx);
 
       if (!freshOrder || String(freshOrder.cafeId) !== String(freshPayment.cafeId)) {
         throw createPaymentError('Associated CafeFlow order not found.', 404);
       }
 
-      if (freshPayment.webhookEvents.some((evt) => evt.eventId === eventId)) {
+      const dupEvt = await tx.paymentWebhookEvent.findUnique({
+        where: { eventId },
+        select: { id: true },
+      });
+      if (dupEvt) {
         outcome = { ok: true, duplicate: true, eventType };
         postCommitWebhookEvent = null;
         return;
@@ -754,19 +788,20 @@ export async function processRazorpayWebhook({
         throw createPaymentError('Webhook payment currency mismatch.', 400);
       }
 
-      freshPayment.webhookEvents.push({
-        eventId,
-        eventType,
-        receivedAt: new Date(),
+      await tx.paymentWebhookEvent.create({
+        data: {
+          paymentId: freshPayment.id,
+          eventId,
+          eventType,
+          receivedAt: new Date(),
+        },
       });
 
       if (eventType === 'payment.failed') {
-        // Out-of-order protection: never allow an older failure event to overwrite an already-captured payment
         if (
           FINAL_PAID_PAYMENT_STATUSES.includes(freshPayment.status) ||
           freshOrder.paymentStatus === 'Paid'
         ) {
-          await freshPayment.save({ session });
           outcome = {
             ok: true,
             ignoredStaleFailure: true,
@@ -777,55 +812,52 @@ export async function processRazorpayWebhook({
           return;
         }
 
-        freshPayment.status = 'failed';
-        if (providerPaymentId) {
-          freshPayment.providerPaymentId = providerPaymentId;
-        }
-        if (paymentEntity?.method) {
-          freshPayment.method = paymentEntity.method;
-        }
-        freshPayment.failureCode = paymentEntity?.error_code || 'PAYMENT_FAILED';
-        freshPayment.failureDescription = paymentEntity?.error_description || 'Payment failed';
-        freshPayment.failedAt = freshPayment.failedAt || new Date();
-
-        await freshPayment.save({ session });
-        postCommitWebhookEvent = { type: 'failed', order: freshOrder, payment: freshPayment };
+        const savedPayment = await tx.payment.update({
+          where: { id: freshPayment.id },
+          data: {
+            status: 'failed',
+            ...(providerPaymentId ? { providerPaymentId } : {}),
+            ...(paymentEntity?.method ? { method: paymentEntity.method } : {}),
+            failureCode: paymentEntity?.error_code || 'PAYMENT_FAILED',
+            failureDescription: paymentEntity?.error_description || 'Payment failed',
+            failedAt: freshPayment.failedAt || new Date(),
+          },
+        });
+        postCommitWebhookEvent = { type: 'failed', order: freshOrder, payment: savedPayment };
         outcome = {
           ok: true,
           eventType,
           paymentStatus: freshOrder.paymentStatus,
-          paymentState: freshPayment.status,
+          paymentState: savedPayment.status,
           orderNumber: freshOrder.orderNumber,
         };
         return;
       }
 
       if (eventType === 'payment.authorized') {
-        // Authorized alone does NOT mark the CafeFlow order Paid
+        let savedPayment = freshPayment;
         if (['created', 'pending'].includes(freshPayment.status)) {
-          freshPayment.status = 'authorized';
-          if (providerPaymentId) {
-            freshPayment.providerPaymentId = providerPaymentId;
-          }
-          if (paymentEntity?.method) {
-            freshPayment.method = paymentEntity.method;
-          }
+          savedPayment = await tx.payment.update({
+            where: { id: freshPayment.id },
+            data: {
+              status: 'authorized',
+              ...(providerPaymentId ? { providerPaymentId } : {}),
+              ...(paymentEntity?.method ? { method: paymentEntity.method } : {}),
+            },
+          });
         }
-        await freshPayment.save({ session });
         postCommitWebhookEvent = null;
         outcome = {
           ok: true,
           eventType,
           paymentStatus: freshOrder.paymentStatus,
-          paymentState: freshPayment.status,
+          paymentState: savedPayment.status,
           orderNumber: freshOrder.orderNumber,
         };
         return;
       }
 
-      // Handle payment.captured / order.paid
       if (FINAL_PAID_PAYMENT_STATUSES.includes(freshPayment.status) || freshPayment.capturedAt) {
-        await freshPayment.save({ session });
         postCommitWebhookEvent = null;
         outcome = {
           ok: true,
@@ -838,42 +870,47 @@ export async function processRazorpayWebhook({
         return;
       }
 
-      // Late capture after a prior failed state is also handled cleanly here
-      const result = applyCapturedPayment({
+      const result = buildCapturedPaymentAndOrderPatches({
         order: freshOrder,
         payment: freshPayment,
         gatewayPayment: { id: providerPaymentId, method: paymentEntity?.method },
       });
 
-      await freshPayment.save({ session });
-      await freshOrder.save({ session });
+      const savedPayment = await tx.payment.update({
+        where: { id: freshPayment.id },
+        data: result.paymentPatch,
+      });
+      const savedOrder = result.orderPatch
+        ? await tx.order.update({ where: { id: freshOrder.id }, data: result.orderPatch })
+        : freshOrder;
+      await syncBillingPartyPaymentState(savedOrder.billingPartyId, tx);
 
       postCommitWebhookEvent = {
         type: 'captured',
-        order: freshOrder,
-        payment: freshPayment,
+        order: savedOrder,
+        payment: savedPayment,
         result,
       };
       outcome = {
         ok: true,
         eventType,
-        paymentStatus: freshOrder.paymentStatus,
-        paymentState: freshPayment.status,
-        orderNumber: freshOrder.orderNumber,
+        paymentStatus: savedOrder.paymentStatus,
+        paymentState: savedPayment.status,
+        orderNumber: savedOrder.orderNumber,
       };
     });
   } catch (err) {
-    if (err?.code === 11000) {
-      // Distinguish duplicate webhook event vs duplicate captured payment attempt
-      const isDuplicateEvent = await Payment.exists({ 'webhookEvents.eventId': eventId });
+    if (isUniqueViolation(err)) {
+      const isDuplicateEvent = await prisma.paymentWebhookEvent.findUnique({
+        where: { eventId },
+        select: { id: true },
+      });
       if (isDuplicateEvent) {
         return { ok: true, duplicate: true, eventType };
       }
       throw createPaymentError('Order has already been paid or payment ID is already linked.', 409);
     }
     throw err;
-  } finally {
-    await session.endSession();
   }
 
   if (postCommitWebhookEvent?.type === 'captured') {
@@ -890,9 +927,13 @@ export async function processRazorpayWebhook({
     emitPaymentFailed({
       cafeId: postCommitWebhookEvent.order.cafeId,
       order: postCommitWebhookEvent.order,
-      payment: postCommitWebhookEvent.payment,
+      payment: postCommitEventOrNull(postCommitWebhookEvent),
     });
   }
 
   return outcome;
+}
+
+function postCommitEventOrNull(evt) {
+  return evt?.payment;
 }

@@ -1,44 +1,17 @@
-import mongoose from 'mongoose';
+import crypto from 'node:crypto';
+import { prisma } from '../config/db.js';
 
-const { Schema } = mongoose;
-
-const counterSchema = new Schema(
-  {
-    cafeId: {
-      type: Schema.Types.ObjectId,
-      ref: 'Cafe',
-      required: [true, 'cafeId is required'],
-    },
-    name: {
-      type: String,
-      required: [true, 'Counter name is required'],
-      trim: true,
-    },
-    seq: {
-      type: Number,
-      required: true,
-      default: 1000,
-      min: 0,
-      validate: {
-        validator: Number.isInteger,
-        message: 'seq must be an integer',
-      },
-    },
-  },
-  {
-    timestamps: true,
-  }
-);
-
-counterSchema.index({ cafeId: 1, name: 1 }, { unique: true });
-
-counterSchema.statics.getNextSequence = async function getNextSequence(cafeId, name = 'orderNumber') {
-  const doc = await this.findOneAndUpdate(
-    { cafeId, name },
-    { $inc: { seq: 1 } },
-    { new: true, upsert: true }
-  );
-  return doc.seq;
-};
-
-export const Counter = mongoose.model('Counter', counterSchema);
+/**
+ * Atomically increments and returns the next integer sequence for a cafe counter.
+ */
+export async function getNextSequence(cafeId, name = 'orderNumber', tx = null, initialSeq = 1000) {
+  const client = tx || prisma;
+  const rows = await client.$queryRaw`
+    INSERT INTO counters (id, cafe_id, name, seq, created_at, updated_at)
+    VALUES (${crypto.randomUUID()}::uuid, ${cafeId}::uuid, ${name}, ${initialSeq + 1}, NOW(), NOW())
+    ON CONFLICT (cafe_id, name)
+    DO UPDATE SET seq = counters.seq + 1, updated_at = NOW()
+    RETURNING seq
+  `;
+  return Number(rows[0].seq);
+}

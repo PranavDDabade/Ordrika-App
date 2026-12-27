@@ -1,13 +1,13 @@
 # How to Run CafeFlow
 
-Complete setup, startup, testing, and troubleshooting guide for the **CafeFlow** full-stack application (`React + Vite` frontend and `Node.js + Express + MongoDB + Socket.IO` backend).
+Complete setup, startup, testing, and troubleshooting guide for the **CafeFlow** full-stack application (`React + Vite` frontend and `Node.js + Express + PostgreSQL (Prisma) + Socket.IO` backend).
 
 ---
 
 ## 1. Prerequisites
 
 - **Node.js** (`v18+` recommended) and **npm**
-- **MongoDB** (MongoDB Atlas URI or local MongoDB instance)
+- **PostgreSQL** (`16+` — local via `docker compose up -d` using the included `docker-compose.yml`, or any hosted PostgreSQL URL)
 - **Razorpay Test Mode keys** (`rzp_test_*`) — optional; required only if testing online Razorpay checkout alongside Pay at Counter
 
 > **Windows PowerShell tip:** If `npm` script execution is blocked by PowerShell policy, replace `npm` with `npm.cmd` (for example, `npm.cmd run dev`).
@@ -24,6 +24,13 @@ npm --prefix client install
 
 # Backend dependencies
 npm --prefix server install
+
+# Optional: start local PostgreSQL (creates both `cafeflow` and `cafeflow_e2e_test` databases)
+docker compose up -d
+
+# Generate Prisma Client and apply migrations
+npm --prefix server run prisma:generate
+npm --prefix server run prisma:deploy
 ```
 
 ---
@@ -39,7 +46,7 @@ npm --prefix server install
 2. **Backend** — Copy `server/.env.example` to `server/.env` and set your values:
    - `PORT=5000`
    - `NODE_ENV=development`
-   - `MONGODB_URI=` your development MongoDB connection string
+   - `DATABASE_URL=` your development PostgreSQL connection string (for Docker: `postgresql://cafeflow:cafeflow@localhost:5432/cafeflow?schema=public`)
    - `CORS_ORIGIN=http://localhost:5173,http://localhost:5174`
    - `JWT_SECRET=` (minimum 32 characters)
    - `JWT_EXPIRES_IN=7d`
@@ -62,7 +69,7 @@ npm --prefix server install
 2. **Backend** — Copy `server/.env.test.example` to `server/.env.test` and set:
    - `PORT=5050`
    - `NODE_ENV=test`
-   - `MONGODB_URI=` pointing to a **separate** database name containing `test` (for example, `.../cafeflow_e2e_test`)
+   - `DATABASE_URL=` pointing to a **separate** PostgreSQL database name containing `test` (for example, `postgresql://cafeflow:cafeflow@localhost:5432/cafeflow_e2e_test?schema=public`)
    - `TEST_DB_NAME=cafeflow_e2e_test`
    - `CORS_ORIGIN=http://localhost:5174,http://127.0.0.1:5174`
    - Independent `JWT_SECRET`, `TOKEN_ENCRYPTION_KEY`, and `E2E_FIXTURE_PASSWORD` (8+ chars)
@@ -196,4 +203,4 @@ npm --prefix server run test:upi         # direct UPI: settings, guest claims, s
 
 ## 9. Stopping the Servers
 
-Press `Ctrl + C` in each running backend and frontend terminal. The backend gracefully closes active Socket.IO, HTTP, and MongoDB connections.
+Press `Ctrl + C` in each running backend and frontend terminal. The backend gracefully closes active Socket.IO, HTTP, and PostgreSQL connections.

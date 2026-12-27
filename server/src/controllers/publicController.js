@@ -1,15 +1,12 @@
+import { prisma } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { ASSISTANCE_REQUEST_TYPES } from '../models/AssistanceRequest.js';
 import {
   refreshTableBillPayments,
   startTableBillPayment,
   verifyTableBillPayment,
 } from '../services/billPaymentService.js';
 import { getPaymentOptions } from '../utils/paymentOptions.js';
-import mongoose from 'mongoose';
-import { Category } from '../models/Category.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { Order } from '../models/Order.js';
-import { AssistanceRequest, ASSISTANCE_REQUEST_TYPES } from '../models/AssistanceRequest.js';
-import { Table } from '../models/Table.js';
 import {
   extractQrToken,
   getCafeOpenState,
@@ -23,7 +20,7 @@ import {
   verifyCustomerOrderTracking,
   getParticipantSessionView,
 } from '../services/orderService.js';
-import { formatSessionForGuest, joinTableSession } from '../services/tableSessionService.js';
+import { formatSessionForGuest, joinTableSession, resolveParticipant, sessionEndedError } from '../services/tableSessionService.js';
 import {
   createRazorpayOrderForCustomer,
   verifyRazorpayCheckoutPayment,
@@ -35,7 +32,6 @@ import {
 } from '../services/orderLifecycleService.js';
 import { submitOrderFeedback } from '../services/feedbackService.js';
 import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
-import { Feedback } from '../models/Feedback.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
 import { formatBranding, getPublicAsset } from '../services/brandingService.js';
 import { describeCouponOffer, listPublicOffers, resolveApplicableCoupon } from '../services/couponService.js';
@@ -50,14 +46,12 @@ import { getEnv } from '../config/env.js';
 import { claimOrderUpiPayment, claimTableBillUpiPayment } from '../services/upiPaymentService.js';
 import { canTakeGuestOrders } from '../services/subscription/subscriptionAccessService.js';
 
-/** Open state for guests. A cafe whose subscription ended shows its menu but takes no orders. */
 async function getGuestOpenState(cafe) {
   const state = getCafeOpenState(cafe);
-  if (await canTakeGuestOrders(cafe._id)) return state;
+  if (await canTakeGuestOrders(cafe.id || cafe._id)) return state;
   return { ...state, isOpen: false, acceptingOrders: false, canOrder: false };
 }
 
-/** Which guest features the cafe has switched on (shared by welcome + menu). */
 function formatGuestFeatures(cafe) {
   const loyalty = getLoyaltyConfig(cafe);
   const devMode = getEnv().nodeEnv !== 'production';
@@ -85,11 +79,11 @@ function createHttpError(message, statusCode) {
 }
 
 function formatPublicMenuItem(item, categoryMap) {
-  const cat = categoryMap.get(item.categoryId.toString());
+  const cat = categoryMap.get(String(item.categoryId));
   return {
-    id: item._id.toString(),
+    id: String(item.id || item._id),
     slug: item.slug,
-    categoryId: item.categoryId.toString(),
+    categoryId: String(item.categoryId),
     categorySlug: cat?.slug || '',
     categoryName: cat?.name || '',
     name: item.name,
@@ -98,10 +92,10 @@ function formatPublicMenuItem(item, categoryMap) {
     pricePaise: item.pricePaise,
     imageUrl: item.imageUrl || '',
     availability: item.availability,
-    // Only a "few left" hint is shared with guests, not exact stock
-    lowStock: Number.isInteger(item.stockQuantity) && item.stockQuantity > 0 && item.stockQuantity <= 5
-      ? item.stockQuantity
-      : null,
+    lowStock:
+      Number.isInteger(item.stockQuantity) && item.stockQuantity > 0 && item.stockQuantity <= 5
+        ? item.stockQuantity
+        : null,
     isPopular: Boolean(item.isPopular),
     dietType: item.dietType || '',
     badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
@@ -113,9 +107,6 @@ function formatPublicMenuItem(item, categoryMap) {
   };
 }
 
-/**
- * GET /api/public/:cafeSlug/welcome?token=...
- */
 export async function getWelcome(req, res, next) {
   try {
     const rawQrToken = extractQrToken(req);
@@ -123,10 +114,17 @@ export async function getWelcome(req, res, next) {
       requestedTableNumber: req.query?.table,
     });
 
-    // Independent lookups run together: one round trip of waiting instead of two
+    const qrConfig = {
+      ...(table.qrConfig || {}),
+      scansToday: Number(table.qrConfig?.scansToday || 0) + 1,
+    };
+
     const [openState] = await Promise.all([
       getGuestOpenState(cafe),
-      Table.updateOne({ _id: table._id, cafeId: cafe._id }, { $inc: { 'qrConfig.scansToday': 1 } }),
+      prisma.table.update({
+        where: { id: table.id },
+        data: { qrConfig },
+      }),
     ]);
 
     return res.status(200).json({
@@ -137,6 +135,8 @@ export async function getWelcome(req, res, next) {
           slug: cafe.slug,
           location: cafe.location || '',
           address: cafe.address || '',
+          phone: cafe.phone || '',
+          gstin: cafe.gstin || '',
           openState,
           welcomeMessage: {
             headline: 'Good food. Great moments.',
@@ -153,7 +153,6 @@ export async function getWelcome(req, res, next) {
             requireCustomerDetails: Boolean(cafe.preferences?.requireCustomerDetails),
             payBeforeCooking: cafe.preferences?.payBeforeCooking === true,
             paymentMethods: getPaymentOptions(cafe).methods,
-            // The cafe's own UPI ID when direct UPI payment is on (null otherwise)
             upi: getPaymentOptions(cafe).upi,
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
@@ -165,7 +164,6 @@ export async function getWelcome(req, res, next) {
           label: `Table ${table.number}`,
           seats: table.seats,
           area: table.area,
-          // Lets a shared phone forget orders and details from the previous guests
           sittingStartedAt: table.sittingStartedAt || null,
         },
       },
@@ -175,28 +173,26 @@ export async function getWelcome(req, res, next) {
   }
 }
 
-/**
- * GET /api/public/:cafeSlug/menu
- */
 export async function getPublicMenu(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
 
-    // Everything below depends only on the cafe, so it is fetched in parallel: with a remote
-    // database each sequential query adds a full network round trip to the page load.
     const [categories, allItems, openState, estimatedWaitMinutes, offers] = await Promise.all([
-      Category.find({ cafeId: cafe._id, visibility: 'Published' })
-        .sort({ displayOrder: 1, name: 1 })
-        .lean(),
-      MenuItem.find({ cafeId: cafe._id }).sort({ isPopular: -1, name: 1 }).lean(),
+      prisma.category.findMany({
+        where: { cafeId: cafe.id, visibility: 'Published' },
+        orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+      }),
+      prisma.menuItem.findMany({
+        where: { cafeId: cafe.id },
+        orderBy: [{ isPopular: 'desc' }, { name: 'asc' }],
+      }),
       getGuestOpenState(cafe),
-      getEstimatedWaitMinutes(cafe._id),
-      listPublicOffers(cafe._id),
+      getEstimatedWaitMinutes(cafe.id),
+      listPublicOffers(cafe.id),
     ]);
 
-    const categoryMap = new Map(categories.map((c) => [c._id.toString(), c]));
-    // Items of hidden categories stay hidden
-    const menuItems = allItems.filter((item) => categoryMap.has(item.categoryId.toString()));
+    const categoryMap = new Map(categories.map((c) => [String(c.id), c]));
+    const menuItems = allItems.filter((item) => categoryMap.has(String(item.categoryId)));
 
     return res.status(200).json({
       ok: true,
@@ -204,6 +200,10 @@ export async function getPublicMenu(req, res, next) {
         cafe: {
           name: cafe.name,
           slug: cafe.slug,
+          location: cafe.location || '',
+          address: cafe.address || '',
+          phone: cafe.phone || '',
+          gstin: cafe.gstin || '',
           openState,
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           tableService: cafe.preferences?.tableService !== false,
@@ -213,7 +213,7 @@ export async function getPublicMenu(req, res, next) {
         offers,
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
         categories: categories.map((c) => ({
-          id: c._id.toString(),
+          id: c.id,
           name: c.name,
           slug: c.slug,
           displayOrder: c.displayOrder,
@@ -226,9 +226,6 @@ export async function getPublicMenu(req, res, next) {
   }
 }
 
-/**
- * GET /api/public/:cafeSlug/menu/:itemId
- */
 export async function getPublicMenuItem(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
@@ -238,26 +235,28 @@ export async function getPublicMenuItem(req, res, next) {
       return next(createHttpError('Menu item not found.', 404));
     }
 
-    const filter = mongoose.Types.ObjectId.isValid(rawItemId)
-      ? { cafeId: cafe._id, _id: rawItemId }
-      : { cafeId: cafe._id, slug: rawItemId.toLowerCase() };
+    const where = isValidId(rawItemId)
+      ? { cafeId: cafe.id, id: rawItemId }
+      : { cafeId: cafe.id, slug: rawItemId.toLowerCase() };
 
-    const item = await MenuItem.findOne(filter);
+    const item = await prisma.menuItem.findFirst({ where });
     if (!item) {
       return next(createHttpError('Menu item not found.', 404));
     }
 
-    const category = await Category.findOne({
-      _id: item.categoryId,
-      cafeId: cafe._id,
-      visibility: 'Published',
+    const category = await prisma.category.findFirst({
+      where: {
+        id: item.categoryId,
+        cafeId: cafe.id,
+        visibility: 'Published',
+      },
     });
 
     if (!category) {
       return next(createHttpError('Menu item not found.', 404));
     }
 
-    const categoryMap = new Map([[category._id.toString(), category]]);
+    const categoryMap = new Map([[String(category.id), category]]);
 
     return res.status(200).json({
       ok: true,
@@ -270,22 +269,11 @@ export async function getPublicMenuItem(req, res, next) {
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/orders
- */
-/**
- * The guest's table-session credential. Sent only in the X-Table-Participant header (never in the
- * URL, where it would end up in logs and browser history).
- */
 export function extractParticipantToken(req) {
   const raw = req.headers?.['x-table-participant'];
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-/**
- * POST /api/public/:cafeSlug/table-session/join
- * Joins (or starts) the table's session. A new phone gets its participant token once, here.
- */
 export async function joinTableSessionHandler(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req), {
@@ -296,13 +284,16 @@ export async function joinTableSessionHandler(req, res, next) {
       table,
       rawParticipantToken: extractParticipantToken(req),
       displayName: req.body?.displayName,
+      mode: req.body?.mode,
+      joinCode: req.body?.joinCode,
+      partyName: req.body?.partyName,
+      kind: req.body?.kind,
     });
     return res.status(result.rejoined ? 200 : 201).json({
       ok: true,
       data: {
-        session: formatSessionForGuest(result.session, result.participant),
+        session: formatSessionForGuest(result.session, result.participant, result.billingParty),
         rejoined: result.rejoined,
-        // Only on first join; the phone keeps it and sends it in X-Table-Participant
         ...(result.participantToken ? { participantToken: result.participantToken } : {}),
       },
     });
@@ -311,10 +302,34 @@ export async function joinTableSessionHandler(req, res, next) {
   }
 }
 
-/**
- * GET /api/public/:cafeSlug/table-session
- * The guest's own view of the session and their own orders (with tracking tokens).
- */
+export async function manageBillingPartyHandler(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req), {
+      requestedTableNumber: req.body?.tableNumber,
+    });
+    const result = await joinTableSession({
+      cafe,
+      table,
+      rawParticipantToken: extractParticipantToken(req),
+      displayName: req.body?.displayName,
+      mode: req.body?.joinCode ? 'join_group' : 'new_bill',
+      joinCode: req.body?.joinCode,
+      partyName: req.body?.partyName,
+      kind: req.body?.kind,
+    });
+    return res.status(result.rejoined ? 200 : 201).json({
+      ok: true,
+      data: {
+        session: formatSessionForGuest(result.session, result.participant, result.billingParty),
+        rejoined: result.rejoined,
+        ...(result.participantToken ? { participantToken: result.participantToken } : {}),
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export async function getTableSessionHandler(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
@@ -356,7 +371,6 @@ export async function placePublicOrder(req, res, next) {
   }
 }
 
-/** Wraps an action the customer performs on their own order using the tracking token. */
 function customerOrderAction(run) {
   return async (req, res, next) => {
     try {
@@ -378,20 +392,26 @@ export const refreshOrderPayment = customerOrderAction(refreshCustomerPayment);
 export const switchToCounterPayment = customerOrderAction(switchOrderToCounter);
 export const claimOrderUpi = customerOrderAction(claimOrderUpiPayment);
 
-/**
- * POST /api/public/:cafeSlug/bill/upi: the guest paid the whole table bill to the cafe's UPI ID
- * and gives the UPI reference number for staff to check.
- */
+async function resolveOptionalParticipantBillingParty(req, cafe, table) {
+  const rawToken = extractParticipantToken(req);
+  if (!rawToken) return { billingParty: null };
+  const { session, participant } = await resolveParticipant({ cafe, table, rawParticipantToken: rawToken });
+  if (!session || !participant) throw sessionEndedError();
+  return { billingParty: participant.billingParty || null };
+}
+
 export async function postTableBillUpi(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
-    const upiPayment = await claimTableBillUpiPayment({ cafe, table, payload: req.body });
-    const bill = await getTableBill({ cafe, table });
+    const { billingParty } = await resolveOptionalParticipantBillingParty(req, cafe, table);
+    const upiPayment = await claimTableBillUpiPayment({ cafe, table, billingParty, payload: req.body });
+    const bill = await getTableBill({ cafe, table, billingParty });
     return res.status(201).json({ ok: true, data: { upiPayment, bill } });
   } catch (err) {
     return next(err);
   }
 }
+
 export const cancelOrder = customerOrderAction(cancelCustomerOrder);
 export const submitFeedback = customerOrderAction(submitOrderFeedback);
 
@@ -404,10 +424,6 @@ export function extractBearerToken(authHeader) {
   return rest[0] || '';
 }
 
-/**
- * GET /api/public/:cafeSlug/orders/:orderNumber
- * Reads tracking token strictly from Authorization: Bearer <trackingToken>.
- */
 export async function trackPublicOrder(req, res, next) {
   try {
     const rawTrackingToken = extractBearerToken(req.headers?.authorization);
@@ -417,13 +433,18 @@ export async function trackPublicOrder(req, res, next) {
       rawTrackingToken,
     });
 
+    const [estimatedWaitMinutes, feedback] = await Promise.all([
+      getEstimatedWaitMinutes(cafe.id),
+      prisma.feedback.findUnique({ where: { orderId: order.id }, select: { id: true } }),
+    ]);
+
     return res.status(200).json({
       ok: true,
       data: {
         order: {
           ...formatPublicOrderSummary(order, cafe),
-          estimatedWaitMinutes: await getEstimatedWaitMinutes(cafe._id),
-          feedbackSubmitted: Boolean(await Feedback.exists({ orderId: order._id })),
+          estimatedWaitMinutes,
+          feedbackSubmitted: Boolean(feedback),
         },
       },
     });
@@ -432,69 +453,73 @@ export async function trackPublicOrder(req, res, next) {
   }
 }
 
-/**
- * GET /api/public/:cafeSlug/bill
- * The table's running bill for pay-after-meal dining. Authorized by the table QR token.
- */
 export async function getPublicTableBill(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
-    const bill = await getTableBill({ cafe, table });
+    const { billingParty } = await resolveOptionalParticipantBillingParty(req, cafe, table);
+    const bill = await getTableBill({ cafe, table, billingParty });
     return res.status(200).json({ ok: true, data: { bill } });
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/bill/payment: one online payment for the whole table bill
- */
 export async function postTableBillPayment(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
-    const checkout = await startTableBillPayment({ cafe, table, ...req.app.locals.gatewayOptions });
+    const { billingParty } = await resolveOptionalParticipantBillingParty(req, cafe, table);
+    const checkout = await startTableBillPayment({
+      cafe,
+      table,
+      billingParty,
+      ...req.app.locals.gatewayOptions,
+    });
     return res.status(201).json({ ok: true, data: checkout });
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/bill/payment/verify
- */
 export async function postVerifyTableBillPayment(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const { billingParty } = await resolveOptionalParticipantBillingParty(req, cafe, table);
     const result = await verifyTableBillPayment({
       cafe,
       table,
       payload: req.body,
       ...req.app.locals.gatewayOptions,
     });
-    const bill = await getTableBill({ cafe, table });
+    const refreshedParty = billingParty
+      ? await prisma.billingParty.findUnique({ where: { id: billingParty.id } })
+      : null;
+    const bill = await getTableBill({ cafe, table, billingParty: refreshedParty || billingParty });
     return res.status(200).json({ ok: true, data: { ...result, bill } });
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/bill/payment/refresh: picks up a payment the browser lost
- */
 export async function postRefreshTableBillPayment(req, res, next) {
   try {
     const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
-    const changed = await refreshTableBillPayments({ cafe, table, ...req.app.locals.gatewayOptions });
-    const bill = await getTableBill({ cafe, table });
+    const { billingParty } = await resolveOptionalParticipantBillingParty(req, cafe, table);
+    const changed = await refreshTableBillPayments({
+      cafe,
+      table,
+      billingParty,
+      ...req.app.locals.gatewayOptions,
+    });
+    const refreshedParty = billingParty
+      ? await prisma.billingParty.findUnique({ where: { id: billingParty.id } })
+      : null;
+    const bill = await getTableBill({ cafe, table, billingParty: refreshedParty || billingParty });
     return res.status(200).json({ ok: true, data: { changed, bill } });
   } catch (err) {
     return next(err);
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/assistance
- */
 export async function requestAssistance(req, res, next) {
   try {
     const rawQrToken = extractQrToken(req);
@@ -523,12 +548,14 @@ export async function requestAssistance(req, res, next) {
     const message =
       typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 120) : '';
 
-    // One pending request per table *per type* (e.g. "water" and "bill" can coexist)
-    const existingPending = await AssistanceRequest.findOne({
-      cafeId: cafe._id,
-      tableId: table._id,
-      requestType,
-      status: 'pending',
+    const existingPending = await prisma.assistanceRequest.findFirst({
+      where: {
+        cafeId: cafe.id,
+        tableId: table.id,
+        requestType,
+        status: 'pending',
+      },
+      select: { id: true },
     });
 
     if (existingPending) {
@@ -537,23 +564,25 @@ export async function requestAssistance(req, res, next) {
       );
     }
 
-    const created = await AssistanceRequest.create({
-      cafeId: cafe._id,
-      tableId: table._id,
-      tableNumber: table.number,
-      requestType,
-      message,
-      status: 'pending',
+    const created = await prisma.assistanceRequest.create({
+      data: {
+        cafeId: cafe.id,
+        tableId: table.id,
+        tableNumber: table.number,
+        requestType,
+        message,
+        status: 'pending',
+      },
     });
 
-    emitAssistanceCreated({ cafeId: cafe._id, request: created });
+    emitAssistanceCreated({ cafeId: cafe.id, request: created });
 
     return res.status(201).json({
       ok: true,
       message: 'A waiter has been notified for your table.',
       data: {
         request: {
-          id: created._id.toString(),
+          id: created.id,
           tableNumber: created.tableNumber,
           requestType: created.requestType,
           status: created.status,
@@ -566,9 +595,6 @@ export async function requestAssistance(req, res, next) {
   }
 }
 
-/**
- * POST /api/public/:cafeSlug/orders/:orderNumber/payment/razorpay
- */
 export function createRazorpayOrderHandler({ razorpayGateway = null, razorpayConfig = {} } = {}) {
   return async function handleCreateRazorpayOrder(req, res, next) {
     try {
@@ -591,9 +617,6 @@ export function createRazorpayOrderHandler({ razorpayGateway = null, razorpayCon
   };
 }
 
-/**
- * POST /api/public/:cafeSlug/orders/:orderNumber/payment/verify
- */
 export function verifyRazorpayPaymentHandler({ razorpayGateway = null, razorpayConfig = {} } = {}) {
   return async function handleVerifyRazorpayPayment(req, res, next) {
     try {
@@ -618,10 +641,6 @@ export function verifyRazorpayPaymentHandler({ razorpayGateway = null, razorpayC
   };
 }
 
-/**
- * POST /api/public/:cafeSlug/coupons/validate  { code, subtotalPaise }
- * Preview only: the order endpoint recalculates the discount from server prices.
- */
 export async function validateCoupon(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
@@ -630,7 +649,7 @@ export async function validateCoupon(req, res, next) {
       return next(createHttpError('subtotalPaise must be a whole number.', 400));
     }
     const { coupon, discountPaise } = await resolveApplicableCoupon({
-      cafeId: cafe._id,
+      cafeId: cafe.id,
       code: req.body?.code,
       subtotalPaise,
     });
@@ -648,7 +667,6 @@ export async function validateCoupon(req, res, next) {
   }
 }
 
-/** POST /api/public/:cafeSlug/loyalty/request-code  { phone, channel } */
 export async function requestLoyaltyCodeHandler(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
@@ -659,7 +677,6 @@ export async function requestLoyaltyCodeHandler(req, res, next) {
   }
 }
 
-/** POST /api/public/:cafeSlug/loyalty/verify  { phone, code, payablePaise? } */
 export async function verifyLoyaltyCodeHandler(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
@@ -674,7 +691,6 @@ export async function verifyLoyaltyCodeHandler(req, res, next) {
   }
 }
 
-/** GET /api/assets/:assetId — uploaded menu photos & logos (public, long-cached). */
 export async function serveAsset(req, res, next) {
   try {
     const asset = await getPublicAsset(req.params.assetId);
@@ -684,7 +700,6 @@ export async function serveAsset(req, res, next) {
       'Content-Length': String(asset.data.length),
       'Cache-Control': 'public, max-age=31536000, immutable',
       ETag: `"${asset.sha256}"`,
-      // The customer app may live on another origin than the API
       'Cross-Origin-Resource-Policy': 'cross-origin',
     });
     if (req.headers['if-none-match'] === `"${asset.sha256}"`) return res.status(304).end();

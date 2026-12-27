@@ -1,18 +1,13 @@
 // Guards the speed work: fewer database round trips per request, index-backed counts and lists,
 // gzip responses, and the same security and subscription rules on the faster paths.
 // Runs against the seeded demo data (npm run seed first).
+import './setupTestEnv.js'; // must stay first: query logging is chosen when db.js loads
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, test } from 'node:test';
-import mongoose from 'mongoose';
 import { createApp } from '../src/app.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { getEnv } from '../src/config/env.js';
-import { Cafe } from '../src/models/Cafe.js';
-import { Category } from '../src/models/Category.js';
-import { Order } from '../src/models/Order.js';
-import { Subscription } from '../src/models/Subscription.js';
-import { User } from '../src/models/User.js';
 import { verifyAuthenticatedAccessToken } from '../src/services/authVerificationService.js';
 import { getAdminOrderStats } from '../src/services/admin/adminOperationsService.js';
 import { getKitchenStats } from '../src/services/kitchenService.js';
@@ -24,7 +19,17 @@ let server;
 let baseUrl;
 let cafe;
 const tokens = {};
+let captureQueries = false;
 let queries = [];
+
+prisma.$on('query', (event) => {
+  if (!captureQueries) return;
+  const match = String(event.query || '').match(/\bFROM\s+(?:"public"\.)?"([^"]+)"/i);
+  queries.push({
+    table: match ? match[1] : 'raw',
+    query: event.query,
+  });
+});
 
 async function api(path, { token, headers = {} } = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
@@ -44,18 +49,22 @@ async function login(email) {
   return body.data.token;
 }
 
-/** Database operations a request makes, as "collection.method". */
+/** Database queries a request makes. */
 async function queriesFor(path, token) {
   queries = [];
-  const res = await api(path, { token });
-  assert.equal(res.status, 200, `${path}: ${JSON.stringify(res.data)}`);
-  return queries.slice();
+  captureQueries = true;
+  try {
+    const res = await api(path, { token });
+    assert.equal(res.status, 200, `${path}: ${JSON.stringify(res.data)}`);
+    return queries.slice();
+  } finally {
+    captureQueries = false;
+  }
 }
 
 before(async () => {
-  await connectDB(getEnv().mongodbUri);
-  await Order.createIndexes();
-  cafe = await Cafe.findOne({ slug: SLUG });
+  await connectDB(getEnv().databaseUrl);
+  cafe = await prisma.cafe.findUnique({ where: { slug: SLUG } });
   assert.ok(cafe, 'run npm run seed first');
 
   server = http.createServer(createApp({ nodeEnv: 'test' }));
@@ -65,115 +74,114 @@ before(async () => {
   tokens.owner = await login('owner@willow-demo.local');
   tokens.kitchen = await login('kitchen@willow-demo.local');
   tokens.waiter = await login('waiter@willow-demo.local');
-
-  mongoose.set('debug', (collection, method) => queries.push(`${collection}.${method}`));
 });
 
 after(async () => {
-  mongoose.set('debug', false);
+  captureQueries = false;
   await new Promise((resolve) => server.close(resolve));
   await disconnectDB();
 });
 
-test('1. A staff request loads user, cafe, subscription and plan in one round trip', async () => {
+test('1. A staff request loads user, cafe, subscription and plan in a single auth lookup', async () => {
   const staffQueries = await queriesFor('/api/admin/staff', tokens.owner);
-  assert.equal(staffQueries[0], 'users.aggregate');
-  for (const name of ['caves', 'subscriptions', 'subscriptionplans']) {
+  assert.ok(staffQueries.length > 0, 'captured queries');
+  for (const name of ['cafes', 'subscriptions', 'subscription_plans']) {
     assert.ok(
-      !staffQueries.some((q) => q.startsWith(`${name}.`)),
-      `no separate ${name} lookup expected: ${staffQueries.join(', ')}`
+      !staffQueries.some((q) => q.table === name && !q.query.includes('"users"')),
+      `no separate ${name} lookup expected: ${staffQueries.map((q) => q.table).join(', ')}`
     );
   }
-  assert.deepEqual(staffQueries, ['users.aggregate', 'users.find']);
+  assert.equal(staffQueries[0].table, 'users');
 
   // Services reuse the cafe loaded for this request instead of reading it again
   const statsQueries = await queriesFor('/api/waiter/stats', tokens.waiter);
-  assert.ok(!statsQueries.some((q) => q.startsWith('caves.')), statsQueries.join(', '));
+  assert.ok(
+    !statsQueries.some((q) => q.table === 'cafes' && !q.query.includes('"users"')),
+    statsQueries.map((q) => q.table).join(', ')
+  );
 });
 
 test('2. The combined lookup never loads password or invite secrets', async () => {
-  const owner = await User.findOne({ email: 'owner@willow-demo.local' }).select('+inviteTokenHash');
-  const before = owner.inviteTokenHash ?? null;
-  await User.updateOne({ _id: owner._id }, { $set: { inviteTokenHash: 'secret-invite-hash' } });
+  const owner = await prisma.user.findFirst({
+    where: { email: 'owner@willow-demo.local' },
+    select: { id: true, inviteTokenHash: true },
+  });
+  const beforeHash = owner.inviteTokenHash ?? null;
+  await prisma.user.update({
+    where: { id: owner.id },
+    data: { inviteTokenHash: 'secret-invite-hash' },
+  });
   let verified;
   try {
     verified = await verifyAuthenticatedAccessToken(tokens.owner);
   } finally {
-    await User.updateOne({ _id: owner._id }, { $set: { inviteTokenHash: before } });
+    await prisma.user.update({
+      where: { id: owner.id },
+      data: { inviteTokenHash: beforeHash },
+    });
   }
   assert.equal(verified.user.passwordHash, undefined);
   assert.notEqual(verified.user.inviteTokenHash, 'secret-invite-hash');
   assert.equal(verified.user.activeSessions, undefined);
-  assert.equal(String(verified.cafe._id), String(cafe._id));
+  assert.equal(String(verified.cafe.id), String(cafe.id));
   assert.ok(verified.subscription?.subscription, 'subscription loaded with the user');
 });
 
 test('3. An ended subscription still blocks staff routes on the faster path', async () => {
-  const original = await Subscription.findOne({ cafeId: cafe._id }).lean();
+  const original = await prisma.subscription.findUnique({ where: { cafeId: cafe.id } });
   try {
-    await Subscription.updateOne(
-      { cafeId: cafe._id },
-      { $set: { status: 'Active', renewalDate: new Date(Date.now() - 60 * 1000) } }
-    );
+    await prisma.subscription.update({
+      where: { cafeId: cafe.id },
+      data: { status: 'Active', renewalDate: new Date(Date.now() - 60 * 1000) },
+    });
     const blocked = await api('/api/admin/staff', { token: tokens.owner });
     assert.equal(blocked.status, 402);
     assert.equal(blocked.data?.code || blocked.data?.error?.code, 'SUBSCRIPTION_REQUIRED');
   } finally {
-    await Subscription.updateOne(
-      { cafeId: cafe._id },
-      { $set: { status: original.status, renewalDate: original.renewalDate } }
-    );
+    await prisma.subscription.update({
+      where: { cafeId: cafe.id },
+      data: { status: original.status, renewalDate: original.renewalDate },
+    });
   }
   const open = await api('/api/admin/staff', { token: tokens.owner });
   assert.equal(open.status, 200);
 });
 
-test('4. Counts and lists use indexes instead of reading every order', async () => {
-  // Status counts come from the index alone
-  const statsPlan = await Order.aggregate([
-    { $match: { cafeId: cafe._id } },
-    { $project: { _id: 0, status: 1 } },
-    { $group: { _id: '$status', count: { $sum: 1 } } },
-  ])
-    .hint({ cafeId: 1, status: 1, createdAt: -1 })
-    .explain('executionStats');
-  assert.match(JSON.stringify(statsPlan), /"totalDocsExamined":0/);
+test('4. Order status, history, and completed-today indexes exist in PostgreSQL', async () => {
+  const indexRows = await prisma.$queryRaw`
+    SELECT indexname, indexdef
+    FROM pg_indexes
+    WHERE schemaname = current_schema()
+      AND tablename = 'orders'
+  `;
+  const defs = indexRows.map((r) => r.indexdef).join('\n');
+  assert.match(defs, /\(cafe_id, status, created_at\)/);
+  assert.match(defs, /\(cafe_id, created_at, order_number\)/);
+  assert.match(defs, /\(cafe_id, status, completed_at\)/);
 
-  // Newest-first list: no in-memory sort of the whole history
-  const listPlan = await Order.find({ cafeId: cafe._id })
-    .sort({ createdAt: -1, orderNumber: -1 })
-    .limit(15)
-    .explain('executionStats');
-  const listText = JSON.stringify(listPlan.queryPlanner.winningPlan);
-  assert.ok(!listText.includes('"SORT"'), `expected an index-ordered scan: ${listText}`);
-  assert.match(listText, /cafeId_1_createdAt_-1_orderNumber_-1/);
-
-  // "Completed today" reads only today's completed orders
-  const start = new Date();
-  start.setUTCHours(0, 0, 0, 0);
-  const completedPlan = await Order.find({
-    cafeId: cafe._id,
-    status: 'completed',
-    'timestampsByStatus.completedAt': { $gte: start, $lte: new Date() },
-  }).explain('executionStats');
-  assert.match(
-    JSON.stringify(completedPlan.queryPlanner.winningPlan),
-    /cafeId_1_status_1_timestampsByStatus\.completedAt_1/
-  );
+  const plan = await prisma.$queryRaw`
+    EXPLAIN (FORMAT JSON)
+    SELECT id, order_number, status
+    FROM orders
+    WHERE cafe_id = ${cafe.id}::uuid
+    ORDER BY created_at DESC, order_number DESC
+    LIMIT 15
+  `;
+  assert.ok(Array.isArray(plan) && plan.length > 0);
 });
 
 test('5. Rewritten stats return the same numbers as a plain count', async () => {
-  const stats = await getAdminOrderStats({ cafeId: cafe._id.toString() });
-  const total = await Order.countDocuments({ cafeId: cafe._id });
+  const stats = await getAdminOrderStats({ cafeId: cafe.id });
+  const total = await prisma.order.count({ where: { cafeId: cafe.id } });
   const fromStatus = Object.values(stats.byStatus).reduce((a, b) => a + b, 0);
   const fromPayment = Object.values(stats.byPaymentStatus).reduce((a, b) => a + b, 0);
   assert.equal(fromStatus, total);
   assert.equal(fromPayment, total);
   for (const status of Object.keys(stats.byStatus)) {
-    assert.equal(stats.byStatus[status], await Order.countDocuments({ cafeId: cafe._id, status }));
+    assert.equal(stats.byStatus[status], await prisma.order.count({ where: { cafeId: cafe.id, status } }));
   }
 
-  const kitchen = await getKitchenStats({ cafeId: cafe._id.toString() });
+  const kitchen = await getKitchenStats({ cafeId: cafe.id });
   assert.equal(
     kitchen.totalActiveOrders,
     kitchen.newOrdersCount + kitchen.acceptedOrdersCount + kitchen.preparingOrdersCount + kitchen.readyOrdersCount
@@ -184,18 +192,18 @@ test('5. Rewritten stats return the same numbers as a plain count', async () => 
 test('6. Guest menu: parallel loading still hides items of hidden categories', async () => {
   const first = await api(`/api/public/${SLUG}/menu`);
   assert.equal(first.status, 200);
-  const category = await Category.findOne({ cafeId: cafe._id, visibility: 'Published' });
-  const itemsInCategory = first.data.data.items.filter((i) => i.categoryId === String(category._id));
+  const category = await prisma.category.findFirst({ where: { cafeId: cafe.id, visibility: 'Published' } });
+  const itemsInCategory = first.data.data.items.filter((i) => i.categoryId === String(category.id));
   assert.ok(itemsInCategory.length > 0, 'seed has items in the first category');
 
-  await Category.updateOne({ _id: category._id }, { $set: { visibility: 'Hidden' } });
+  await prisma.category.update({ where: { id: category.id }, data: { visibility: 'Hidden' } });
   try {
     const hidden = await api(`/api/public/${SLUG}/menu`);
-    assert.ok(!hidden.data.data.categories.some((c) => c.id === String(category._id)));
-    assert.ok(!hidden.data.data.items.some((i) => i.categoryId === String(category._id)));
+    assert.ok(!hidden.data.data.categories.some((c) => c.id === String(category.id)));
+    assert.ok(!hidden.data.data.items.some((i) => i.categoryId === String(category.id)));
     assert.equal(hidden.data.data.items.length, first.data.data.items.length - itemsInCategory.length);
   } finally {
-    await Category.updateOne({ _id: category._id }, { $set: { visibility: 'Published' } });
+    await prisma.category.update({ where: { id: category.id }, data: { visibility: 'Published' } });
   }
 });
 

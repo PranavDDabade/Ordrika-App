@@ -9,6 +9,10 @@
     "dev": "nodemon src/server.js",
     "start": "node src/server.js",
     "start:test": "node src/testing/runTestServer.js",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio",
     "seed": "node src/seed/seedData.js",
     "create-super-admin": "node src/seed/createSuperAdmin.js",
     "seed:e2e": "node src/testing/seedE2ECommand.js",
@@ -28,22 +32,25 @@
     "test:performance": "node tests/performance.test.js",
     "test:upi": "node tests/upi.test.js",
     "test:session": "node tests/tableSession.test.js",
+    "test:groups": "node tests/multiGroupSession.test.js",
     "test:email": "node tests/email.test.js"
   },
   "dependencies": {
+    "@prisma/client": "^6.16.0",
     "bcryptjs": "^2.4.3",
     "compression": "^1.8.2",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
+    "exceljs": "^4.4.0",
     "express": "^4.21.2",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.9.5",
     "razorpay": "^2.9.8",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9",
+    "prisma": "^6.16.0",
     "socket.io-client": "^4.8.4"
   }
 }

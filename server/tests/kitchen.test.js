@@ -4,16 +4,10 @@ import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
-import { Table } from '../src/models/Table.js';
 import { Order } from '../src/models/Order.js';
-import { Counter } from '../src/models/Counter.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
@@ -76,129 +70,155 @@ async function insertTestOrder({
   timestampsByStatus = {},
 }) {
   const { tokenHash } = Order.generateTrackingTokenPair();
-  const doc = await Order.create({
-    cafeId: cafe._id,
-    orderNumber,
-    tableId: table._id,
-    tableNumber: table.number,
-    customerDetails: {
-      name: 'Private Customer Name',
-      email: 'private-customer@example.com',
-    },
-    items: [
-      {
-        menuItemId: menuItem._id,
-        nameSnapshot: menuItem.name,
-        unitPricePaise: menuItem.pricePaise,
-        quantity: 2,
-        selectedAddOns: [{ id: 'extra-egg', label: 'Extra poached egg', pricePaise: 200 }],
-        specialInstructions: 'Well toasted',
-        lineTotalPaise: (menuItem.pricePaise + 200) * 2,
+  const doc = await prisma.order.create({
+    data: {
+      cafeId: cafe.id,
+      orderNumber,
+      tableId: table.id,
+      tableNumber: table.number,
+      customerDetails: {
+        name: 'Private Customer Name',
+        email: 'private-customer@example.com',
       },
-    ],
-    subtotalPaise: (menuItem.pricePaise + 200) * 2,
-    taxPaise: 0,
-    totalPaise: (menuItem.pricePaise + 200) * 2,
-    paymentMethod,
-    paymentStatus,
-    status,
-    noteTag,
-    noteText,
-    timestampsByStatus: {
+      items: [
+        {
+          menuItemId: menuItem.id,
+          nameSnapshot: menuItem.name,
+          unitPricePaise: menuItem.pricePaise,
+          quantity: 2,
+          selectedAddOns: [{ id: 'extra-egg', label: 'Extra poached egg', pricePaise: 200 }],
+          specialInstructions: 'Well toasted',
+          lineTotalPaise: (menuItem.pricePaise + 200) * 2,
+        },
+      ],
+      subtotalPaise: (menuItem.pricePaise + 200) * 2,
+      taxPaise: 0,
+      totalPaise: (menuItem.pricePaise + 200) * 2,
+      paymentMethod,
+      paymentStatus,
+      status,
+      noteTag,
+      noteText,
       receivedAt: createdAt,
-      ...timestampsByStatus,
+      readyAt: timestampsByStatus.readyAt || null,
+      servedAt: timestampsByStatus.servedAt || null,
+      completedAt: timestampsByStatus.completedAt || null,
+      timestampsByStatus: {
+        receivedAt: createdAt,
+        ...timestampsByStatus,
+      },
+      trackingTokenHash: tokenHash,
+      trackingTokenEncrypted: 'v1:mock:mock:mock',
+      idempotencyKey: `kitchen-test-${cafe.slug}-${orderNumber}-${crypto.randomBytes(4).toString('hex')}`,
+      createdAt,
+      updatedAt,
     },
-    trackingTokenHash: tokenHash,
-    trackingTokenEncrypted: 'v1:mock:mock:mock',
-    idempotencyKey: `kitchen-test-${cafe.slug}-${orderNumber}-${crypto.randomBytes(4).toString('hex')}`,
-    createdAt,
-    updatedAt,
   });
   return doc;
 }
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   const ts = Date.now();
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
 
-  cafeA = await Cafe.create({
-    name: 'Kitchen Test Cafe A',
-    slug: `kitchen-cafe-a-${ts}`,
-    contactEmail: `kitchen-a-${ts}@cafeflow.local`,
+  cafeA = await prisma.cafe.create({
+    data: {
+      name: 'Kitchen Test Cafe A',
+      slug: `kitchen-cafe-a-${ts}`,
+      contactEmail: `kitchen-a-${ts}@cafeflow.local`,
+    },
   });
-  cafeB = await Cafe.create({
-    name: 'Kitchen Test Cafe B',
-    slug: `kitchen-cafe-b-${ts}`,
-    contactEmail: `kitchen-b-${ts}@cafeflow.local`,
+  cafeB = await prisma.cafe.create({
+    data: {
+      name: 'Kitchen Test Cafe B',
+      slug: `kitchen-cafe-b-${ts}`,
+      contactEmail: `kitchen-b-${ts}@cafeflow.local`,
+    },
   });
-  createdCafeIds.push(cafeA._id, cafeB._id);
+  createdCafeIds.push(cafeA.id, cafeB.id);
 
-  const catA = await Category.create({
-    cafeId: cafeA._id,
-    name: 'Mains',
-    slug: 'mains',
-    displayOrder: 1,
-    visibility: 'Published',
+  const catA = await prisma.category.create({
+    data: {
+      cafeId: cafeA.id,
+      name: 'Mains',
+      slug: 'mains',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
-  const catB = await Category.create({
-    cafeId: cafeB._id,
-    name: 'Mains',
-    slug: 'mains',
-    displayOrder: 1,
-    visibility: 'Published',
-  });
-
-  menuItemA = await MenuItem.create({
-    cafeId: cafeA._id,
-    categoryId: catA._id,
-    slug: 'avocado-toast',
-    name: 'Avocado toast',
-    pricePaise: 1250,
-    availability: 'Available',
-    addOns: [{ id: 'extra-egg', label: 'Extra poached egg', pricePaise: 200 }],
-  });
-  const menuItemB = await MenuItem.create({
-    cafeId: cafeB._id,
-    categoryId: catB._id,
-    slug: 'cafe-b-toast',
-    name: 'Cafe B toast',
-    pricePaise: 1100,
-    availability: 'Available',
+  const catB = await prisma.category.create({
+    data: {
+      cafeId: cafeB.id,
+      name: 'Mains',
+      slug: 'mains',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
 
-  tableA = await Table.create({
-    cafeId: cafeA._id,
-    number: '01',
-    seats: 2,
-    area: 'Main floor',
+  menuItemA = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeA.id,
+      categoryId: catA.id,
+      slug: 'avocado-toast',
+      name: 'Avocado toast',
+      pricePaise: 1250,
+      availability: 'Available',
+      addOns: [{ id: 'extra-egg', label: 'Extra poached egg', pricePaise: 200 }],
+    },
   });
-  tableB = await Table.create({
-    cafeId: cafeB._id,
-    number: '01',
-    seats: 2,
-    area: 'Main floor',
+  const menuItemB = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeB.id,
+      categoryId: catB.id,
+      slug: 'cafe-b-toast',
+      name: 'Cafe B toast',
+      pricePaise: 1100,
+      availability: 'Available',
+    },
   });
 
-  const kitchenUserA = await User.create({
-    name: 'Kitchen Chef A',
-    email: `kitchen-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'kitchen',
-    cafeId: cafeA._id,
-    status: 'On shift',
+  tableA = await prisma.table.create({
+    data: {
+      cafeId: cafeA.id,
+      number: '01',
+      seats: 2,
+      area: 'Main floor',
+    },
   });
-  const kitchenUserB = await User.create({
-    name: 'Kitchen Chef B',
-    email: `kitchen-b-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'kitchen',
-    cafeId: cafeB._id,
-    status: 'On shift',
+  tableB = await prisma.table.create({
+    data: {
+      cafeId: cafeB.id,
+      number: '01',
+      seats: 2,
+      area: 'Main floor',
+    },
   });
-  createdUserIds.push(kitchenUserA._id, kitchenUserB._id);
+
+  const kitchenUserA = await prisma.user.create({
+    data: {
+      name: 'Kitchen Chef A',
+      email: `kitchen-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'kitchen',
+      cafeId: cafeA.id,
+      status: 'On shift',
+    },
+  });
+  const kitchenUserB = await prisma.user.create({
+    data: {
+      name: 'Kitchen Chef B',
+      email: `kitchen-b-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'kitchen',
+      cafeId: cafeB.id,
+      status: 'On shift',
+    },
+  });
+  createdUserIds.push(kitchenUserA.id, kitchenUserB.id);
 
   // Seed diverse orders in Cafe A & Cafe B
   const tOldest = new Date(Date.now() - 20 * 60 * 1000);
@@ -358,15 +378,15 @@ before(async () => {
 
 after(async () => {
   if (createdCafeIds.length > 0) {
-    await Promise.all([
-      SecurityEvent.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Order.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Counter.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Table.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      MenuItem.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Category.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      User.deleteMany({ _id: { $in: createdUserIds } }),
-      Cafe.deleteMany({ _id: { $in: createdCafeIds } }),
+    await prisma.$transaction([
+      prisma.securityEvent.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.order.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.counter.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.table.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.menuItem.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.category.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.user.deleteMany({ where: { id: { in: createdUserIds } } }),
+      prisma.cafe.deleteMany({ where: { id: { in: createdCafeIds } } }),
     ]);
   }
   if (server) {
@@ -410,7 +430,7 @@ test('6 & 7. Tenant isolation: kitchen sees only own cafe orders and cross-cafe 
   assert.equal(numbers.includes(3001), false);
 
   // Passing client cafeId for Cafe B is rejected by requireCafeAccess
-  const spoofCafe = await apiRequest(`/api/kitchen/orders?cafeId=${cafeB._id.toString()}`, {
+  const spoofCafe = await apiRequest(`/api/kitchen/orders?cafeId=${cafeB.id}`, {
     token: cafeAKitchenToken,
   });
   assert.equal(spoofCafe.status, 403);
@@ -520,11 +540,14 @@ test('14, 15, 16, 21 & 23. Allowed transitions (new->accepted->preparing->ready)
   assert.ok(step3.data.data.order.readyAt);
 
   // Audit records created in SecurityEvent (exactly 3 transitions for #2002)
-  const events = await SecurityEvent.find({
-    cafeId: cafeA._id,
-    orderNumber: 2002,
-    action: 'kitchen.order.status_updated',
-  }).sort({ occurredAt: 1 });
+  const events = await prisma.securityEvent.findMany({
+    where: {
+      cafeId: cafeA.id,
+      orderNumber: 2002,
+      action: 'kitchen.order.status_updated',
+    },
+    orderBy: { occurredAt: 'asc' },
+  });
   assert.equal(events.length, 3);
   assert.deepEqual(
     events.map((e) => `${e.previousStatus}->${e.newStatus}`),
@@ -617,10 +640,12 @@ test('22. Concurrent status updates handled safely without duplicate audit event
   assert.deepEqual(statuses, [200, 409]);
 
   // Repeated identical update does not create duplicate audit logs
-  const auditCount = await SecurityEvent.countDocuments({
-    cafeId: cafeA._id,
-    orderId: concurrentOrder._id,
-    action: 'kitchen.order.status_updated',
+  const auditCount = await prisma.securityEvent.count({
+    where: {
+      cafeId: cafeA.id,
+      orderId: concurrentOrder.id,
+      action: 'kitchen.order.status_updated',
+    },
   });
   assert.equal(auditCount, 1);
 });

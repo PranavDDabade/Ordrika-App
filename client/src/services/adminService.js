@@ -206,6 +206,21 @@ export async function setAdminTableSessionClosing(tableId, closing) {
   return res?.data || null;
 }
 
+export async function getAdminBillingPartyBill(tableId, partyId) {
+  const res = await apiClient.get(
+    `/admin/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/bill`
+  );
+  return res?.data?.bill || null;
+}
+
+export async function markAdminBillingPartyPaid(tableId, partyId) {
+  const res = await apiClient.post(
+    `/admin/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
+    {}
+  );
+  return res?.data || null;
+}
+
 export async function getAdminTables({ area, status, page, limit } = {}) {
   const qs = buildQuery({ area, status, page, limit });
   const res = await apiClient.get(`/admin/tables${qs}`);
@@ -338,6 +353,52 @@ export async function getAdminPopularItemsReport({ startDate, endDate, limit } =
   return res?.data || null;
 }
 
+function triggerBrowserDownload(blob, filename) {
+  if (typeof document === 'undefined') return;
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.setAttribute('download', filename);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function extractFilenameFromHeader(disposition, fallback) {
+  if (!disposition) return fallback;
+  const match = /filename\*?=(?:UTF-8'')?"?([^";\r\n]+)"?/i.exec(disposition);
+  return match?.[1] ? match[1].trim() : fallback;
+}
+
+/**
+ * Downloads a structured multi-sheet Excel workbook (.xlsx) from
+ * GET /api/admin/reports/overview?format=xlsx.
+ */
+export async function downloadAdminOverviewExcel({ token, startDate, endDate } = {}) {
+  const qs = buildQuery({ startDate, endDate, format: 'xlsx' });
+  const response = await fetch(`${API_BASE_URL}/admin/reports/overview${qs}`, {
+    method: 'GET',
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+
+  if (!response.ok) {
+    throw new ApiError('Unable to export Excel report.', { status: response.status });
+  }
+
+  const blob = await response.blob();
+  const fallbackRange =
+    startDate && endDate ? `${startDate}_to_${endDate}` : new Date().toISOString().slice(0, 10);
+  const filename = extractFilenameFromHeader(
+    response.headers.get('content-disposition'),
+    `cafeflow-report-${fallbackRange}.xlsx`
+  );
+  triggerBrowserDownload(blob, filename);
+  return { filename, size: blob.size };
+}
+
 /**
  * Downloads the authoritative CSV report from GET /api/admin/reports/overview?format=csv.
  */
@@ -355,17 +416,13 @@ export async function downloadAdminOverviewCsv({ token, startDate, endDate } = {
   }
 
   const csvText = await response.text();
-  if (typeof document !== 'undefined') {
-    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.setAttribute('download', `cafeflow-report-${new Date().toISOString().slice(0, 10)}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  }
+  const fallbackRange =
+    startDate && endDate ? `${startDate}_to_${endDate}` : new Date().toISOString().slice(0, 10);
+  const filename = extractFilenameFromHeader(
+    response.headers.get('content-disposition'),
+    `cafeflow-report-${fallbackRange}.csv`
+  );
+  triggerBrowserDownload(new Blob([csvText], { type: 'text/csv;charset=utf-8;' }), filename);
   return csvText;
 }
 

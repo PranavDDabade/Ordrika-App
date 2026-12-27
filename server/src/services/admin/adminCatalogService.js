@@ -1,11 +1,9 @@
 import crypto from 'node:crypto';
-import mongoose from 'mongoose';
-import { Cafe } from '../../models/Cafe.js';
-import { Category } from '../../models/Category.js';
-import { MenuItem, MENU_DIET_TYPES } from '../../models/MenuItem.js';
-import { Order } from '../../models/Order.js';
-import { Table } from '../../models/Table.js';
-import { User } from '../../models/User.js';
+import { prisma, withTransaction } from '../../config/db.js';
+import { isUniqueViolation } from '../../utils/prismaErrors.js';
+import { MENU_DIET_TYPES } from '../../models/MenuItem.js';
+import { buildRegeneratedQrFields, buildRevokedQrFields, hashQrToken } from '../../models/Table.js';
+import { isLoginAllowed } from '../../models/User.js';
 import {
   ACTIVE_ORDER_STATUSES,
   createAdminError,
@@ -30,7 +28,7 @@ const TABLE_STATUSES = ['Available', 'Occupied'];
 
 function formatCategory(cat, itemCount = undefined) {
   const out = {
-    id: cat._id.toString(),
+    id: String(cat.id || cat._id),
     name: cat.name,
     slug: cat.slug,
     displayOrder: cat.displayOrder,
@@ -56,7 +54,6 @@ function normalizeDietType(raw) {
   return value;
 }
 
-/** Stock count: null/'' disables tracking; otherwise integer 0–100000. */
 export function normalizeStockQuantity(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = Number(raw);
@@ -67,17 +64,12 @@ export function normalizeStockQuantity(raw) {
 }
 
 function formatMenuItem(item, categoryDoc = null) {
-  const cat =
-    categoryDoc ||
-    (item.categoryId && typeof item.categoryId === 'object' && item.categoryId.name
-      ? item.categoryId
-      : null);
-
+  const cat = categoryDoc || item.category || null;
   return {
-    id: item._id.toString(),
+    id: String(item.id || item._id),
     slug: item.slug,
-    categoryId: cat ? cat._id.toString() : item.categoryId.toString(),
-    category: cat ? { id: cat._id.toString(), name: cat.name, slug: cat.slug } : null,
+    categoryId: cat ? String(cat.id || cat._id) : String(item.categoryId),
+    category: cat ? { id: String(cat.id || cat._id), name: cat.name, slug: cat.slug } : null,
     name: item.name,
     description: item.description || '',
     fullDescription: item.fullDescription || '',
@@ -99,30 +91,36 @@ function formatMenuItem(item, categoryDoc = null) {
   };
 }
 
-function formatAdminTable(table) {
-  const activeOrder =
-    table.activeOrderId && typeof table.activeOrderId === 'object' && table.activeOrderId.orderNumber
-      ? table.activeOrderId
-      : null;
-  const waiter =
-    table.assignedWaiterId && typeof table.assignedWaiterId === 'object' && table.assignedWaiterId.name
-      ? table.assignedWaiterId
-      : null;
-
+function formatAdminTable(table, activeOrder = null) {
+  const waiter = table.assignedWaiter || null;
   return {
-    id: table._id.toString(),
+    id: String(table.id || table._id),
     number: table.number,
     seats: table.seats,
     area: table.area,
     status: table.status,
-    activeOrderId: activeOrder ? activeOrder._id.toString() : table.activeOrderId?.toString() || null,
+    activeOrderId: activeOrder
+      ? String(activeOrder.id || activeOrder._id)
+      : table.activeOrderId
+        ? String(table.activeOrderId)
+        : null,
     activeOrderNumber: activeOrder ? activeOrder.orderNumber : null,
     assignedWaiter: waiter
-      ? { id: waiter._id.toString(), name: waiter.name, status: waiter.status }
+      ? { id: String(waiter.id || waiter._id), name: waiter.name, status: waiter.status }
       : null,
     createdAt: table.createdAt,
     updatedAt: table.updatedAt,
   };
+}
+
+async function fetchActiveOrderMap(tables) {
+  const orderIds = [...new Set(tables.map((t) => t.activeOrderId).filter(Boolean).map(String))];
+  if (orderIds.length === 0) return new Map();
+  const orders = await prisma.order.findMany({
+    where: { id: { in: orderIds } },
+    select: { id: true, orderNumber: true, status: true },
+  });
+  return new Map(orders.map((o) => [String(o.id), o]));
 }
 
 function validateAddOns(rawAddOns) {
@@ -160,12 +158,12 @@ function validateBadges(rawBadges) {
 // ─── MENU MANAGEMENT ──────────────────────────────────────────────────────────
 
 export async function listAdminMenu({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const { page, limit, skip } = parsePagination(query, 50, 100);
-  const filter = { cafeId: cafeObjectId };
+  const where = { cafeId: cafeUuid };
 
   if (query.categoryId !== undefined && String(query.categoryId).trim() !== '') {
-    filter.categoryId = toObjectId(query.categoryId, 'categoryId');
+    where.categoryId = toObjectId(query.categoryId, 'categoryId');
   }
 
   if (query.availability !== undefined && String(query.availability).trim() !== '') {
@@ -173,23 +171,22 @@ export async function listAdminMenu({ cafeId, query = {} }) {
     if (!ITEM_AVAILABILITIES.includes(avail)) {
       throw createAdminError(`Invalid availability filter "${avail}".`, 400);
     }
-    filter.availability = avail;
+    where.availability = avail;
   }
 
   if (query.search !== undefined && String(query.search).trim() !== '') {
-    const escaped = String(query.search)
-      .trim()
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.name = { $regex: escaped, $options: 'i' };
+    where.name = { contains: String(query.search).trim(), mode: 'insensitive' };
   }
 
   const [items, total] = await Promise.all([
-    MenuItem.find(filter)
-      .sort({ isPopular: -1, name: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('categoryId', '_id name slug'),
-    MenuItem.countDocuments(filter),
+    prisma.menuItem.findMany({
+      where,
+      orderBy: [{ isPopular: 'desc' }, { name: 'asc' }],
+      skip,
+      take: limit,
+      include: { category: { select: { id: true, name: true, slug: true } } },
+    }),
+    prisma.menuItem.count({ where }),
   ]);
 
   return {
@@ -204,7 +201,7 @@ export async function listAdminMenu({ cafeId, query = {} }) {
 }
 
 export async function createAdminMenuItem({ cafeId, workspaceName, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 120) {
@@ -212,7 +209,9 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
   }
 
   const categoryId = toObjectId(body.categoryId, 'categoryId');
-  const category = await Category.findOne({ _id: categoryId, cafeId: cafeObjectId });
+  const category = await prisma.category.findFirst({
+    where: { id: categoryId, cafeId: cafeUuid },
+  });
   if (!category) {
     throw createAdminError('Selected category does not belong to this cafe.', 400);
   }
@@ -228,48 +227,53 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
   }
 
   const baseSlug = slugify(body.slug || name) || `item-${Date.now()}`;
-  const existingSlug = await MenuItem.exists({ cafeId: cafeObjectId, slug: baseSlug });
+  const existingSlug = await prisma.menuItem.findUnique({
+    where: { cafeId_slug: { cafeId: cafeUuid, slug: baseSlug } },
+    select: { id: true },
+  });
   const finalSlug = existingSlug ? `${baseSlug}-${Date.now().toString(36)}` : baseSlug;
 
   const initialStock = normalizeStockQuantity(body.stockQuantity);
-  const created = await MenuItem.create({
-    cafeId: cafeObjectId,
-    categoryId: category._id,
-    slug: finalSlug,
-    name,
-    description: typeof body.description === 'string' ? body.description.trim() : '',
-    fullDescription: typeof body.fullDescription === 'string' ? body.fullDescription.trim() : '',
-    pricePaise,
-    imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '',
-    availability: initialStock === 0 ? 'Sold out' : availability,
-    isPopular: Boolean(body.isPopular),
-    dietType: normalizeDietType(body.dietType),
-    stockQuantity: initialStock,
-    badges: body.badges !== undefined ? validateBadges(body.badges) : [],
-    addOns: body.addOns !== undefined ? validateAddOns(body.addOns) : [],
+  const created = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeUuid,
+      categoryId: category.id,
+      slug: finalSlug,
+      name,
+      description: typeof body.description === 'string' ? body.description.trim() : '',
+      fullDescription: typeof body.fullDescription === 'string' ? body.fullDescription.trim() : '',
+      pricePaise,
+      imageUrl: typeof body.imageUrl === 'string' ? body.imageUrl.trim() : '',
+      availability: initialStock === 0 ? 'Sold out' : availability,
+      isPopular: Boolean(body.isPopular),
+      dietType: normalizeDietType(body.dietType),
+      stockQuantity: initialStock,
+      badges: body.badges !== undefined ? validateBadges(body.badges) : [],
+      addOns: body.addOns !== undefined ? validateAddOns(body.addOns) : [],
+    },
   });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.menu.created',
     event: `Created menu item "${created.name}"`,
   });
 
-  emitMenuUpdated({ cafeId: cafeObjectId, action: 'created', item: created });
+  emitMenuUpdated({ cafeId: cafeUuid, action: 'created', item: created });
 
   return { item: formatMenuItem(created, category) };
 }
 
 export async function getAdminMenuItem({ cafeId, itemId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const itemObjectId = toObjectId(itemId, 'itemId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const itemUuid = toObjectId(itemId, 'itemId');
 
-  const item = await MenuItem.findOne({ _id: itemObjectId, cafeId: cafeObjectId }).populate(
-    'categoryId',
-    '_id name slug'
-  );
+  const item = await prisma.menuItem.findFirst({
+    where: { id: itemUuid, cafeId: cafeUuid },
+    include: { category: { select: { id: true, name: true, slug: true } } },
+  });
   if (!item) {
     throw createAdminError('Menu item not found.', 404);
   }
@@ -278,29 +282,31 @@ export async function getAdminMenuItem({ cafeId, itemId }) {
 }
 
 export async function updateAdminMenuItem({ cafeId, workspaceName, user, itemId, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const itemObjectId = toObjectId(itemId, 'itemId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const itemUuid = toObjectId(itemId, 'itemId');
 
-  const item = await MenuItem.findOne({ _id: itemObjectId, cafeId: cafeObjectId });
+  const item = await prisma.menuItem.findFirst({ where: { id: itemUuid, cafeId: cafeUuid } });
   if (!item) {
     throw createAdminError('Menu item not found.', 404);
   }
+
+  const data = {};
 
   if (body.name !== undefined) {
     const cleanName = typeof body.name === 'string' ? body.name.trim() : '';
     if (!cleanName || cleanName.length > 120) {
       throw createAdminError('Menu item name must be 1–120 characters.', 400);
     }
-    item.name = cleanName;
+    data.name = cleanName;
   }
 
   if (body.categoryId !== undefined) {
     const nextCatId = toObjectId(body.categoryId, 'categoryId');
-    const cat = await Category.findOne({ _id: nextCatId, cafeId: cafeObjectId });
+    const cat = await prisma.category.findFirst({ where: { id: nextCatId, cafeId: cafeUuid } });
     if (!cat) {
       throw createAdminError('Target category does not belong to this cafe.', 400);
     }
-    item.categoryId = cat._id;
+    data.categoryId = cat.id;
   }
 
   if (body.pricePaise !== undefined) {
@@ -308,85 +314,95 @@ export async function updateAdminMenuItem({ cafeId, workspaceName, user, itemId,
     if (!Number.isInteger(pricePaise) || pricePaise < 0) {
       throw createAdminError('pricePaise must be a non-negative integer.', 400);
     }
-    item.pricePaise = pricePaise;
+    data.pricePaise = pricePaise;
   }
 
+  let nextAvailability = item.availability;
   if (body.availability !== undefined) {
     if (!ITEM_AVAILABILITIES.includes(body.availability)) {
       throw createAdminError(`Invalid availability "${body.availability}".`, 400);
     }
-    item.availability = body.availability;
+    nextAvailability = body.availability;
+    data.availability = body.availability;
   }
 
   if (body.description !== undefined) {
-    item.description = String(body.description || '').trim();
+    data.description = String(body.description || '').trim();
   }
   if (body.fullDescription !== undefined) {
-    item.fullDescription = String(body.fullDescription || '').trim();
+    data.fullDescription = String(body.fullDescription || '').trim();
   }
   if (body.imageUrl !== undefined) {
-    item.imageUrl = String(body.imageUrl || '').trim();
+    data.imageUrl = String(body.imageUrl || '').trim();
   }
   if (body.isPopular !== undefined) {
-    item.isPopular = Boolean(body.isPopular);
+    data.isPopular = Boolean(body.isPopular);
   }
   if (body.dietType !== undefined) {
-    item.dietType = normalizeDietType(body.dietType);
+    data.dietType = normalizeDietType(body.dietType);
   }
   if (body.stockQuantity !== undefined) {
-    item.stockQuantity = normalizeStockQuantity(body.stockQuantity);
-    if (item.stockQuantity === 0) {
-      item.availability = 'Sold out';
-    } else if (item.stockQuantity > 0 && body.availability === undefined) {
-      item.availability = 'Available';
+    const sq = normalizeStockQuantity(body.stockQuantity);
+    data.stockQuantity = sq;
+    if (sq === 0) {
+      nextAvailability = 'Sold out';
+      data.availability = 'Sold out';
+    } else if (sq > 0 && body.availability === undefined) {
+      nextAvailability = 'Available';
+      data.availability = 'Available';
     }
   }
-  if (item.availability === 'Available') {
-    item.soldOutReason = '';
+  if (nextAvailability === 'Available') {
+    data.soldOutReason = '';
   }
   if (body.badges !== undefined) {
-    item.badges = validateBadges(body.badges);
+    data.badges = validateBadges(body.badges);
   }
   if (body.addOns !== undefined) {
-    item.addOns = validateAddOns(body.addOns);
+    data.addOns = validateAddOns(body.addOns);
   }
 
-  await item.save();
-  await item.populate('categoryId', '_id name slug');
+  const updated = await prisma.menuItem.update({
+    where: { id: item.id },
+    data,
+    include: { category: { select: { id: true, name: true, slug: true } } },
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.menu.updated',
-    event: `Updated menu item "${item.name}"`,
+    event: `Updated menu item "${updated.name}"`,
   });
 
-  emitMenuUpdated({ cafeId: cafeObjectId, action: 'updated', item });
+  emitMenuUpdated({ cafeId: cafeUuid, action: 'updated', item: updated });
 
-  return { item: formatMenuItem(item) };
+  return { item: formatMenuItem(updated) };
 }
 
 export async function deleteAdminMenuItem({ cafeId, workspaceName, user, itemId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const itemObjectId = toObjectId(itemId, 'itemId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const itemUuid = toObjectId(itemId, 'itemId');
 
-  const deleted = await MenuItem.findOneAndDelete({ _id: itemObjectId, cafeId: cafeObjectId });
-  if (!deleted) {
+  const existing = await prisma.menuItem.findFirst({ where: { id: itemUuid, cafeId: cafeUuid } });
+  if (!existing) {
     throw createAdminError('Menu item not found.', 404);
   }
 
+  await prisma.menuItem.delete({ where: { id: existing.id } });
+
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.menu.deleted',
-    event: `Deleted menu item "${deleted.name}"`,
+    event: `Deleted menu item "${existing.name}"`,
   });
 
-  emitMenuUpdated({ cafeId: cafeObjectId, action: 'deleted', item: deleted });
+  emitMenuUpdated({ cafeId: cafeUuid, action: 'deleted', item: existing });
 
-  return { deletedId: deleted._id.toString() };
+  return { deletedId: existing.id };
 }
 
 export async function updateAdminMenuAvailability({
@@ -403,41 +419,38 @@ export async function updateAdminMenuAvailability({
     );
   }
 
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const itemObjectId = toObjectId(itemId, 'itemId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const itemUuid = toObjectId(itemId, 'itemId');
 
-  const updated = await MenuItem.findOneAndUpdate(
-    { _id: itemObjectId, cafeId: cafeObjectId },
-    availability === 'Available'
-      ? [
-          {
-            $set: {
-              availability,
-              soldOutReason: '',
-              // Re-enabling an item with 0 stock switches stock tracking off
-              stockQuantity: {
-                $cond: [{ $eq: ['$stockQuantity', 0] }, null, '$stockQuantity'],
-              },
-            },
-          },
-        ]
-      : { $set: { availability } },
-    { new: true }
-  ).populate('categoryId', '_id name slug');
-
-  if (!updated) {
+  const existing = await prisma.menuItem.findFirst({ where: { id: itemUuid, cafeId: cafeUuid } });
+  if (!existing) {
     throw createAdminError('Menu item not found.', 404);
   }
 
+  const data =
+    availability === 'Available'
+      ? {
+          availability,
+          soldOutReason: '',
+          ...(existing.stockQuantity === 0 ? { stockQuantity: null } : {}),
+        }
+      : { availability };
+
+  const updated = await prisma.menuItem.update({
+    where: { id: existing.id },
+    data,
+    include: { category: { select: { id: true, name: true, slug: true } } },
+  });
+
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.menu.availability_updated',
     event: `Set menu item "${updated.name}" availability to ${availability}`,
   });
 
-  emitMenuUpdated({ cafeId: cafeObjectId, action: 'availability_updated', item: updated });
+  emitMenuUpdated({ cafeId: cafeUuid, action: 'availability_updated', item: updated });
 
   return { item: formatMenuItem(updated) };
 }
@@ -445,25 +458,29 @@ export async function updateAdminMenuAvailability({
 // ─── CATEGORY MANAGEMENT ──────────────────────────────────────────────────────
 
 export async function listAdminCategories({ cafeId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
 
   const [categories, itemCounts] = await Promise.all([
-    Category.find({ cafeId: cafeObjectId }).sort({ displayOrder: 1, name: 1 }),
-    MenuItem.aggregate([
-      { $match: { cafeId: cafeObjectId } },
-      { $group: { _id: '$categoryId', count: { $sum: 1 } } },
-    ]),
+    prisma.category.findMany({
+      where: { cafeId: cafeUuid },
+      orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
+    }),
+    prisma.menuItem.groupBy({
+      by: ['categoryId'],
+      where: { cafeId: cafeUuid },
+      _count: { _all: true },
+    }),
   ]);
 
-  const countMap = new Map(itemCounts.map((row) => [row._id.toString(), row.count]));
+  const countMap = new Map(itemCounts.map((row) => [String(row.categoryId), row._count._all]));
 
   return {
-    categories: categories.map((cat) => formatCategory(cat, countMap.get(cat._id.toString()) || 0)),
+    categories: categories.map((cat) => formatCategory(cat, countMap.get(String(cat.id)) || 0)),
   };
 }
 
 export async function createAdminCategory({ cafeId, workspaceName, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 80) {
@@ -482,7 +499,7 @@ export async function createAdminCategory({ cafeId, workspaceName, user, body = 
 
   let displayOrder = body.displayOrder;
   if (displayOrder === undefined) {
-    const count = await Category.countDocuments({ cafeId: cafeObjectId });
+    const count = await prisma.category.count({ where: { cafeId: cafeUuid } });
     displayOrder = count + 1;
   } else {
     displayOrder = Number(displayOrder);
@@ -492,27 +509,29 @@ export async function createAdminCategory({ cafeId, workspaceName, user, body = 
   }
 
   try {
-    const created = await Category.create({
-      cafeId: cafeObjectId,
-      name,
-      slug,
-      displayOrder,
-      visibility,
+    const created = await prisma.category.create({
+      data: {
+        cafeId: cafeUuid,
+        name,
+        slug,
+        displayOrder,
+        visibility,
+      },
     });
 
     await recordAdminAudit({
-      cafeId,
+      cafeId: cafeUuid,
       workspaceName,
       user,
       action: 'admin.category.created',
       event: `Created category "${created.name}"`,
     });
 
-    emitCategoriesUpdated({ cafeId: cafeObjectId, action: 'created' });
+    emitCategoriesUpdated({ cafeId: cafeUuid, action: 'created' });
 
     return { category: formatCategory(created, 0) };
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw createAdminError('A category with this slug already exists in your cafe.', 409);
     }
     throw err;
@@ -520,20 +539,22 @@ export async function createAdminCategory({ cafeId, workspaceName, user, body = 
 }
 
 export async function updateAdminCategory({ cafeId, workspaceName, user, categoryId, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const catObjectId = toObjectId(categoryId, 'categoryId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const catUuid = toObjectId(categoryId, 'categoryId');
 
-  const category = await Category.findOne({ _id: catObjectId, cafeId: cafeObjectId });
+  const category = await prisma.category.findFirst({ where: { id: catUuid, cafeId: cafeUuid } });
   if (!category) {
     throw createAdminError('Category not found.', 404);
   }
+
+  const data = {};
 
   if (body.name !== undefined) {
     const cleanName = typeof body.name === 'string' ? body.name.trim() : '';
     if (!cleanName || cleanName.length > 80) {
       throw createAdminError('Category name must be 1–80 characters.', 400);
     }
-    category.name = cleanName;
+    data.name = cleanName;
   }
 
   if (body.slug !== undefined) {
@@ -541,14 +562,14 @@ export async function updateAdminCategory({ cafeId, workspaceName, user, categor
     if (!slug || !/^[a-z0-9-]+$/.test(slug)) {
       throw createAdminError('Invalid category slug format.', 400);
     }
-    category.slug = slug;
+    data.slug = slug;
   }
 
   if (body.visibility !== undefined) {
     if (!CATEGORY_VISIBILITIES.includes(body.visibility)) {
       throw createAdminError(`Invalid visibility "${body.visibility}".`, 400);
     }
-    category.visibility = body.visibility;
+    data.visibility = body.visibility;
   }
 
   if (body.displayOrder !== undefined) {
@@ -556,173 +577,174 @@ export async function updateAdminCategory({ cafeId, workspaceName, user, categor
     if (!Number.isInteger(order) || order < 0) {
       throw createAdminError('displayOrder must be a non-negative integer.', 400);
     }
-    category.displayOrder = order;
+    data.displayOrder = order;
   }
 
+  let updated;
   try {
-    await category.save();
+    updated = await prisma.category.update({ where: { id: category.id }, data });
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw createAdminError('A category with this slug already exists in your cafe.', 409);
     }
     throw err;
   }
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.category.updated',
-    event: `Updated category "${category.name}"`,
+    event: `Updated category "${updated.name}"`,
   });
 
-  emitCategoriesUpdated({ cafeId: cafeObjectId, action: 'updated' });
+  emitCategoriesUpdated({ cafeId: cafeUuid, action: 'updated' });
 
-  const itemCount = await MenuItem.countDocuments({ cafeId: cafeObjectId, categoryId: category._id });
-  return { category: formatCategory(category, itemCount) };
+  const itemCount = await prisma.menuItem.count({
+    where: { cafeId: cafeUuid, categoryId: updated.id },
+  });
+  return { category: formatCategory(updated, itemCount) };
 }
 
 export async function deleteAdminCategory({ cafeId, workspaceName, user, categoryId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const catObjectId = toObjectId(categoryId, 'categoryId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const catUuid = toObjectId(categoryId, 'categoryId');
 
-  const category = await Category.findOne({ _id: catObjectId, cafeId: cafeObjectId });
+  const category = await prisma.category.findFirst({ where: { id: catUuid, cafeId: cafeUuid } });
   if (!category) {
     throw createAdminError('Category not found.', 404);
   }
 
-  const refCount = await MenuItem.countDocuments({
-    cafeId: cafeObjectId,
-    categoryId: category._id,
+  const refCount = await prisma.menuItem.count({
+    where: { cafeId: cafeUuid, categoryId: category.id },
   });
   if (refCount > 0) {
-    throw createAdminError(
-      'Cannot delete category while menu items still reference it.',
-      409
-    );
+    throw createAdminError('Cannot delete category while menu items still reference it.', 409);
   }
 
-  await Category.deleteOne({ _id: category._id, cafeId: cafeObjectId });
+  await prisma.category.delete({ where: { id: category.id } });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.category.deleted',
     event: `Deleted category "${category.name}"`,
   });
 
-  emitCategoriesUpdated({ cafeId: cafeObjectId, action: 'deleted' });
+  emitCategoriesUpdated({ cafeId: cafeUuid, action: 'deleted' });
 
-  return { deletedId: category._id.toString() };
+  return { deletedId: category.id };
 }
 
 export async function reorderAdminCategories({ cafeId, workspaceName, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const rawIds = body.categoryIds;
 
   if (!Array.isArray(rawIds) || rawIds.length === 0) {
     throw createAdminError('categoryIds array is required for reordering.', 400);
   }
 
-  const objectIds = rawIds.map((id) => toObjectId(id, 'categoryId'));
-  const uniqueStrs = new Set(objectIds.map((o) => o.toString()));
-  if (uniqueStrs.size !== objectIds.length) {
+  const ids = rawIds.map((id) => toObjectId(id, 'categoryId'));
+  const uniqueStrs = new Set(ids);
+  if (uniqueStrs.size !== ids.length) {
     throw createAdminError('categoryIds must not contain duplicates.', 400);
   }
 
-  const owned = await Category.find({
-    _id: { $in: objectIds },
-    cafeId: cafeObjectId,
-  }).select('_id');
+  const owned = await prisma.category.findMany({
+    where: { id: { in: ids }, cafeId: cafeUuid },
+    select: { id: true },
+  });
 
-  if (owned.length !== objectIds.length) {
+  if (owned.length !== ids.length) {
     throw createAdminError('One or more categories do not belong to this cafe.', 404);
   }
 
-  const bulkOps = objectIds.map((catId, index) => ({
-    updateOne: {
-      filter: { _id: catId, cafeId: cafeObjectId },
-      update: { $set: { displayOrder: index + 1 } },
-    },
-  }));
-
-  await Category.bulkWrite(bulkOps);
+  await withTransaction(async (tx) => {
+    for (let index = 0; index < ids.length; index += 1) {
+      await tx.category.update({
+        where: { id: ids[index] },
+        data: { displayOrder: index + 1 },
+      });
+    }
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.category.reordered',
     event: 'Reordered cafe menu categories',
   });
 
-  emitCategoriesUpdated({ cafeId: cafeObjectId, action: 'reordered' });
+  emitCategoriesUpdated({ cafeId: cafeUuid, action: 'reordered' });
 
   return listAdminCategories({ cafeId });
 }
 
 // ─── TABLE MANAGEMENT ─────────────────────────────────────────────────────────
 
-async function resolveAssignedWaiter(cafeObjectId, waiterId) {
+async function resolveAssignedWaiter(cafeUuid, waiterId) {
   if (waiterId === null || waiterId === '') {
     return null;
   }
-  const waiterObjectId = toObjectId(waiterId, 'waiterId');
-  const waiter = await User.findOne({
-    _id: waiterObjectId,
-    cafeId: cafeObjectId,
-    role: 'waiter',
+  const waiterUuid = toObjectId(waiterId, 'waiterId');
+  const waiter = await prisma.user.findFirst({
+    where: { id: waiterUuid, cafeId: cafeUuid, role: 'waiter' },
   });
   if (!waiter) {
     throw createAdminError('Assigned waiter not found in this cafe.', 400);
   }
-  if (!waiter.isLoginAllowed()) {
+  if (!isLoginAllowed(waiter)) {
     throw createAdminError('Assigned waiter account is not active.', 400);
   }
-  return waiter._id;
+  return waiter.id;
 }
 
 export async function listAdminTables({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const { page, limit, skip } = parsePagination(query, 50, 100);
-  const filter = { cafeId: cafeObjectId };
+  const where = { cafeId: cafeUuid };
 
   if (query.area) {
     if (!TABLE_AREAS.includes(query.area)) {
       throw createAdminError(`Invalid area "${query.area}".`, 400);
     }
-    filter.area = query.area;
+    where.area = query.area;
   }
 
   if (query.status) {
     if (!TABLE_STATUSES.includes(query.status)) {
       throw createAdminError(`Invalid status "${query.status}".`, 400);
     }
-    filter.status = query.status;
+    where.status = query.status;
   }
 
   const [tables, total] = await Promise.all([
-    Table.find(filter)
-      .sort({ number: 1 })
-      .skip(skip)
-      .limit(limit)
-      .populate('activeOrderId', '_id orderNumber status')
-      .populate('assignedWaiterId', '_id name status'),
-    Table.countDocuments(filter),
+    prisma.table.findMany({
+      where,
+      orderBy: { number: 'asc' },
+      skip,
+      take: limit,
+      include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
+    }),
+    prisma.table.count({ where }),
   ]);
 
-  const sessions = await findOpenSessionsByTable(
-    cafeObjectId,
-    tables.map((table) => table._id)
-  );
+  const [activeOrderMap, sessions] = await Promise.all([
+    fetchActiveOrderMap(tables),
+    findOpenSessionsByTable(
+      cafeUuid,
+      tables.map((table) => table.id)
+    ),
+  ]);
 
   return {
     tables: tables.map((table) => {
-      const session = sessions.get(String(table._id));
+      const session = sessions.get(String(table.id));
+      const activeOrder = table.activeOrderId ? activeOrderMap.get(String(table.activeOrderId)) : null;
       return {
-        ...formatAdminTable(table),
-        // The group currently at the table (phones joined, orders), or null
+        ...formatAdminTable(table, activeOrder),
         session: session
           ? {
               number: session.number,
@@ -743,12 +765,13 @@ export async function listAdminTables({ cafeId, query = {} }) {
 }
 
 export async function createAdminTable({ cafeId, workspaceName, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await getCafeBasics(cafeUuid);
 
-  const rawNumber = typeof body.number === 'string' || typeof body.number === 'number'
-    ? String(body.number).trim()
-    : '';
+  const rawNumber =
+    typeof body.number === 'string' || typeof body.number === 'number'
+      ? String(body.number).trim()
+      : '';
   if (!rawNumber || rawNumber.length > 10) {
     throw createAdminError('Valid table number is required.', 400);
   }
@@ -766,35 +789,39 @@ export async function createAdminTable({ cafeId, workspaceName, user, body = {} 
 
   const assignedWaiterId =
     body.assignedWaiterId !== undefined
-      ? await resolveAssignedWaiter(cafeObjectId, body.assignedWaiterId)
+      ? await resolveAssignedWaiter(cafeUuid, body.assignedWaiterId)
       : null;
 
   const rawQrToken = crypto.randomBytes(24).toString('hex');
-  const newTableId = new mongoose.Types.ObjectId();
+  const newTableId = crypto.randomUUID();
 
   try {
-    const created = await Table.create({
-      _id: newTableId,
-      cafeId: cafeObjectId,
-      number,
-      seats,
-      area,
-      status: 'Available',
-      assignedWaiterId,
-      qrTokenHash: Table.hashQrToken(rawQrToken),
-      qrTokenEncrypted: encryptQrToken(rawQrToken, { cafeId: cafeObjectId, tableId: newTableId }),
-      qrConfig: {
-        destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${number}`,
-        lastGeneratedAt: new Date(),
-        version: 1,
-        revokedAt: null,
+    const created = await prisma.table.create({
+      data: {
+        id: newTableId,
+        cafeId: cafeUuid,
+        number,
+        seats,
+        area,
+        status: 'Available',
+        assignedWaiterId,
+        qrTokenHash: hashQrToken(rawQrToken),
+        qrTokenEncrypted: encryptQrToken(rawQrToken, { cafeId: cafeUuid, tableId: newTableId }),
+        qrConfig: {
+          destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${number}`,
+          printFormat: 'Table tent · A6',
+          brandColor: '#173F35',
+          scansToday: 0,
+          lastGeneratedAt: new Date().toISOString(),
+          version: 1,
+          revokedAt: null,
+        },
       },
+      include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
     });
 
-    await created.populate('assignedWaiterId', '_id name status');
-
     await recordAdminAudit({
-      cafeId,
+      cafeId: cafeUuid,
       workspaceName,
       user,
       action: 'admin.table.created',
@@ -802,11 +829,11 @@ export async function createAdminTable({ cafeId, workspaceName, user, body = {} 
       tableNumber: created.number,
     });
 
-    emitTableStatusUpdated({ cafeId: cafeObjectId, table: created });
+    emitTableStatusUpdated({ cafeId: cafeUuid, table: created });
 
     return { table: formatAdminTable(created) };
   } catch (err) {
-    if (err?.code === 11000) {
+    if (isUniqueViolation(err)) {
       throw createAdminError(`Table "${number}" already exists in this cafe.`, 409);
     }
     throw err;
@@ -814,34 +841,43 @@ export async function createAdminTable({ cafeId, workspaceName, user, body = {} 
 }
 
 export async function getAdminTable({ cafeId, tableId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId })
-    .populate('activeOrderId', '_id orderNumber status')
-    .populate('assignedWaiterId', '_id name status');
+  const table = await prisma.table.findFirst({
+    where: { id: tableUuid, cafeId: cafeUuid },
+    include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
+  });
 
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
 
-  return { table: formatAdminTable(table) };
+  const activeOrder = table.activeOrderId
+    ? await prisma.order.findUnique({
+        where: { id: table.activeOrderId },
+        select: { id: true, orderNumber: true, status: true },
+      })
+    : null;
+
+  return { table: formatAdminTable(table, activeOrder) };
 }
 
 export async function updateAdminTable({ cafeId, workspaceName, user, tableId, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
   let freedByHand = false;
+  const data = {};
 
   if (body.number !== undefined) {
     const rawNum = String(body.number || '').trim();
     if (!rawNum) throw createAdminError('Invalid table number.', 400);
-    table.number = /^\d+$/.test(rawNum) ? rawNum.padStart(2, '0') : rawNum;
+    data.number = /^\d+$/.test(rawNum) ? rawNum.padStart(2, '0') : rawNum;
   }
 
   if (body.seats !== undefined) {
@@ -849,14 +885,14 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
     if (!Number.isInteger(seats) || seats < 1 || seats > 32) {
       throw createAdminError('seats must be an integer between 1 and 32.', 400);
     }
-    table.seats = seats;
+    data.seats = seats;
   }
 
   if (body.area !== undefined) {
     if (!TABLE_AREAS.includes(body.area)) {
       throw createAdminError(`Invalid area "${body.area}".`, 400);
     }
-    table.area = body.area;
+    data.area = body.area;
   }
 
   if (body.status !== undefined) {
@@ -870,51 +906,59 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
       );
     }
     if (body.status === 'Available' && table.status !== 'Available') {
-      // Freed by hand: whoever sits here next starts a fresh visit
-      table.sittingStartedAt = new Date();
+      data.sittingStartedAt = new Date();
       freedByHand = true;
     }
-    table.status = body.status;
+    data.status = body.status;
   }
 
   if (body.assignedWaiterId !== undefined) {
-    table.assignedWaiterId = await resolveAssignedWaiter(cafeObjectId, body.assignedWaiterId);
+    data.assignedWaiterId = await resolveAssignedWaiter(cafeUuid, body.assignedWaiterId);
   }
 
+  let updated;
   try {
-    await table.save();
+    updated = await prisma.table.update({
+      where: { id: table.id },
+      data,
+      include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
+    });
   } catch (err) {
-    if (err?.code === 11000) {
-      throw createAdminError(`Table "${table.number}" already exists in this cafe.`, 409);
+    if (isUniqueViolation(err)) {
+      throw createAdminError(`Table "${data.number || table.number}" already exists in this cafe.`, 409);
     }
     throw err;
   }
 
-  await table.populate('activeOrderId', '_id orderNumber status');
-  await table.populate('assignedWaiterId', '_id name status');
+  const activeOrder = updated.activeOrderId
+    ? await prisma.order.findUnique({
+        where: { id: updated.activeOrderId },
+        select: { id: true, orderNumber: true, status: true },
+      })
+    : null;
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.table.updated',
-    event: `Updated Table ${table.number}`,
-    tableNumber: table.number,
+    event: `Updated Table ${updated.number}`,
+    tableNumber: updated.number,
   });
 
-  emitTableStatusUpdated({ cafeId: cafeObjectId, table });
+  emitTableStatusUpdated({ cafeId: cafeUuid, table: updated });
   if (freedByHand) {
-    await closeOpenSessionForTable({ cafeId: cafeObjectId, tableId: table._id, reason: 'table_freed', user });
+    await closeOpenSessionForTable({ cafeId: cafeUuid, tableId: updated.id, reason: 'table_freed', user });
   }
 
-  return { table: formatAdminTable(table) };
+  return { table: formatAdminTable(updated, activeOrder) };
 }
 
 export async function deleteAdminTable({ cafeId, workspaceName, user, tableId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
@@ -923,20 +967,23 @@ export async function deleteAdminTable({ cafeId, workspaceName, user, tableId })
     throw createAdminError('Cannot delete a table with an active order.', 409);
   }
 
-  const activeOrderExists = await Order.exists({
-    cafeId: cafeObjectId,
-    tableId: table._id,
-    status: { $in: ACTIVE_ORDER_STATUSES },
+  const activeOrderExists = await prisma.order.findFirst({
+    where: {
+      cafeId: cafeUuid,
+      tableId: table.id,
+      status: { in: ACTIVE_ORDER_STATUSES },
+    },
+    select: { id: true },
   });
   if (activeOrderExists) {
     throw createAdminError('Cannot delete a table with active orders.', 409);
   }
 
-  await closeOpenSessionForTable({ cafeId: cafeObjectId, tableId: table._id, reason: 'table_deleted', user });
-  await Table.deleteOne({ _id: table._id, cafeId: cafeObjectId });
+  await closeOpenSessionForTable({ cafeId: cafeUuid, tableId: table.id, reason: 'table_deleted', user });
+  await prisma.table.delete({ where: { id: table.id } });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.table.deleted',
@@ -944,35 +991,44 @@ export async function deleteAdminTable({ cafeId, workspaceName, user, tableId })
     tableNumber: table.number,
   });
 
-  return { deletedId: table._id.toString() };
+  return { deletedId: table.id };
 }
 
 export async function assignWaiterToTable({ cafeId, workspaceName, user, tableId, waiterId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
 
-  table.assignedWaiterId = await resolveAssignedWaiter(cafeObjectId, waiterId);
-  await table.save();
-  await table.populate('activeOrderId', '_id orderNumber status');
-  await table.populate('assignedWaiterId', '_id name status');
+  const assignedWaiterId = await resolveAssignedWaiter(cafeUuid, waiterId);
+  const updated = await prisma.table.update({
+    where: { id: table.id },
+    data: { assignedWaiterId },
+    include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
+  });
+
+  const activeOrder = updated.activeOrderId
+    ? await prisma.order.findUnique({
+        where: { id: updated.activeOrderId },
+        select: { id: true, orderNumber: true, status: true },
+      })
+    : null;
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.table.waiter_assigned',
-    event: `Updated waiter assignment for Table ${table.number}`,
-    tableNumber: table.number,
+    event: `Updated waiter assignment for Table ${updated.number}`,
+    tableNumber: updated.number,
   });
 
-  emitTableStatusUpdated({ cafeId: cafeObjectId, table });
+  emitTableStatusUpdated({ cafeId: cafeUuid, table: updated });
 
-  return { table: formatAdminTable(table) };
+  return { table: formatAdminTable(updated, activeOrder) };
 }
 
 // ─── QR CODE MANAGEMENT ───────────────────────────────────────────────────────
@@ -981,7 +1037,7 @@ function formatQrSummary(table, cafeSlug) {
   const destinationPath =
     table.qrConfig?.destinationPath || `/customer/welcome?cafe=${cafeSlug}&table=${table.number}`;
   return {
-    tableId: table._id.toString(),
+    tableId: String(table.id || table._id),
     tableNumber: table.number,
     area: table.area,
     seats: table.seats,
@@ -994,7 +1050,6 @@ function formatQrSummary(table, cafeSlug) {
     lastGeneratedAt: table.qrConfig?.lastGeneratedAt || null,
     revokedAt: table.qrConfig?.revokedAt || null,
     isRevoked: Boolean(table.qrConfig?.revokedAt) || !table.qrTokenHash,
-    // True when the current QR can be shown again without rotating it.
     canShow: Boolean(table.qrTokenHash && table.qrTokenEncrypted && !table.qrConfig?.revokedAt),
   };
 }
@@ -1004,12 +1059,13 @@ function buildCustomerQrUrl(cafeSlug, tableNumber, rawToken) {
 }
 
 export async function listAdminQrCodes({ cafeId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const [cafe, tables] = await Promise.all([
-    getCafeBasics(cafeObjectId),
-    Table.find({ cafeId: cafeObjectId })
-      .select('+qrTokenHash +qrTokenEncrypted')
-      .sort({ number: 1 }),
+    getCafeBasics(cafeUuid),
+    prisma.table.findMany({
+      where: { cafeId: cafeUuid },
+      orderBy: { number: 'asc' },
+    }),
   ]);
 
   return {
@@ -1017,20 +1073,13 @@ export async function listAdminQrCodes({ cafeId }) {
   };
 }
 
-/**
- * Returns the table's CURRENT QR link without rotating it, so printed QR codes keep
- * working. Tables whose token predates encrypted storage (or revoked tables) report
- * canShow=false and need one explicit regenerate.
- */
 export async function getTableQrCode({ cafeId, tableId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    getCafeBasics(cafeObjectId),
-    Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }).select(
-      '+qrTokenHash +qrTokenEncrypted'
-    ),
+    getCafeBasics(cafeUuid),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
   ]);
 
   if (!table) {
@@ -1044,13 +1093,12 @@ export async function getTableQrCode({ cafeId, tableId }) {
 
   let rawToken;
   try {
-    rawToken = decryptQrToken(table.qrTokenEncrypted, { cafeId: cafeObjectId, tableId: table._id });
+    rawToken = decryptQrToken(table.qrTokenEncrypted, { cafeId: cafeUuid, tableId: table.id });
   } catch {
     rawToken = null;
   }
 
-  // Never hand out a link that would not pass public QR validation.
-  if (!rawToken || Table.hashQrToken(rawToken) !== table.qrTokenHash) {
+  if (!rawToken || hashQrToken(rawToken) !== table.qrTokenHash) {
     return { qr: { ...qr, canShow: false }, qrToken: null, customerQrUrl: null };
   }
 
@@ -1062,68 +1110,79 @@ export async function getTableQrCode({ cafeId, tableId }) {
 }
 
 export async function regenerateTableQrCode({ cafeId, workspaceName, user, tableId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    getCafeBasics(cafeObjectId),
-    Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }),
+    getCafeBasics(cafeUuid),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
   ]);
 
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
 
-  // Reuses Table.regenerateQrToken() (crypto.randomBytes(24) + SHA-256 hash)
-  const rawToken = table.regenerateQrToken();
-  table.qrConfig.destinationPath = `/customer/welcome?cafe=${cafe.slug}&table=${table.number}`;
-  await table.save();
+  const { rawToken, qrTokenHash, qrTokenEncrypted, qrConfig } = buildRegeneratedQrFields({
+    cafeId: cafeUuid,
+    tableId: table.id,
+    currentQrConfig: {
+      ...(table.qrConfig || {}),
+      destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${table.number}`,
+    },
+  });
+
+  const updated = await prisma.table.update({
+    where: { id: table.id },
+    data: { qrTokenHash, qrTokenEncrypted, qrConfig },
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.qr.regenerated',
-    event: `Regenerated QR code for Table ${table.number} (v${table.qrConfig.version})`,
-    tableNumber: table.number,
+    event: `Regenerated QR code for Table ${updated.number} (v${qrConfig.version})`,
+    tableNumber: updated.number,
   });
 
-  const customerQrUrl = buildCustomerQrUrl(cafe.slug, table.number, rawToken);
+  const customerQrUrl = buildCustomerQrUrl(cafe.slug, updated.number, rawToken);
 
   return {
-    qr: formatQrSummary(table, cafe.slug),
+    qr: formatQrSummary(updated, cafe.slug),
     qrToken: rawToken,
     customerQrUrl,
   };
 }
 
 export async function revokeTableQrCode({ cafeId, workspaceName, user, tableId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const tableObjectId = toObjectId(tableId, 'tableId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const tableUuid = toObjectId(tableId, 'tableId');
 
   const [cafe, table] = await Promise.all([
-    getCafeBasics(cafeObjectId),
-    Table.findOne({ _id: tableObjectId, cafeId: cafeObjectId }),
+    getCafeBasics(cafeUuid),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
   ]);
 
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
 
-  // Reuses Table.revokeQrToken()
-  table.revokeQrToken();
-  await table.save();
+  const revoked = buildRevokedQrFields(table.qrConfig || {});
+  const updated = await prisma.table.update({
+    where: { id: table.id },
+    data: revoked,
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user,
     action: 'admin.qr.revoked',
-    event: `Revoked QR code for Table ${table.number}`,
-    tableNumber: table.number,
+    event: `Revoked QR code for Table ${updated.number}`,
+    tableNumber: updated.number,
   });
 
   return {
-    qr: formatQrSummary(table, cafe.slug),
+    qr: formatQrSummary(updated, cafe.slug),
   };
 }

@@ -1,7 +1,4 @@
-import { Cafe } from '../models/Cafe.js';
-import { LoyaltyAccount } from '../models/LoyaltyAccount.js';
-import { MenuItem } from '../models/MenuItem.js';
-import { Order } from '../models/Order.js';
+import { prisma } from '../config/db.js';
 import { releaseCouponUse } from './couponService.js';
 import { awardLoyaltyPoints } from './loyaltyService.js';
 import { notifyOrderStatus } from './notificationService.js';
@@ -13,11 +10,18 @@ import { emitMenuUpdated } from '../socket/socketEvents.js';
  * Runs at most once per order.
  */
 export async function releaseOrderResources(order) {
-  const claimed = await Order.findOneAndUpdate(
-    { _id: order._id, resourcesReleasedAt: null, status: { $in: ['rejected', 'cancelled'] } },
-    { $set: { resourcesReleasedAt: new Date() } },
-    { new: true }
-  );
+  const orderId = String(order.id || order._id);
+  const claimedCount = await prisma.order.updateMany({
+    where: {
+      id: orderId,
+      resourcesReleasedAt: null,
+      status: { in: ['rejected', 'cancelled'] },
+    },
+    data: { resourcesReleasedAt: new Date() },
+  });
+  if (claimedCount.count !== 1) return false;
+
+  const claimed = await prisma.order.findUnique({ where: { id: orderId } });
   if (!claimed) return false;
 
   const outOfStock = new Set((claimed.rejection?.outOfStockItems || []).map(String));
@@ -27,33 +31,29 @@ export async function releaseOrderResources(order) {
     if (outOfStock.has(id)) continue;
     qtyByItem.set(id, (qtyByItem.get(id) || 0) + line.quantity);
   }
+
   for (const [itemId, qty] of qtyByItem) {
-    const restored = await MenuItem.findOneAndUpdate(
-      { _id: itemId, cafeId: claimed.cafeId, stockQuantity: { $ne: null } },
-      [
-        {
-          $set: {
-            stockQuantity: { $add: ['$stockQuantity', qty] },
-            // Items that only sold out because stock hit zero come back automatically
-            availability: {
-              $cond: [{ $eq: ['$soldOutReason', 'Stock ran out'] }, 'Available', '$availability'],
-            },
-            soldOutReason: {
-              $cond: [{ $eq: ['$soldOutReason', 'Stock ran out'] }, '', '$soldOutReason'],
-            },
-          },
-        },
-      ],
-      { new: true }
-    );
-    if (restored) emitMenuUpdated({ cafeId: claimed.cafeId, action: 'availability_updated', item: restored });
+    const item = await prisma.menuItem.findFirst({
+      where: { id: itemId, cafeId: claimed.cafeId, stockQuantity: { not: null } },
+    });
+    if (!item) continue;
+
+    const comeBack = item.soldOutReason === 'Stock ran out';
+    const restored = await prisma.menuItem.update({
+      where: { id: item.id },
+      data: {
+        stockQuantity: { increment: qty },
+        ...(comeBack ? { availability: 'Available', soldOutReason: '' } : {}),
+      },
+    });
+    emitMenuUpdated({ cafeId: claimed.cafeId, action: 'availability_updated', item: restored });
   }
 
   if (claimed.loyaltyPointsRedeemed > 0 && claimed.customerDetails?.phone) {
-    await LoyaltyAccount.updateOne(
-      { cafeId: claimed.cafeId, phone: claimed.customerDetails.phone },
-      { $inc: { pointsBalance: claimed.loyaltyPointsRedeemed } }
-    );
+    await prisma.loyaltyAccount.updateMany({
+      where: { cafeId: claimed.cafeId, phone: claimed.customerDetails.phone },
+      data: { pointsBalance: { increment: claimed.loyaltyPointsRedeemed } },
+    });
   }
 
   if (claimed.couponCode) {
@@ -62,13 +62,10 @@ export async function releaseOrderResources(order) {
   return true;
 }
 
-/**
- * Side effects after an order changes status (called once the change is committed).
- * Never throws: a failed text message must not undo a kitchen or waiter action.
- */
 export async function afterOrderStatusChange({ order, cafe = null }) {
   try {
-    const cafeDoc = cafe || (await Cafe.findById(order.cafeId));
+    const cafeDoc =
+      cafe || (await prisma.cafe.findUnique({ where: { id: String(order.cafeId) } }));
     if (!cafeDoc) return;
 
     if (['rejected', 'cancelled'].includes(order.status)) {
@@ -77,18 +74,17 @@ export async function afterOrderStatusChange({ order, cafe = null }) {
     if (['served', 'completed'].includes(order.status)) {
       await awardLoyaltyPoints({ cafe: cafeDoc, order });
     }
-    // Messages go out in the background so a slow SMS provider never delays staff screens
     void notifyOrderStatus({ cafe: cafeDoc, order });
   } catch (err) {
     console.error('[order-lifecycle] post-status hook failed:', err.message);
   }
 }
 
-/** "We got your order" message: at creation for counter orders, after capture for online ones. */
 export async function notifyOrderReceived({ order, cafe = null }) {
   try {
     if (!order?.notifyChannel) return;
-    const cafeDoc = cafe || (await Cafe.findById(order.cafeId));
+    const cafeDoc =
+      cafe || (await prisma.cafe.findUnique({ where: { id: String(order.cafeId) } }));
     if (cafeDoc) void notifyOrderStatus({ cafe: cafeDoc, order });
   } catch (err) {
     console.error('[order-lifecycle] received notification failed:', err.message);

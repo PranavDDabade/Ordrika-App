@@ -1,8 +1,7 @@
-import mongoose from 'mongoose';
-import { User } from '../models/User.js';
-import { Cafe } from '../models/Cafe.js';
-import { Subscription } from '../models/Subscription.js';
-import { SubscriptionPlan } from '../models/SubscriptionPlan.js';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../config/db.js';
+import { isValidId } from '../utils/id.js';
+import { hasActiveUserSession, isLoginAllowed, sanitizeUser } from '../models/User.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 
 function createAuthError(message, statusCode = 401) {
@@ -11,75 +10,62 @@ function createAuthError(message, statusCode = 401) {
   return err;
 }
 
-// Cafe fields every staff request may need (timezone too, so services skip a second lookup)
-const CAFE_FIELDS = ['_id', 'name', 'slug', 'status', 'location', 'publicUrl', 'branding', 'timezone'];
+// Fields every staff request may need. Password, invite and reset secrets are left out on purpose.
+const USER_FIELDS = [
+  'id', 'name', 'email', 'role', 'cafeId', 'status', 'shiftDetails', 'lastLoginAt', 'tokenVersion',
+  'activeSessions', 'inviteUsedAt', 'passwordChangedAt', 'createdAt', 'updatedAt',
+];
+const CAFE_FIELDS = ['id', 'name', 'slug', 'status', 'location', 'publicUrl', 'branding', 'timezone'];
+const SUBSCRIPTION_FIELDS = [
+  'id', 'cafeId', 'planId', 'status', 'startDate', 'renewalDate', 'billingCycle', 'source', 'planSnapshot',
+  'lastPaymentId', 'trial', 'trialOwnerEmail', 'cancelledAt', 'terminatedAt', 'expiredAt', 'suspendedAt',
+  'statusBeforeSuspension', 'cancellations', 'billingDetails', 'createdAt', 'updatedAt',
+];
+const PLAN_FIELDS = [
+  'id', 'name', 'slug', 'monthlyPricePaise', 'yearlyPricePaise', 'tagline', 'description', 'entitlements',
+  'features', 'isFeatured', 'billingIntervalDays', 'limits', 'isActive', 'createdAt', 'updatedAt',
+];
+
+const toColumn = (field) => field.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+const selectAs = (alias, fields) => fields.map((f) => `${alias}."${toColumn(f)}" AS "${alias}.${f}"`).join(', ');
+const pick = (row, alias, fields) => {
+  if (!row[`${alias}.id`]) return null;
+  const out = Object.fromEntries(fields.map((f) => [f, row[`${alias}.${f}`]]));
+  return { ...out, _id: out.id };
+};
+
+// Built only from the constants above; the user id is always passed as a parameter
+const USER_CONTEXT_COLUMNS = Prisma.raw(
+  [
+    selectAs('u', USER_FIELDS),
+    selectAs('c', CAFE_FIELDS),
+    selectAs('s', SUBSCRIPTION_FIELDS),
+    selectAs('p', PLAN_FIELDS),
+  ].join(', ')
+);
 
 /**
  * Loads the user with their cafe, its subscription and plan in ONE database round trip.
- * Every staff request starts here, and with a remote database each round trip costs about as
- * much as the network distance, so four sequential lookups were the slowest part of a request.
+ * Prisma's own relation loading sends one query per table, and every staff request starts here.
  */
 async function loadUserContext(userId) {
-  if (!mongoose.Types.ObjectId.isValid(String(userId))) return null;
-  const [row] = await User.aggregate([
-    { $match: { _id: new mongoose.Types.ObjectId(String(userId)) } },
-    { $limit: 1 },
-    // Secrets never leave the database here (activeSessions is needed for the session check)
-    {
-      $project: {
-        passwordHash: 0,
-        inviteTokenHash: 0,
-        inviteExpiresAt: 0,
-        resetTokenHash: 0,
-        resetExpiresAt: 0,
-        resetRequestedAt: 0,
-      },
-    },
-    {
-      $lookup: {
-        from: Cafe.collection.name,
-        localField: 'cafeId',
-        foreignField: '_id',
-        pipeline: [{ $project: Object.fromEntries(CAFE_FIELDS.map((f) => [f, 1])) }],
-        as: 'cafeDocs',
-      },
-    },
-    {
-      $lookup: {
-        from: Subscription.collection.name,
-        localField: 'cafeId',
-        foreignField: 'cafeId',
-        pipeline: [
-          { $limit: 1 },
-          {
-            $lookup: {
-              from: SubscriptionPlan.collection.name,
-              localField: 'planId',
-              foreignField: '_id',
-              as: 'planDocs',
-            },
-          },
-        ],
-        as: 'subscriptionDocs',
-      },
-    },
-  ]);
+  if (!isValidId(String(userId || ''))) return null;
+
+  const [row] = await prisma.$queryRaw`
+    SELECT ${USER_CONTEXT_COLUMNS}
+    FROM "users" u
+    LEFT JOIN "cafes" c ON c.id = u.cafe_id
+    LEFT JOIN "subscriptions" s ON s.cafe_id = c.id
+    LEFT JOIN "subscription_plans" p ON p.id = s.plan_id
+    WHERE u.id = ${String(userId).trim()}::uuid
+  `;
   if (!row) return null;
 
-  const { cafeDocs, subscriptionDocs, ...userDoc } = row;
-  const subDoc = subscriptionDocs?.[0] || null;
-  let subscription = null;
-  if (subDoc) {
-    const { planDocs, ...rest } = subDoc;
-    subscription = {
-      subscription: Subscription.hydrate(rest),
-      plan: planDocs?.[0] ? SubscriptionPlan.hydrate(planDocs[0]) : null,
-    };
-  }
+  const subscription = pick(row, 's', SUBSCRIPTION_FIELDS);
   return {
-    user: User.hydrate(userDoc),
-    cafe: cafeDocs?.[0] ? Cafe.hydrate(cafeDocs[0]) : null,
-    subscription,
+    user: pick(row, 'u', USER_FIELDS),
+    cafe: pick(row, 'c', CAFE_FIELDS),
+    subscription: subscription ? { subscription, plan: pick(row, 'p', PLAN_FIELDS) } : null,
   };
 }
 
@@ -129,7 +115,7 @@ export async function verifyAuthenticatedAccessToken(token) {
     throw createAuthError('Account invitation is pending acceptance.', 403);
   }
 
-  if (!user.isLoginAllowed()) {
+  if (!isLoginAllowed(user)) {
     throw createAuthError('Account is not active.', 403);
   }
 
@@ -148,21 +134,21 @@ export async function verifyAuthenticatedAccessToken(token) {
     }
   }
 
-  if (!user.hasActiveSession(decoded.sessionId)) {
+  if (!hasActiveUserSession(user.activeSessions, decoded.sessionId)) {
     throw createAuthError('Session has been logged out or revoked.', 401);
   }
 
-  user.activeSessions = undefined;
+  const safeUser = sanitizeUser(user);
+  safeUser._id = user.id;
 
-  const cafeId = user.cafeId ? user.cafeId.toString() : null;
+  const cafeId = user.cafeId ? String(user.cafeId) : null;
   return {
-    user,
+    user: safeUser,
     cafe,
     cafeId,
-    // Already loaded, so the subscription check needs no extra round trip (null: not loaded)
     subscription: cafeId ? context.subscription : null,
     auth: {
-      userId: user._id.toString(),
+      userId: String(user.id),
       role: user.role,
       cafeId,
       sessionId: decoded.sessionId,

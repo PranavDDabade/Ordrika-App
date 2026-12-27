@@ -1,5 +1,5 @@
-import { Cafe } from '../models/Cafe.js';
-import { Table } from '../models/Table.js';
+import { prisma } from '../config/db.js';
+import { hashQrToken } from '../models/Table.js';
 import { getEnv } from '../config/env.js';
 import { resolveIanaTimezone } from '../utils/timezone.js';
 
@@ -13,7 +13,6 @@ export function isPredictableDevQrToken(rawToken) {
   const normalized = String(rawToken || '').trim().toLowerCase();
   if (!normalized) return false;
   if (normalized.startsWith('dev-qr-')) return true;
-  // Production QR tokens must be at least 32 chars (128+ bits hex/random)
   if (normalized.length < 32) return true;
   return false;
 }
@@ -54,10 +53,6 @@ const PREVIOUS_WEEKDAY = Object.freeze({
   Sun: 'Sat',
 });
 
-/**
- * Parses the configured range for a weekday. Unreadable ranges return {} and are treated as open,
- * so a typo in settings never silently stops a cafe from selling.
- */
 function parseHoursRange(businessHours, weekday) {
   const isWeekend = weekday === 'Sat' || weekday === 'Sun';
   const raw = String((isWeekend ? businessHours?.weekend : businessHours?.weekday) || '').trim();
@@ -100,10 +95,9 @@ export function getCafeOpenState(cafe, now = new Date()) {
       isWithinHours =
         openMin <= closeMin
           ? currentMinutes >= openMin && currentMinutes <= closeMin
-          : currentMinutes >= openMin; // closes after midnight
+          : currentMinutes >= openMin;
     }
 
-    // Late-night cafes: still open from yesterday's shift (e.g. 6:00 pm – 2:00 am)
     if (
       yesterday.openMin !== undefined &&
       yesterday.closeMin < yesterday.openMin &&
@@ -119,7 +113,6 @@ export function getCafeOpenState(cafe, now = new Date()) {
     isOpen: acceptingOrders && isWithinHours,
     acceptingOrders,
     isWithinHours,
-    // Whether an order submitted right now would be accepted by the server
     canOrder:
       acceptingOrders &&
       (isWithinHours || cafe.preferences?.acceptOrdersOutsideHours === true),
@@ -135,7 +128,7 @@ export async function resolveCafeBySlug(cafeSlug) {
     throw createQrError('Cafe not found.', 404);
   }
 
-  const cafe = await Cafe.findOne({ slug: normalizedSlug });
+  const cafe = await prisma.cafe.findUnique({ where: { slug: normalizedSlug } });
   if (!cafe) {
     throw createQrError('Cafe not found.', 404);
   }
@@ -143,12 +136,11 @@ export async function resolveCafeBySlug(cafeSlug) {
     throw createQrError('This cafe is currently suspended.', 403);
   }
 
-  return cafe;
+  return { ...cafe, _id: cafe.id };
 }
 
 /**
  * Resolves a table strictly via its SHA-256 QR token hash scoped to the requested cafeSlug.
- * Rejects missing, invalid, cross-cafe, or revoked QR tokens without leaking private records.
  */
 export async function resolveTableByQrToken(
   cafeSlug,
@@ -167,11 +159,13 @@ export async function resolveTableByQrToken(
     throw createQrError('Invalid or revoked table QR token.', 401);
   }
 
-  const qrTokenHash = Table.hashQrToken(trimmedToken);
-  const table = await Table.findOne({
-    cafeId: cafe._id,
-    qrTokenHash,
-  }).select('+qrTokenHash');
+  const qrTokenHash = hashQrToken(trimmedToken);
+  const table = await prisma.table.findFirst({
+    where: {
+      cafeId: cafe.id,
+      qrTokenHash,
+    },
+  });
 
   if (!table) {
     throw createQrError('Invalid or revoked table QR token.', 401);
@@ -188,5 +182,5 @@ export async function resolveTableByQrToken(
     }
   }
 
-  return { cafe, table };
+  return { cafe, table: { ...table, _id: table.id } };
 }

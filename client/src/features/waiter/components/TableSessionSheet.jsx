@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { PauseCircle, PlayCircle, Users } from 'lucide-react';
+import { Check, PauseCircle, PlayCircle, Receipt, Users } from 'lucide-react';
 import Modal from '../../../components/ui/Modal.jsx';
 import * as waiterService from '../../../services/waiterService.js';
 import * as adminService from '../../../services/adminService.js';
@@ -9,11 +9,15 @@ const APIS = {
     load: waiterService.getWaiterTableSession,
     close: (tableId) => waiterService.closeWaiterTableSession(tableId),
     closing: waiterService.setWaiterTableSessionClosing,
+    partyBill: waiterService.getWaiterBillingPartyBill,
+    markPartyPaid: waiterService.markWaiterBillingPartyPaid,
   },
   admin: {
     load: adminService.getAdminTableSession,
     close: adminService.closeAdminTableSession,
     closing: adminService.setAdminTableSessionClosing,
+    partyBill: adminService.getAdminBillingPartyBill,
+    markPartyPaid: adminService.markAdminBillingPartyPaid,
   },
 };
 import { formatPaise } from '../../../utils/currency.js';
@@ -52,14 +56,18 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const [error, setError] = useState('');
   const [blockers, setBlockers] = useState([]);
   const [busy, setBusy] = useState('');
+  const [activePartyBill, setActivePartyBill] = useState(null);
+  const [billLoadingId, setBillLoadingId] = useState('');
 
   const load = useCallback(async () => {
     try {
       const res = await api.load(table.id);
       setData(res?.session || null);
       setError('');
+      return Boolean(res?.session);
     } catch (err) {
       setError(err?.message || 'Could not load this table.');
+      return true;
     }
   }, [api, table.id]);
 
@@ -78,7 +86,8 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
         onClose();
         return;
       }
-      await load();
+      // Settling the last bill frees the table and ends its session
+      if (!(await load())) onClose();
     } catch (err) {
       const found = err?.data?.error?.details?.blockers;
       if (Array.isArray(found) && found.length) setBlockers(found);
@@ -88,16 +97,24 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
     }
   };
 
-  const byGuest = [];
-  for (const order of data?.orders || []) {
-    const label = order.participantLabel || 'Guest (older app)';
-    let group = byGuest.find((g) => g.label === label);
-    if (!group) {
-      group = { label, orders: [] };
-      byGuest.push(group);
+  const billingParties = data?.billingParties || [];
+  const viewPartyBill = async (partyId) => {
+    if (activePartyBill?.billingPartyId === partyId) {
+      setActivePartyBill(null);
+      return;
     }
-    group.orders.push(order);
-  }
+    setBillLoadingId(partyId);
+    setError('');
+    try {
+      const bill = await api.partyBill(table.id, partyId);
+      setActivePartyBill(bill);
+    } catch (err) {
+      setError(err?.message || 'Could not load this bill.');
+    } finally {
+      setBillLoadingId('');
+    }
+  };
+
   const shownBlockers = blockers.length ? blockers : data?.blockers || [];
 
   return (
@@ -132,32 +149,160 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
               ))}
             </dl>
 
-            {byGuest.length === 0 ? (
+            {billingParties.length === 0 ? (
               <p className="font-sans text-[13px] text-muted">No orders yet. Guests have joined from their phones.</p>
             ) : (
               <div className="flex flex-col gap-3">
-                {byGuest.map((group) => (
-                  <section key={group.label} aria-label={`Orders from ${group.label}`} className="flex flex-col gap-1.5">
-                    <h3 className="font-heading font-semibold text-[13px] leading-[18px] text-text">{group.label}</h3>
-                    <ul className="flex flex-col gap-1.5">
-                      {group.orders.map((order) => (
-                        <li key={order.orderNumber} className="rounded-md bg-background px-3 py-2 font-sans text-[12px] leading-[18px]">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-text">#{order.orderNumber}</span>
-                            <span className="text-muted">{formatPaise(order.totalPaise)}</span>
+                {billingParties.map((party) => {
+                  const isBillOpen = activePartyBill?.billingPartyId === party.id;
+                  const canMarkPaid =
+                    party.id !== 'unassigned' &&
+                    (party.totals?.outstandingPaise || 0) > 0;
+                  return (
+                    <section
+                      key={party.id}
+                      aria-label={`Billing group ${party.name}`}
+                      className="rounded-lg border border-border bg-background/60 p-3 flex flex-col gap-2"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="font-heading font-semibold text-[14px] leading-[20px] text-text flex items-center gap-2">
+                            <span>{party.name}</span>
+                            {party.joinCode && (
+                              <span className="px-1.5 py-0.5 rounded-sm bg-surface font-mono text-[10px] text-muted">
+                                {party.joinCode}
+                              </span>
+                            )}
+                          </h3>
+                          {party.participants?.length > 0 && (
+                            <p className="font-sans text-[11px] text-muted">
+                              {party.participants.map((p) => p.label).join(', ')}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-right font-sans">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded-sm text-[11px] font-semibold ${
+                              party.paymentStatus === 'paid'
+                                ? 'bg-success/15 text-success'
+                                : party.paymentStatus === 'partial'
+                                  ? 'bg-warning text-text'
+                                  : 'bg-secondary text-primary'
+                            }`}
+                          >
+                            {party.paymentStatus === 'paid'
+                              ? 'Paid'
+                              : party.totals?.outstandingPaise > 0
+                                ? `${formatPaise(party.totals.outstandingPaise)} due`
+                                : 'No balance'}
+                          </span>
+                          <p className="text-[11px] text-muted mt-0.5">
+                            Total {formatPaise(party.totals?.totalPaise || 0)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {party.orders?.length === 0 ? (
+                        <p className="font-sans text-[12px] text-muted">No orders placed in this bill yet.</p>
+                      ) : (
+                        <ul className="flex flex-col gap-1.5">
+                          {party.orders.map((order) => (
+                            <li key={order.orderNumber} className="rounded-md bg-surface px-3 py-2 font-sans text-[12px] leading-[18px]">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-text">
+                                  #{order.orderNumber}
+                                  {order.participantLabel ? ` · ${order.participantLabel}` : ''}
+                                </span>
+                                <span className="text-muted">{formatPaise(order.totalPaise)}</span>
+                              </div>
+                              <div className="text-muted">
+                                {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                              </div>
+                              <div className="mt-0.5 flex flex-wrap gap-1.5">
+                                <span className="px-1.5 rounded-sm bg-secondary text-primary">{STATUS_LABEL[order.status] || order.status}</span>
+                                <span className="px-1.5 rounded-sm bg-background text-text">{paymentLabel(order)}</span>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {party.id !== 'unassigned' && (
+                        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            disabled={billLoadingId === party.id}
+                            onClick={() => viewPartyBill(party.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-surface border border-border font-sans font-semibold text-[11px] text-text hover:bg-secondary/50"
+                          >
+                            <Receipt className="w-3.5 h-3.5" aria-hidden="true" />
+                            {billLoadingId === party.id
+                              ? 'Loading…'
+                              : isBillOpen
+                                ? 'Hide bill'
+                                : 'View bill'}
+                          </button>
+                          {canMarkPaid && (
+                            <button
+                              type="button"
+                              disabled={Boolean(busy)}
+                              onClick={() =>
+                                run(`pay-${party.id}`, async () => {
+                                  await api.markPartyPaid(table.id, party.id);
+                                  if (activePartyBill?.billingPartyId === party.id) {
+                                    setActivePartyBill(null);
+                                  }
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary text-surface font-sans font-semibold text-[11px] disabled:opacity-50"
+                            >
+                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                              {busy === `pay-${party.id}`
+                                ? 'Settling…'
+                                : `Mark ${formatPaise(party.totals.outstandingPaise)} paid`}
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {isBillOpen && activePartyBill && (
+                        <div className="rounded-md bg-surface border border-border p-3 flex flex-col gap-1.5 font-sans text-[12px]">
+                          <div className="flex items-center justify-between font-semibold text-text">
+                            <span>Independent Bill · {activePartyBill.billingPartyName}</span>
+                            <span>{activePartyBill.paymentStatus.toUpperCase()}</span>
                           </div>
-                          <div className="text-muted">
-                            {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                          {activePartyBill.orders.map((ord) => (
+                            <div key={ord.orderNumber} className="text-muted">
+                              <span className="font-semibold text-text">#{ord.orderNumber}:</span>{' '}
+                              {ord.items.map((it) => `${it.quantity}× ${it.name}`).join(', ')} —{' '}
+                              {formatPaise(ord.totalPaise)}
+                            </div>
+                          ))}
+                          <div className="border-t border-border pt-1.5 mt-1 flex flex-col gap-0.5 text-muted">
+                            <div className="flex justify-between">
+                              <span>Subtotal</span>
+                              <span>{formatPaise(activePartyBill.subtotalPaise)}</span>
+                            </div>
+                            {activePartyBill.discountPaise > 0 && (
+                              <div className="flex justify-between text-success">
+                                <span>Discounts</span>
+                                <span>−{formatPaise(activePartyBill.discountPaise)}</span>
+                              </div>
+                            )}
+                            <div className="flex justify-between">
+                              <span>Tax / GST</span>
+                              <span>{formatPaise(activePartyBill.taxPaise)}</span>
+                            </div>
+                            <div className="flex justify-between font-semibold text-text pt-0.5">
+                              <span>Total ({formatPaise(activePartyBill.paidPaise)} paid)</span>
+                              <span>{formatPaise(activePartyBill.outstandingPaise)} due</span>
+                            </div>
                           </div>
-                          <div className="mt-0.5 flex flex-wrap gap-1.5">
-                            <span className="px-1.5 rounded-sm bg-secondary text-primary">{STATUS_LABEL[order.status] || order.status}</span>
-                            <span className="px-1.5 rounded-sm bg-surface text-text">{paymentLabel(order)}</span>
-                          </div>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
               </div>
             )}
 

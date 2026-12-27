@@ -1,17 +1,11 @@
+import { prisma } from '../../config/db.js';
+import { generateRandomToken } from '../../models/User.js';
 import { PAYMENT_METHOD_OPTIONS, UPI_VPA_PATTERN } from '../../utils/paymentOptions.js';
-import { Asset } from '../../models/Asset.js';
-import { Cafe } from '../../models/Cafe.js';
-import { Category } from '../../models/Category.js';
-import { Order } from '../../models/Order.js';
-import { Table } from '../../models/Table.js';
-import { User } from '../../models/User.js';
 import { formatBranding } from '../brandingService.js';
 import { getLoyaltyConfig } from '../loyaltyService.js';
 import { isMessagingConfigured } from '../notificationService.js';
-import { LoyaltyAccount } from '../../models/LoyaltyAccount.js';
 import { isValidIanaTimezone, resolveIanaTimezone } from '../../utils/timezone.js';
 import {
-  ELIGIBLE_REVENUE_FILTER,
   createAdminError,
   parseDateRangeInTimezone,
   recordAdminAudit,
@@ -21,6 +15,7 @@ import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
 import { emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
 import { deliverInviteEmail } from '../inviteEmailService.js';
+import { buildOverviewExcelBuffer, formatOverviewCsv } from './reportExportService.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
 const ASSIGNABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -28,7 +23,7 @@ const STAFF_STATUSES = ['Active', 'On shift', 'Off shift', 'Invite pending', 'Su
 
 function formatStaffMember(userDoc) {
   return {
-    id: userDoc._id.toString(),
+    id: String(userDoc.id || userDoc._id),
     name: userDoc.name,
     email: userDoc.email,
     role: userDoc.role,
@@ -39,11 +34,12 @@ function formatStaffMember(userDoc) {
   };
 }
 
-// ─── STAFF MANAGEMENT ─────────────────────────────────────────────────────────
-
 export async function listAdminStaff({ cafeId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const members = await User.find({ cafeId: cafeObjectId }).sort({ createdAt: 1 });
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const members = await prisma.user.findMany({
+    where: { cafeId: cafeUuid },
+    orderBy: { createdAt: 'asc' },
+  });
 
   let managers = 0;
   let kitchen = 0;
@@ -62,7 +58,7 @@ export async function listAdminStaff({ cafeId }) {
 }
 
 export async function inviteCafeStaff({ cafeId, workspaceName, actor, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
 
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
@@ -89,30 +85,35 @@ export async function inviteCafeStaff({ cafeId, workspaceName, actor, body = {} 
     throw createAdminError('Only cafe owners can invite managers.', 403);
   }
 
-  const existing = await User.findOne({ email, cafeId: cafeObjectId });
+  const existing = await prisma.user.findUnique({
+    where: { email_cafeId: { email, cafeId: cafeUuid } },
+    select: { id: true },
+  });
   if (existing) {
     throw createAdminError('A staff member with this email already exists in your cafe.', 409);
   }
 
-  const { rawToken, tokenHash } = User.generateRandomToken(32);
+  const { rawToken, tokenHash } = generateRandomToken(32);
   const inviteExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
 
-  const created = await User.create({
-    name,
-    email,
-    role,
-    cafeId: cafeObjectId,
-    status: 'Invite pending',
-    shiftDetails: {
-      floor: typeof body.floor === 'string' ? body.floor.trim() : '',
-      shiftHours: typeof body.shiftHours === 'string' ? body.shiftHours.trim() : '',
+  const created = await prisma.user.create({
+    data: {
+      name,
+      email,
+      role,
+      cafeId: cafeUuid,
+      status: 'Invite pending',
+      shiftDetails: {
+        floor: typeof body.floor === 'string' ? body.floor.trim() : '',
+        shiftHours: typeof body.shiftHours === 'string' ? body.shiftHours.trim() : '',
+      },
+      inviteTokenHash: tokenHash,
+      inviteExpiresAt,
     },
-    inviteTokenHash: tokenHash,
-    inviteExpiresAt,
   });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user: actor,
     action: 'admin.staff.invited',
@@ -130,19 +131,15 @@ export async function inviteCafeStaff({ cafeId, workspaceName, actor, body = {} 
   return {
     staff: formatStaffMember(created),
     ...delivery,
-    // Still returned so the owner can copy the link if the email doesn't arrive
     inviteToken: rawToken,
     inviteExpiresAt,
   };
 }
 
-/**
- * POST /api/admin/staff/:userId/invitation/resend
- * A fresh link (the old one stops working) for staff who haven't accepted yet, emailed again.
- */
 export async function resendCafeStaffInvite({ cafeId, workspaceName, actor, userId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const target = await User.findOne({ _id: toObjectId(userId, 'userId'), cafeId: cafeObjectId });
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const targetUuid = toObjectId(userId, 'userId');
+  const target = await prisma.user.findFirst({ where: { id: targetUuid, cafeId: cafeUuid } });
   if (!target) throw createAdminError('Staff member not found.', 404);
   if (target.status !== 'Invite pending') {
     throw createAdminError('This person has already accepted their invitation.', 409);
@@ -151,15 +148,15 @@ export async function resendCafeStaffInvite({ cafeId, workspaceName, actor, user
     throw createAdminError('Only cafe owners can manage manager invitations.', 403);
   }
 
-  const { rawToken, tokenHash } = User.generateRandomToken(32);
+  const { rawToken, tokenHash } = generateRandomToken(32);
   const inviteExpiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
-  await User.updateOne(
-    { _id: target._id },
-    { $set: { inviteTokenHash: tokenHash, inviteExpiresAt } }
-  );
+  await prisma.user.update({
+    where: { id: target.id },
+    data: { inviteTokenHash: tokenHash, inviteExpiresAt },
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user: actor,
     action: 'admin.staff.invite_resent',
@@ -183,7 +180,7 @@ export async function resendCafeStaffInvite({ cafeId, workspaceName, actor, user
 }
 
 function assertStaffMutationAllowed(actor, target) {
-  if (String(target._id) === String(actor._id)) {
+  if (String(target.id || target._id) === String(actor.id || actor._id)) {
     throw createAdminError('You cannot modify your own role or account status.', 403);
   }
   if (target.role === 'owner') {
@@ -195,17 +192,17 @@ function assertStaffMutationAllowed(actor, target) {
 }
 
 export async function updateAdminStaffMember({ cafeId, workspaceName, actor, userId, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const targetObjectId = toObjectId(userId, 'userId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const targetUuid = toObjectId(userId, 'userId');
 
-  const target = await User.findOne({ _id: targetObjectId, cafeId: cafeObjectId }).select(
-    '+activeSessions'
-  );
+  const target = await prisma.user.findFirst({ where: { id: targetUuid, cafeId: cafeUuid } });
   if (!target) {
     throw createAdminError('Staff member not found.', 404);
   }
 
   assertStaffMutationAllowed(actor, target);
+
+  const data = {};
 
   if (body.role !== undefined) {
     const nextRole = String(body.role || '').trim().toLowerCase();
@@ -218,7 +215,7 @@ export async function updateAdminStaffMember({ cafeId, workspaceName, actor, use
     if (actor.role === 'manager' && nextRole === 'manager') {
       throw createAdminError('Only cafe owners can promote staff to manager.', 403);
     }
-    target.role = nextRole;
+    data.role = nextRole;
   }
 
   if (body.name !== undefined) {
@@ -226,11 +223,11 @@ export async function updateAdminStaffMember({ cafeId, workspaceName, actor, use
     if (!cleanName || cleanName.length > 120) {
       throw createAdminError('Staff name must be 1–120 characters.', 400);
     }
-    target.name = cleanName;
+    data.name = cleanName;
   }
 
   if (body.shiftDetails && typeof body.shiftDetails === 'object') {
-    target.shiftDetails = {
+    data.shiftDetails = {
       floor:
         body.shiftDetails.floor !== undefined
           ? String(body.shiftDetails.floor || '').trim()
@@ -242,17 +239,17 @@ export async function updateAdminStaffMember({ cafeId, workspaceName, actor, use
     };
   }
 
-  await target.save();
+  const updated = await prisma.user.update({ where: { id: target.id }, data });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user: actor,
     action: 'admin.staff.updated',
-    event: `Updated staff member ${target.email}`,
+    event: `Updated staff member ${updated.email}`,
   });
 
-  return { staff: formatStaffMember(target) };
+  return { staff: formatStaffMember(updated) };
 }
 
 export async function updateAdminStaffStatus({
@@ -269,12 +266,10 @@ export async function updateAdminStaffStatus({
     );
   }
 
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const targetObjectId = toObjectId(userId, 'userId');
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const targetUuid = toObjectId(userId, 'userId');
 
-  const target = await User.findOne({ _id: targetObjectId, cafeId: cafeObjectId }).select(
-    '+activeSessions'
-  );
+  const target = await prisma.user.findFirst({ where: { id: targetUuid, cafeId: cafeUuid } });
   if (!target) {
     throw createAdminError('Staff member not found.', 404);
   }
@@ -282,59 +277,54 @@ export async function updateAdminStaffStatus({
   assertStaffMutationAllowed(actor, target);
 
   const prevStatus = target.status;
-  target.status = status;
-  if (status === 'Suspended') {
-    target.revokeAllSessions();
-  }
-  await target.save();
+  const updated = await prisma.user.update({
+    where: { id: target.id },
+    data: {
+      status,
+      ...(status === 'Suspended'
+        ? { activeSessions: [], tokenVersion: { increment: 1 } }
+        : {}),
+    },
+  });
 
   await recordAdminAudit({
-    cafeId,
+    cafeId: cafeUuid,
     workspaceName,
     user: actor,
     action: 'admin.staff.status_updated',
-    event: `Changed staff status for ${target.email}: ${prevStatus} -> ${status}`,
+    event: `Changed staff status for ${updated.email}: ${prevStatus} -> ${status}`,
     previousStatus: prevStatus,
     newStatus: status,
   });
 
-  return { staff: formatStaffMember(target) };
+  return { staff: formatStaffMember(updated) };
 }
 
 // ─── REPORTING APIs ───────────────────────────────────────────────────────────
 
-function formatOverviewCsv(overview) {
-  const lines = [
-    'metric,value',
-    `timezone,${overview.timezone}`,
-    `startDate,${overview.startDate}`,
-    `endDate,${overview.endDate}`,
-    `netSalesPaise,${overview.summary.netSalesPaise}`,
-    `ordersCount,${overview.summary.ordersCount}`,
-    `averageOrderValuePaise,${overview.summary.averageOrderValuePaise}`,
-    '',
-    'date,ordersCount,netSalesPaise',
-    ...overview.dailyBreakdown.map(
-      (row) => `${row.date},${row.ordersCount},${row.netSalesPaise}`
-    ),
-  ];
-  return lines.join('\n');
-}
-
 export async function getAdminReportsOverview({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await getCafeBasics(cafeUuid);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
-  const revSummary = await computeEligibleRevenueForMatch(cafeObjectId, {
-    createdAt: { $gte: start, $lte: end },
-  });
+  const [revSummary, menuItems, categories] = await Promise.all([
+    computeEligibleRevenueForMatch(cafeUuid, {
+      createdAt: { gte: start, lte: end },
+    }),
+    prisma.menuItem.findMany({
+      where: { cafeId: cafeUuid },
+      select: { id: true, categoryId: true },
+    }),
+    prisma.category.findMany({
+      where: { cafeId: cafeUuid },
+      select: { id: true, name: true },
+    }),
+  ]);
 
   const netSalesPaise = revSummary.revenuePaise;
   const ordersCount = revSummary.orderCount;
   const averageOrderValuePaise = ordersCount > 0 ? Math.round(netSalesPaise / ordersCount) : 0;
 
-  // Daily breakdown in cafe timezone
   const dailyMap = new Map();
   for (const ord of revSummary.orders) {
     const dayKey = new Intl.DateTimeFormat('en-CA', {
@@ -342,8 +332,8 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
-    }).format(ord.createdAt);
-    const refunded = revSummary.refundByOrderId?.get(ord._id.toString()) || 0;
+    }).format(new Date(ord.createdAt));
+    const refunded = revSummary.refundByOrderId?.get(String(ord.id)) || 0;
     const net = Math.max(0, ord.totalPaise - refunded);
     const cur = dailyMap.get(dayKey) || { date: dayKey, ordersCount: 0, netSalesPaise: 0 };
     cur.ordersCount += 1;
@@ -355,46 +345,32 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
     a.date.localeCompare(b.date)
   );
 
-  // Category breakdown from MenuItem -> Category join
-  const categoryAgg = await Order.aggregate([
-    {
-      $match: {
-        cafeId: cafeObjectId,
-        createdAt: { $gte: start, $lte: end },
-        ...ELIGIBLE_REVENUE_FILTER,
-      },
-    },
-    { $unwind: '$items' },
-    {
-      $lookup: {
-        from: 'menuitems',
-        localField: 'items.menuItemId',
-        foreignField: '_id',
-        as: 'menuItemDoc',
-      },
-    },
-    { $unwind: { path: '$menuItemDoc', preserveNullAndEmptyArrays: true } },
-    {
-      $group: {
-        _id: '$menuItemDoc.categoryId',
-        unitsSold: { $sum: '$items.quantity' },
-        grossSalesPaise: { $sum: '$items.lineTotalPaise' },
-      },
-    },
-    { $sort: { grossSalesPaise: -1 } },
-  ]);
+  const catByItemId = new Map(menuItems.map((m) => [String(m.id), String(m.categoryId)]));
+  const catNameMap = new Map(categories.map((c) => [String(c.id), c.name]));
+  const catAgg = new Map();
 
-  const categories = await Category.find({ cafeId: cafeObjectId }).select('_id name');
-  const catNameMap = new Map(categories.map((c) => [c._id.toString(), c.name]));
+  for (const ord of revSummary.orders) {
+    for (const line of ord.items || []) {
+      const catId = line.menuItemId ? catByItemId.get(String(line.menuItemId)) || null : null;
+      const key = catId || 'uncategorized';
+      const cur = catAgg.get(key) || {
+        categoryId: catId,
+        categoryName: catId ? catNameMap.get(catId) || 'Uncategorized' : 'Uncategorized',
+        unitsSold: 0,
+        grossSalesPaise: 0,
+      };
+      cur.unitsSold += line.quantity || 0;
+      cur.grossSalesPaise += line.lineTotalPaise || 0;
+      catAgg.set(key, cur);
+    }
+  }
 
-  const salesByCategory = categoryAgg.map((row) => ({
-    categoryId: row._id ? row._id.toString() : null,
-    categoryName: row._id ? catNameMap.get(row._id.toString()) || 'Uncategorized' : 'Uncategorized',
-    unitsSold: row.unitsSold,
-    grossSalesPaise: row.grossSalesPaise,
-  }));
+  const salesByCategory = Array.from(catAgg.values()).sort(
+    (a, b) => b.grossSalesPaise - a.grossSalesPaise
+  );
 
   const payload = {
+    cafeName: cafe?.name || 'CafeFlow',
     timezone: timeZone,
     startDate: start.toISOString(),
     endDate: end.toISOString(),
@@ -411,17 +387,61 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
     return { csv: formatOverviewCsv(payload), overview: payload };
   }
 
+  if (query.format === 'xlsx') {
+    const [allOrders, totalTables, occupiedTables] = await Promise.all([
+      prisma.order.findMany({
+        where: { cafeId: cafeUuid, createdAt: { gte: start, lte: end } },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          orderNumber: true,
+          tableNumber: true,
+          status: true,
+          paymentMethod: true,
+          paymentStatus: true,
+          upi: true,
+          subtotalPaise: true,
+          discountPaise: true,
+          loyaltyDiscountPaise: true,
+          taxPaise: true,
+          totalPaise: true,
+          items: true,
+          createdAt: true,
+        },
+      }),
+      prisma.table.count({ where: { cafeId: cafeUuid } }),
+      prisma.table.count({ where: { cafeId: cafeUuid, status: 'Occupied' } }),
+    ]);
+
+    const { buffer, filename } = await buildOverviewExcelBuffer({
+      cafe,
+      overview: payload,
+      allOrders,
+      eligibleOrders: revSummary.orders,
+      refundByOrderId: revSummary.refundByOrderId,
+      categoryByItemId: catByItemId,
+      categoryNameById: catNameMap,
+      tableUtilization: {
+        totalTables,
+        occupiedTables,
+        availableTables: Math.max(0, totalTables - occupiedTables),
+      },
+    });
+
+    return { xlsxBuffer: buffer, filename, overview: payload };
+  }
+
   return payload;
 }
 
 export async function getAdminRevenueReport({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await getCafeBasics(cafeUuid);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
   const groupBy = query.groupBy === 'hour' ? 'hour' : 'day';
 
-  const revSummary = await computeEligibleRevenueForMatch(cafeObjectId, {
-    createdAt: { $gte: start, $lte: end },
+  const revSummary = await computeEligibleRevenueForMatch(cafeUuid, {
+    createdAt: { gte: start, lte: end },
   });
 
   const bucketMap = new Map();
@@ -429,7 +449,7 @@ export async function getAdminRevenueReport({ cafeId, query = {} }) {
     const key =
       groupBy === 'hour'
         ? new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hour12: true })
-            .format(ord.createdAt)
+            .format(new Date(ord.createdAt))
             .toLowerCase()
             .replace(/\s+/g, '')
         : new Intl.DateTimeFormat('en-CA', {
@@ -437,9 +457,9 @@ export async function getAdminRevenueReport({ cafeId, query = {} }) {
             year: 'numeric',
             month: '2-digit',
             day: '2-digit',
-          }).format(ord.createdAt);
+          }).format(new Date(ord.createdAt));
 
-    const refunded = revSummary.refundByOrderId?.get(ord._id.toString()) || 0;
+    const refunded = revSummary.refundByOrderId?.get(String(ord.id)) || 0;
     const net = Math.max(0, ord.totalPaise - refunded);
     const cur = bucketMap.get(key) || { bucket: key, revenuePaise: 0, ordersCount: 0 };
     cur.revenuePaise += net;
@@ -457,29 +477,31 @@ export async function getAdminRevenueReport({ cafeId, query = {} }) {
 }
 
 export async function getAdminOrdersReport({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await getCafeBasics(cafeUuid);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
-  const [agg, totalTables, occupiedTables] = await Promise.all([
-    Order.aggregate([
-      { $match: { cafeId: cafeObjectId, createdAt: { $gte: start, $lte: end } } },
-      {
-        $facet: {
-          byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
-          byPaymentMethod: [{ $group: { _id: '$paymentMethod', count: { $sum: 1 } } }],
-        },
-      },
-    ]),
-    Table.countDocuments({ cafeId: cafeObjectId }),
-    Table.countDocuments({ cafeId: cafeObjectId, status: 'Occupied' }),
+  const dateWhere = { cafeId: cafeUuid, createdAt: { gte: start, lte: end } };
+  const [statusRows, methodRows, totalTables, occupiedTables] = await Promise.all([
+    prisma.order.groupBy({
+      by: ['status'],
+      where: dateWhere,
+      _count: { _all: true },
+    }),
+    prisma.order.groupBy({
+      by: ['paymentMethod'],
+      where: dateWhere,
+      _count: { _all: true },
+    }),
+    prisma.table.count({ where: { cafeId: cafeUuid } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, status: 'Occupied' } }),
   ]);
 
   const byStatus = {};
-  for (const r of agg[0]?.byStatus || []) byStatus[r._id] = r.count;
+  for (const r of statusRows) byStatus[r.status] = r._count._all;
 
   const byPaymentMethod = {};
-  for (const r of agg[0]?.byPaymentMethod || []) byPaymentMethod[r._id] = r.count;
+  for (const r of methodRows) byPaymentMethod[r.paymentMethod] = r._count._all;
 
   return {
     timezone: timeZone,
@@ -496,8 +518,8 @@ export async function getAdminOrdersReport({ cafeId, query = {} }) {
 }
 
 export async function getAdminPopularItemsReport({ cafeId, query = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await getCafeBasics(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await getCafeBasics(cafeUuid);
   const { timeZone, start, end } = parseDateRangeInTimezone(query, cafe?.timezone);
 
   const rawLimit = query.limit === undefined ? 10 : Number(query.limit);
@@ -505,33 +527,29 @@ export async function getAdminPopularItemsReport({ cafeId, query = {} }) {
     throw createAdminError('limit must be an integer between 1 and 50.', 400);
   }
 
-  const items = await Order.aggregate([
-    {
-      $match: {
-        cafeId: cafeObjectId,
-        createdAt: { $gte: start, $lte: end },
-        ...ELIGIBLE_REVENUE_FILTER,
-      },
-    },
-    { $unwind: '$items' },
-    {
-      $group: {
-        _id: '$items.nameSnapshot',
-        unitsSold: { $sum: '$items.quantity' },
-        grossRevenuePaise: { $sum: '$items.lineTotalPaise' },
-      },
-    },
-    { $sort: { unitsSold: -1, grossRevenuePaise: -1 } },
-    { $limit: rawLimit },
-  ]);
+  const revSummary = await computeEligibleRevenueForMatch(cafeUuid, {
+    createdAt: { gte: start, lte: end },
+  });
+
+  const itemTotals = new Map();
+  for (const ord of revSummary.orders) {
+    for (const line of ord.items || []) {
+      const name = line.nameSnapshot || '';
+      if (!name) continue;
+      const cur = itemTotals.get(name) || { name, unitsSold: 0, grossRevenuePaise: 0 };
+      cur.unitsSold += line.quantity || 0;
+      cur.grossRevenuePaise += line.lineTotalPaise || 0;
+      itemTotals.set(name, cur);
+    }
+  }
+
+  const items = Array.from(itemTotals.values())
+    .sort((a, b) => b.unitsSold - a.unitsSold || b.grossRevenuePaise - a.grossRevenuePaise)
+    .slice(0, rawLimit);
 
   return {
     timezone: timeZone,
-    items: items.map((row) => ({
-      name: row._id,
-      unitsSold: row.unitsSold,
-      grossRevenuePaise: row.grossRevenuePaise,
-    })),
+    items,
   };
 }
 
@@ -545,6 +563,7 @@ function formatCafeSettings(cafe) {
       publicUrl: cafe.publicUrl || '',
       contactEmail: cafe.contactEmail,
       phone: cafe.phone || '',
+      gstin: cafe.gstin || '',
       location: cafe.location || '',
       address: cafe.address || '',
       timezone: cafe.timezone,
@@ -558,7 +577,7 @@ function formatCafeSettings(cafe) {
       enabled: Boolean(cafe.upi?.enabled),
       vpa: cafe.upi?.vpa || '',
       payeeName: cafe.upi?.payeeName || '',
-      qrUrl: cafe.upi?.qrAssetId ? `/api/assets/${cafe.upi.qrAssetId.toString()}` : '',
+      qrUrl: cafe.upi?.qrAssetId ? `/api/assets/${String(cafe.upi.qrAssetId)}` : '',
     },
     taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
     branding: formatBranding(cafe),
@@ -573,12 +592,21 @@ function formatCafeSettings(cafe) {
 }
 
 export async function updateAdminLoyaltySettings({ cafeId, user, body = {} }) {
-  const cafe = await Cafe.findById(toObjectId(cafeId, 'cafeId'));
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) throw createAdminError('Cafe not found.', 404);
-  if (!cafe.loyalty) cafe.loyalty = {};
+
+  const loyalty = {
+    enabled: false,
+    pointsPer100Rupees: 5,
+    minRedeemPoints: 50,
+    maxRedeemPercent: 20,
+    ...(cafe.loyalty || {}),
+  };
+
   if (body.enabled !== undefined) {
     if (typeof body.enabled !== 'boolean') throw createAdminError('enabled must be a boolean.', 400);
-    cafe.loyalty.enabled = body.enabled;
+    loyalty.enabled = body.enabled;
   }
   const ranges = {
     pointsPer100Rupees: [0, 100],
@@ -591,43 +619,61 @@ export async function updateAdminLoyaltySettings({ cafeId, user, body = {} }) {
     if (!Number.isInteger(n) || n < min || n > max) {
       throw createAdminError(`${key} must be a whole number between ${min} and ${max}.`, 400);
     }
-    cafe.loyalty[key] = n;
+    loyalty[key] = n;
   }
-  cafe.markModified('loyalty');
-  await cafe.save();
-  await recordAdminAudit({ cafeId, workspaceName: cafe.name, user, action: 'admin.settings.loyalty_updated', event: 'Updated loyalty programme' });
-  return { settings: formatCafeSettings(cafe) };
+
+  const updated = await prisma.cafe.update({ where: { id: cafe.id }, data: { loyalty } });
+  await recordAdminAudit({
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
+    user,
+    action: 'admin.settings.loyalty_updated',
+    event: 'Updated loyalty programme',
+  });
+  return { settings: formatCafeSettings(updated) };
 }
 
 export async function updateAdminNotificationSettings({ cafeId, user, body = {} }) {
-  const cafe = await Cafe.findById(toObjectId(cafeId, 'cafeId'));
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) throw createAdminError('Cafe not found.', 404);
-  if (!cafe.notifications) cafe.notifications = {};
+
+  const notifications = { whatsappEnabled: false, smsEnabled: false, ...(cafe.notifications || {}) };
   let changed = 0;
   for (const key of ['whatsappEnabled', 'smsEnabled']) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== 'boolean') throw createAdminError(`${key} must be a boolean.`, 400);
-    cafe.notifications[key] = body[key];
+    notifications[key] = body[key];
     changed += 1;
   }
   if (!changed) throw createAdminError('Send whatsappEnabled and/or smsEnabled.', 400);
-  cafe.markModified('notifications');
-  await cafe.save();
-  await recordAdminAudit({ cafeId, workspaceName: cafe.name, user, action: 'admin.settings.notifications_updated', event: 'Updated guest message settings' });
-  return { settings: formatCafeSettings(cafe) };
+
+  const updated = await prisma.cafe.update({ where: { id: cafe.id }, data: { notifications } });
+  await recordAdminAudit({
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
+    user,
+    action: 'admin.settings.notifications_updated',
+    event: 'Updated guest message settings',
+  });
+  return { settings: formatCafeSettings(updated) };
 }
 
 export async function listAdminLoyaltyMembers({ cafeId, query = {} }) {
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
   const limit = Math.min(100, Math.max(1, Number(query.limit) || 50));
-  const members = await LoyaltyAccount.find({ cafeId: toObjectId(cafeId, 'cafeId') })
-    .sort({ lifetimePoints: -1 })
-    .limit(limit);
-  const total = await LoyaltyAccount.countDocuments({ cafeId: toObjectId(cafeId, 'cafeId') });
+  const [members, total] = await Promise.all([
+    prisma.loyaltyAccount.findMany({
+      where: { cafeId: cafeUuid },
+      orderBy: { lifetimePoints: 'desc' },
+      take: limit,
+    }),
+    prisma.loyaltyAccount.count({ where: { cafeId: cafeUuid } }),
+  ]);
   return {
     total,
     members: members.map((m) => ({
-      id: m._id.toString(),
-      // Only the last 4 digits are shown to staff
+      id: m.id,
       phoneMasked: `•••• ${m.phone.slice(-4)}`,
       name: m.name || '',
       pointsBalance: m.pointsBalance,
@@ -639,8 +685,8 @@ export async function listAdminLoyaltyMembers({ cafeId, query = {} }) {
 }
 
 export async function getAdminSettings({ cafeId }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createAdminError('Cafe not found.', 404);
   }
@@ -648,18 +694,20 @@ export async function getAdminSettings({ cafeId }) {
 }
 
 export async function updateAdminProfileSettings({ cafeId, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createAdminError('Cafe not found.', 404);
   }
+
+  const data = {};
 
   if (body.name !== undefined) {
     const clean = typeof body.name === 'string' ? body.name.trim() : '';
     if (!clean || clean.length > 120) {
       throw createAdminError('Cafe name must be 1–120 characters.', 400);
     }
-    cafe.name = clean;
+    data.name = clean;
   }
 
   if (body.contactEmail !== undefined) {
@@ -667,66 +715,81 @@ export async function updateAdminProfileSettings({ cafeId, user, body = {} }) {
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       throw createAdminError('A valid contactEmail is required.', 400);
     }
-    cafe.contactEmail = email;
+    data.contactEmail = email;
   }
 
   if (body.timezone !== undefined) {
     if (!isValidIanaTimezone(body.timezone)) {
       throw createAdminError(`Invalid IANA timezone "${body.timezone}".`, 400);
     }
-    cafe.timezone = String(body.timezone).trim();
+    data.timezone = String(body.timezone).trim();
   }
 
-  if (body.publicUrl !== undefined) cafe.publicUrl = String(body.publicUrl || '').trim();
-  if (body.phone !== undefined) cafe.phone = String(body.phone || '').trim();
-  if (body.location !== undefined) cafe.location = String(body.location || '').trim();
-  if (body.address !== undefined) cafe.address = String(body.address || '').trim();
-  if (body.wifiName !== undefined) cafe.wifiName = String(body.wifiName || '').trim();
-  if (body.openUntilLabel !== undefined) cafe.openUntilLabel = String(body.openUntilLabel || '').trim();
+  if (body.publicUrl !== undefined) data.publicUrl = String(body.publicUrl || '').trim();
+  if (body.phone !== undefined) data.phone = String(body.phone || '').trim();
+  if (body.gstin !== undefined) {
+    const cleanGstin = String(body.gstin || '').trim().toUpperCase();
+    if (
+      cleanGstin &&
+      !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGstin)
+    ) {
+      throw createAdminError(
+        'Enter a valid 15-character GSTIN (e.g. 27AABCU9603R1ZM) or leave blank.',
+        400
+      );
+    }
+    data.gstin = cleanGstin;
+  }
+  if (body.location !== undefined) data.location = String(body.location || '').trim();
+  if (body.address !== undefined) data.address = String(body.address || '').trim();
+  if (body.wifiName !== undefined) data.wifiName = String(body.wifiName || '').trim();
+  if (body.openUntilLabel !== undefined) data.openUntilLabel = String(body.openUntilLabel || '').trim();
 
-  await cafe.save();
+  const updated = await prisma.cafe.update({ where: { id: cafe.id }, data });
 
   await recordAdminAudit({
-    cafeId,
-    workspaceName: cafe.name,
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
     user,
     action: 'admin.settings.profile_updated',
     event: 'Updated cafe profile settings',
   });
 
-  return { settings: formatCafeSettings(cafe) };
+  return { settings: formatCafeSettings(updated) };
 }
 
 export async function updateAdminBusinessHours({ cafeId, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createAdminError('Cafe not found.', 404);
   }
 
+  const businessHours = { ...(cafe.businessHours || {}) };
+
   if (body.weekday !== undefined) {
     const weekday = typeof body.weekday === 'string' ? body.weekday.trim() : '';
     if (!weekday) throw createAdminError('weekday business hours cannot be empty.', 400);
-    cafe.businessHours.weekday = weekday;
+    businessHours.weekday = weekday;
   }
 
   if (body.weekend !== undefined) {
     const weekend = typeof body.weekend === 'string' ? body.weekend.trim() : '';
     if (!weekend) throw createAdminError('weekend business hours cannot be empty.', 400);
-    cafe.businessHours.weekend = weekend;
+    businessHours.weekend = weekend;
   }
 
-  await cafe.save();
+  const updated = await prisma.cafe.update({ where: { id: cafe.id }, data: { businessHours } });
 
   await recordAdminAudit({
-    cafeId,
-    workspaceName: cafe.name,
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
     user,
     action: 'admin.settings.business_hours_updated',
     event: 'Updated cafe business hours',
   });
 
-  return { settings: formatCafeSettings(cafe) };
+  return { settings: formatCafeSettings(updated) };
 }
 
 const ALLOWED_PREFERENCE_KEYS = [
@@ -741,16 +804,16 @@ const ALLOWED_PREFERENCE_KEYS = [
   'dailySummary',
 ];
 
-/** Validates and stores the cafe's own UPI ID for direct guest payments. */
 async function applyUpiSettings(cafe, upi) {
   if (!upi || typeof upi !== 'object' || Array.isArray(upi)) {
     throw createAdminError('upi must be an object.', 400);
   }
-  if (!cafe.upi) cafe.upi = {};
+  const current = cafe.upi || {};
   const next = {
-    enabled: upi.enabled === undefined ? Boolean(cafe.upi.enabled) : upi.enabled,
-    vpa: upi.vpa === undefined ? cafe.upi.vpa || '' : upi.vpa,
-    payeeName: upi.payeeName === undefined ? cafe.upi.payeeName || '' : upi.payeeName,
+    enabled: upi.enabled === undefined ? Boolean(current.enabled) : upi.enabled,
+    vpa: upi.vpa === undefined ? current.vpa || '' : upi.vpa,
+    payeeName: upi.payeeName === undefined ? current.payeeName || '' : upi.payeeName,
+    qrAssetId: current.qrAssetId || null,
   };
   if (typeof next.enabled !== 'boolean') throw createAdminError('upi.enabled must be a boolean.', 400);
   if (typeof next.vpa !== 'string' || typeof next.payeeName !== 'string') {
@@ -763,36 +826,39 @@ async function applyUpiSettings(cafe, upi) {
   }
   if (next.payeeName.length > 60) throw createAdminError('UPI name must be 60 characters or fewer.', 400);
   if (next.enabled && !next.vpa) throw createAdminError('Add your UPI ID before turning on UPI payments.', 400);
-  cafe.upi.enabled = next.enabled;
-  cafe.upi.vpa = next.vpa;
-  cafe.upi.payeeName = next.payeeName;
+
   if (upi.qrAssetId !== undefined) {
     if (upi.qrAssetId === null || upi.qrAssetId === '') {
-      cafe.upi.qrAssetId = null;
+      next.qrAssetId = null;
     } else {
       const assetId = toObjectId(upi.qrAssetId, 'upi.qrAssetId');
-      const asset = await Asset.findOne({ _id: assetId, cafeId: cafe._id, kind: 'upi_qr' }).select('_id');
+      const asset = await prisma.asset.findFirst({
+        where: { id: assetId, cafeId: cafe.id, kind: 'upi_qr' },
+        select: { id: true },
+      });
       if (!asset) throw createAdminError('UPI QR image not found. Upload it again.', 400);
-      cafe.upi.qrAssetId = asset._id;
+      next.qrAssetId = asset.id;
     }
   }
-  return 1;
+  return { upi: next, count: 1 };
 }
 
 export async function updateAdminPreferences({ cafeId, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createAdminError('Cafe not found.', 404);
   }
 
+  const preferences = { ...(cafe.preferences || {}) };
   let updatedCount = 0;
+
   for (const key of ALLOWED_PREFERENCE_KEYS) {
     if (body[key] !== undefined) {
       if (typeof body[key] !== 'boolean') {
         throw createAdminError(`Preference "${key}" must be a boolean.`, 400);
       }
-      cafe.preferences[key] = body[key];
+      preferences[key] = body[key];
       updatedCount += 1;
     }
   }
@@ -804,35 +870,44 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
         400
       );
     }
-    cafe.preferences.paymentMethods = body.paymentMethods;
+    preferences.paymentMethods = body.paymentMethods;
     updatedCount += 1;
   }
 
+  let nextUpi;
   if (body.upi !== undefined) {
-    updatedCount += await applyUpiSettings(cafe, body.upi);
+    const res = await applyUpiSettings(cafe, body.upi);
+    nextUpi = res.upi;
+    updatedCount += res.count;
   }
 
   if (updatedCount === 0) {
     throw createAdminError('At least one valid preference field is required.', 400);
   }
 
-  await cafe.save();
-  emitCafeSettingsUpdated({ cafeId: cafe._id });
+  const updated = await prisma.cafe.update({
+    where: { id: cafe.id },
+    data: {
+      preferences,
+      ...(nextUpi ? { upi: nextUpi } : {}),
+    },
+  });
+  emitCafeSettingsUpdated({ cafeId: updated.id });
 
   await recordAdminAudit({
-    cafeId,
-    workspaceName: cafe.name,
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
     user,
     action: 'admin.settings.preferences_updated',
     event: 'Updated cafe ordering preferences',
   });
 
-  return { settings: formatCafeSettings(cafe) };
+  return { settings: formatCafeSettings(updated) };
 }
 
 export async function updateAdminTaxSettings({ cafeId, user, body = {} }) {
-  const cafeObjectId = toObjectId(cafeId, 'cafeId');
-  const cafe = await Cafe.findById(cafeObjectId);
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const cafe = await prisma.cafe.findUnique({ where: { id: cafeUuid } });
   if (!cafe) {
     throw createAdminError('Cafe not found.', 404);
   }
@@ -842,16 +917,18 @@ export async function updateAdminTaxSettings({ cafeId, user, body = {} }) {
     throw createAdminError('taxRateBps must be an integer between 0 and 5000 (0%–50%).', 400);
   }
 
-  cafe.taxRateBps = taxRateBps;
-  await cafe.save();
+  const updated = await prisma.cafe.update({
+    where: { id: cafe.id },
+    data: { taxRateBps },
+  });
 
   await recordAdminAudit({
-    cafeId,
-    workspaceName: cafe.name,
+    cafeId: cafeUuid,
+    workspaceName: updated.name,
     user,
     action: 'admin.settings.tax_updated',
     event: `Updated cafe taxRateBps to ${taxRateBps}`,
   });
 
-  return { settings: formatCafeSettings(cafe) };
+  return { settings: formatCafeSettings(updated) };
 }

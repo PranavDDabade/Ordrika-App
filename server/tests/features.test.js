@@ -4,18 +4,10 @@ import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
 import { Table } from '../src/models/Table.js';
-import { Order } from '../src/models/Order.js';
-import { Asset } from '../src/models/Asset.js';
-import { Coupon } from '../src/models/Coupon.js';
-import { LoyaltyAccount } from '../src/models/LoyaltyAccount.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 import { setNotificationTransport } from '../src/services/notificationService.js';
 
 const PASSWORD = 'FeatureTest!2026';
@@ -82,37 +74,43 @@ const TINY_WEBP = Buffer.from(
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
   const ts = Date.now();
 
-  cafe = await Cafe.create({
-    name: 'Feature Cafe',
-    slug: `feature-cafe-${ts}`,
-    contactEmail: `f-${ts}@feature.local`,
-    taxRateBps: 500,
-    // Opening hours have their own tests; these must pass at any time of day
-    preferences: { acceptOrdersOutsideHours: true },
+  cafe = await prisma.cafe.create({
+    data: {
+      name: 'Feature Cafe',
+      slug: `feature-cafe-${ts}`,
+      contactEmail: `f-${ts}@feature.local`,
+      taxRateBps: 500,
+      // Opening hours have their own tests; these must pass at any time of day
+      preferences: { acceptOrdersOutsideHours: true },
+    },
   });
-  otherCafe = await Cafe.create({ name: 'Other', slug: `feature-other-${ts}`, contactEmail: `o-${ts}@feature.local` });
+  otherCafe = await prisma.cafe.create({ data: { name: 'Other', slug: `feature-other-${ts}`, contactEmail: `o-${ts}@feature.local` } });
 
-  category = await Category.create({ cafeId: cafe._id, name: 'All day', slug: 'all-day', displayOrder: 1, visibility: 'Published' });
-  toast = await MenuItem.create({ cafeId: cafe._id, categoryId: category._id, slug: 'toast', name: 'Toast', pricePaise: 20000 });
-  latte = await MenuItem.create({ cafeId: cafe._id, categoryId: category._id, slug: 'latte', name: 'Latte', pricePaise: 10000 });
-  cookie = await MenuItem.create({
-    cafeId: cafe._id,
-    categoryId: category._id,
-    slug: 'cookie',
-    name: 'Cookie',
-    pricePaise: 5000,
-    stockQuantity: 3,
+  category = await prisma.category.create({ data: { cafeId: cafe.id, name: 'All day', slug: 'all-day', displayOrder: 1, visibility: 'Published' } });
+  toast = await prisma.menuItem.create({ data: { cafeId: cafe.id, categoryId: category.id, slug: 'toast', name: 'Toast', pricePaise: 20000 } });
+  latte = await prisma.menuItem.create({ data: { cafeId: cafe.id, categoryId: category.id, slug: 'latte', name: 'Latte', pricePaise: 10000 } });
+  cookie = await prisma.menuItem.create({
+    data: {
+      cafeId: cafe.id,
+      categoryId: category.id,
+      slug: 'cookie',
+      name: 'Cookie',
+      pricePaise: 5000,
+      stockQuantity: 3,
+    },
   });
 
   tableQr = crypto.randomBytes(24).toString('hex');
-  table = await Table.create({ cafeId: cafe._id, number: '01', seats: 4, area: 'Main floor', status: 'Available', qrTokenHash: Table.hashQrToken(tableQr) });
+  table = await prisma.table.create({
+    data: { cafeId: cafe.id, number: '01', seats: 4, area: 'Main floor', status: 'Available', qrTokenHash: Table.hashQrToken(tableQr) },
+  });
 
   const passwordHash = await User.hashPassword(PASSWORD);
   const mk = (role) =>
-    User.create({ name: `${role} F`, email: `${role}-f-${ts}@feature.local`, passwordHash, role, cafeId: cafe._id, status: 'Active' });
+    prisma.user.create({ data: { name: `${role} F`, email: `${role}-f-${ts}@feature.local`, passwordHash, role, cafeId: cafe.id, status: 'Active' } });
   const [owner, manager, kitchen, waiter] = await Promise.all([mk('owner'), mk('manager'), mk('kitchen'), mk('waiter')]);
 
   setNotificationTransport(async (msg) => {
@@ -138,18 +136,18 @@ before(async () => {
 
 after(async () => {
   setNotificationTransport(null);
-  const ids = [cafe?._id, otherCafe?._id].filter(Boolean);
-  await Promise.all([
-    Order.deleteMany({ cafeId: { $in: ids } }),
-    MenuItem.deleteMany({ cafeId: { $in: ids } }),
-    Category.deleteMany({ cafeId: { $in: ids } }),
-    Table.deleteMany({ cafeId: { $in: ids } }),
-    Asset.deleteMany({ cafeId: { $in: ids } }),
-    Coupon.deleteMany({ cafeId: { $in: ids } }),
-    LoyaltyAccount.deleteMany({ cafeId: { $in: ids } }),
-    SecurityEvent.deleteMany({ cafeId: { $in: ids } }),
-    User.deleteMany({ cafeId: { $in: ids } }),
-    Cafe.deleteMany({ _id: { $in: ids } }),
+  const ids = [cafe?.id, otherCafe?.id].filter(Boolean);
+  await prisma.$transaction([
+    prisma.order.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.menuItem.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.category.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.table.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.asset.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.coupon.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.loyaltyAccount.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.securityEvent.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.user.deleteMany({ where: { cafeId: { in: ids } } }),
+    prisma.cafe.deleteMany({ where: { id: { in: ids } } }),
   ]);
   if (server) await new Promise((r) => server.close(r));
   await disconnectDB();
@@ -159,7 +157,7 @@ test('1. Image upload: owner uploads menu photo + logo, served publicly; bad fil
   const up = await api('/api/admin/assets?kind=menu', { method: 'POST', token: managerToken, headers: { 'Content-Type': 'image/webp' }, raw: TINY_WEBP });
   assert.equal(up.status, 201, JSON.stringify(up.data));
   const url = up.data.data.asset.url;
-  assert.match(url, /^\/api\/assets\/[0-9a-f]{24}$/);
+  assert.match(url, /^\/api\/assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
   const again = await api('/api/admin/assets?kind=menu', { method: 'POST', token: managerToken, headers: { 'Content-Type': 'image/webp' }, raw: TINY_WEBP });
   assert.equal(again.data.data.asset.url, url, 'identical upload is de-duplicated');
@@ -183,10 +181,10 @@ test('1. Image upload: owner uploads menu photo + logo, served publicly; bad fil
   });
   assert.equal(tooBig.status, 413);
   assert.equal((await api('/api/admin/assets?kind=menu', { method: 'POST', token: kitchenToken, headers: { 'Content-Type': 'image/webp' }, raw: TINY_WEBP })).status, 403);
-  assert.equal((await api('/api/assets/000000000000000000000000')).status, 404);
+  assert.equal((await api('/api/assets/00000000-0000-4000-8000-000000000000')).status, 404);
 
   // Menu item uses the uploaded photo
-  const patched = await api(`/api/admin/menu/${toast._id}`, { method: 'PATCH', token: managerToken, body: { imageUrl: url } });
+  const patched = await api(`/api/admin/menu/${toast.id}`, { method: 'PATCH', token: managerToken, body: { imageUrl: url } });
   assert.equal(patched.status, 200);
   const menu = await api(`/api/public/${cafe.slug}/menu`);
   assert.equal(menu.data.data.items.find((i) => i.slug === 'toast').imageUrl, url);
@@ -200,8 +198,8 @@ test('2. Branding: owner sets theme, custom colours and logo; shown on public me
   assert.equal((await api('/api/admin/settings/branding', { method: 'PATCH', token: ownerToken, body: { themeId: 'neon' } })).status, 400);
   assert.equal((await api('/api/admin/settings/branding', { method: 'PATCH', token: ownerToken, body: { themeId: 'custom', customColors: { primary: 'red' } } })).status, 400);
   // A menu photo can't be used as the logo
-  const menuAsset = await Asset.findOne({ cafeId: cafe._id, kind: 'menu' });
-  assert.equal((await api('/api/admin/settings/branding', { method: 'PATCH', token: ownerToken, body: { logoAssetId: menuAsset._id.toString() } })).status, 400);
+  const menuAsset = await prisma.asset.findFirst({ where: { cafeId: cafe.id, kind: 'menu' } });
+  assert.equal((await api('/api/admin/settings/branding', { method: 'PATCH', token: ownerToken, body: { logoAssetId: menuAsset.id } })).status, 400);
 
   const ok = await api('/api/admin/settings/branding', {
     method: 'PATCH',
@@ -249,7 +247,7 @@ test('3. Coupons: CRUD, public offers, validate preview, order discount, usage l
   assert.equal(preview.data.data.discountPaise, 3000, 'capped at ₹30');
 
   // Order: toast ₹200 → 10% = ₹20 off; tax 5% on ₹180 = ₹9 → ₹189
-  const order = await placeOrder({ items: [{ menuItemId: toast._id.toString(), quantity: 1 }], couponCode: 'welcome10' });
+  const order = await placeOrder({ items: [{ menuItemId: toast.id, quantity: 1 }], couponCode: 'welcome10' });
   assert.equal(order.status, 201, JSON.stringify(order.data));
   const o = order.data.data.order;
   assert.equal(o.subtotalPaise, 20000);
@@ -259,49 +257,49 @@ test('3. Coupons: CRUD, public offers, validate preview, order discount, usage l
   assert.equal(o.couponCode, 'WELCOME10');
 
   // Usage limit 1 is now used
-  const second = await placeOrder({ items: [{ menuItemId: toast._id.toString(), quantity: 1 }], couponCode: 'WELCOME10' });
+  const second = await placeOrder({ items: [{ menuItemId: toast.id, quantity: 1 }], couponCode: 'WELCOME10' });
   assert.equal(second.status, 409);
   assert.equal((await api(`/api/public/${cafe.slug}/menu`)).data.data.offers.length, 0);
 
   // Cancelling gives the use back
   await closeOrder(o.orderNumber);
-  const coupon = await Coupon.findOne({ cafeId: cafe._id, code: 'WELCOME10' });
+  const coupon = await prisma.coupon.findUnique({ where: { cafeId_code: { cafeId: cafe.id, code: 'WELCOME10' } } });
   assert.equal(coupon.usedCount, 0);
 
   const list = await api('/api/admin/coupons', { token: managerToken });
   assert.equal(list.data.data.coupons.length, 2);
-  const del = await api(`/api/admin/coupons/${coupon._id}`, { method: 'DELETE', token: managerToken });
+  const del = await api(`/api/admin/coupons/${coupon.id}`, { method: 'DELETE', token: managerToken });
   assert.equal(del.status, 200);
-  assert.equal((await api(`/api/admin/coupons/${coupon._id}`, { method: 'DELETE', token: managerToken })).status, 404);
+  assert.equal((await api(`/api/admin/coupons/${coupon.id}`, { method: 'DELETE', token: managerToken })).status, 404);
 });
 
 test('4. Stock: orders take stock, last unit auto-sells-out, over-ordering is refused, low-stock hint shown', async () => {
   let menu = await api(`/api/public/${cafe.slug}/menu`);
   assert.equal(menu.data.data.items.find((i) => i.slug === 'cookie').lowStock, 3);
 
-  const tooMany = await placeOrder({ items: [{ menuItemId: cookie._id.toString(), quantity: 4 }] });
+  const tooMany = await placeOrder({ items: [{ menuItemId: cookie.id, quantity: 4 }] });
   assert.equal(tooMany.status, 409);
   assert.match(tooMany.data.message, /Only 3/);
 
-  const first = await placeOrder({ items: [{ menuItemId: cookie._id.toString(), quantity: 2 }] });
+  const first = await placeOrder({ items: [{ menuItemId: cookie.id, quantity: 2 }] });
   assert.equal(first.status, 201);
-  const second = await placeOrder({ items: [{ menuItemId: cookie._id.toString(), quantity: 1 }] });
+  const second = await placeOrder({ items: [{ menuItemId: cookie.id, quantity: 1 }] });
   assert.equal(second.status, 201);
 
-  const after = await MenuItem.findById(cookie._id);
+  const after = await prisma.menuItem.findUnique({ where: { id: cookie.id } });
   assert.equal(after.stockQuantity, 0);
   assert.equal(after.availability, 'Sold out');
 
-  const none = await placeOrder({ items: [{ menuItemId: cookie._id.toString(), quantity: 1 }] });
+  const none = await placeOrder({ items: [{ menuItemId: cookie.id, quantity: 1 }] });
   assert.equal(none.status, 400, 'sold-out item refused');
 
   // Cancelling an order puts its units back and the item returns to the menu
   await closeOrder(second.data.data.order.orderNumber);
-  const restored = await MenuItem.findById(cookie._id);
+  const restored = await prisma.menuItem.findUnique({ where: { id: cookie.id } });
   assert.equal(restored.stockQuantity, 1);
   assert.equal(restored.availability, 'Available');
   await closeOrder(first.data.data.order.orderNumber);
-  assert.equal((await MenuItem.findById(cookie._id)).stockQuantity, 3);
+  assert.equal((await prisma.menuItem.findUnique({ where: { id: cookie.id } })).stockQuantity, 3);
   menu = await api(`/api/public/${cafe.slug}/menu`);
   assert.equal(menu.data.data.items.find((i) => i.slug === 'cookie').availability, 'Available');
 });
@@ -314,48 +312,48 @@ test('5. Kitchen: stock screen, mark items out of stock, reject order for out-of
   assert.equal((await api('/api/kitchen/menu', { token: waiterToken })).status, 403);
 
   // Set latte count, then switch it off and on
-  const setCount = await api(`/api/kitchen/menu/${latte._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { stockQuantity: 10 } });
+  const setCount = await api(`/api/kitchen/menu/${latte.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { stockQuantity: 10 } });
   assert.equal(setCount.status, 200);
   assert.equal(setCount.data.data.item.stockQuantity, 10);
-  const off = await api(`/api/kitchen/menu/${latte._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Sold out' } });
+  const off = await api(`/api/kitchen/menu/${latte.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Sold out' } });
   assert.equal(off.data.data.item.availability, 'Sold out');
   assert.equal(off.data.data.item.soldOutReason, 'Marked out of stock by kitchen');
-  const on = await api(`/api/kitchen/menu/${latte._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Available', stockQuantity: null } });
+  const on = await api(`/api/kitchen/menu/${latte.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Available', stockQuantity: null } });
   assert.equal(on.data.data.item.availability, 'Available');
   assert.equal(on.data.data.item.stockQuantity, null);
-  assert.equal((await api(`/api/kitchen/menu/${latte._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { stockQuantity: -1 } })).status, 400);
+  assert.equal((await api(`/api/kitchen/menu/${latte.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { stockQuantity: -1 } })).status, 400);
   // Another cafe's item is invisible
-  const foreign = await MenuItem.create({ cafeId: otherCafe._id, categoryId: category._id, slug: 'x', name: 'X', pricePaise: 100 });
-  assert.equal((await api(`/api/kitchen/menu/${foreign._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Sold out' } })).status, 404);
+  const foreign = await prisma.menuItem.create({ data: { cafeId: otherCafe.id, categoryId: category.id, slug: 'x', name: 'X', pricePaise: 100 } });
+  assert.equal((await api(`/api/kitchen/menu/${foreign.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Sold out' } })).status, 404);
 
   // Order toast + 2 cookies; kitchen accepts, then finds toast is finished
   const placed = await placeOrder({
     items: [
-      { menuItemId: toast._id.toString(), quantity: 1 },
-      { menuItemId: cookie._id.toString(), quantity: 2 },
+      { menuItemId: toast.id, quantity: 1 },
+      { menuItemId: cookie.id, quantity: 2 },
     ],
   });
   const num = placed.data.data.order.orderNumber;
-  assert.equal((await MenuItem.findById(cookie._id)).stockQuantity, 1);
+  assert.equal((await prisma.menuItem.findUnique({ where: { id: cookie.id } })).stockQuantity, 1);
   await api(`/api/kitchen/orders/${num}/status`, { method: 'PATCH', token: kitchenToken, body: { status: 'accepted' } });
 
   assert.equal((await api(`/api/kitchen/orders/${num}/reject`, { method: 'PATCH', token: kitchenToken, body: { reason: 'nope' } })).status, 400);
-  assert.equal((await api(`/api/kitchen/orders/${num}/reject`, { method: 'PATCH', token: kitchenToken, body: { reason: 'out_of_stock', outOfStockItemIds: [latte._id.toString()] } })).status, 400, 'item must be in this order');
+  assert.equal((await api(`/api/kitchen/orders/${num}/reject`, { method: 'PATCH', token: kitchenToken, body: { reason: 'out_of_stock', outOfStockItemIds: [latte.id] } })).status, 400, 'item must be in this order');
 
   const rejected = await api(`/api/kitchen/orders/${num}/reject`, {
     method: 'PATCH',
     token: kitchenToken,
-    body: { reason: 'out_of_stock', outOfStockItemIds: [toast._id.toString()] },
+    body: { reason: 'out_of_stock', outOfStockItemIds: [toast.id] },
   });
   assert.equal(rejected.status, 200, JSON.stringify(rejected.data));
   assert.equal(rejected.data.data.order.status, 'rejected');
   assert.equal(rejected.data.data.order.statusReason, 'Out of stock: Toast');
-  assert.deepEqual(rejected.data.data.order.rejection.outOfStockItemIds, [toast._id.toString()]);
+  assert.deepEqual(rejected.data.data.order.rejection.outOfStockItemIds, [toast.id]);
   assert.deepEqual(rejected.data.data.order.rejection.outOfStockItems, [toast.name], 'guests see dish names, not ids');
 
-  assert.equal((await MenuItem.findById(toast._id)).availability, 'Sold out', 'reported item taken off the menu');
-  assert.equal((await MenuItem.findById(cookie._id)).stockQuantity, 3, 'other items get their stock back');
-  const t = await Table.findById(table._id);
+  assert.equal((await prisma.menuItem.findUnique({ where: { id: toast.id } })).availability, 'Sold out', 'reported item taken off the menu');
+  assert.equal((await prisma.menuItem.findUnique({ where: { id: cookie.id } })).stockQuantity, 3, 'other items get their stock back');
+  const t = await prisma.table.findUnique({ where: { id: table.id } });
   assert.equal(t.status, 'Available', 'table released');
 
   // Guest sees the reason on tracking
@@ -367,7 +365,7 @@ test('5. Kitchen: stock screen, mark items out of stock, reject order for out-of
 
   // Rejecting twice is a conflict; ready orders can't be rejected
   assert.equal((await api(`/api/kitchen/orders/${num}/reject`, { method: 'PATCH', token: kitchenToken, body: { reason: 'other' } })).status, 409);
-  await api(`/api/kitchen/menu/${toast._id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Available' } });
+  await api(`/api/kitchen/menu/${toast.id}/stock`, { method: 'PATCH', token: kitchenToken, body: { availability: 'Available' } });
 });
 
 test('6. Loyalty + messages: earn on serve, OTP to redeem, points discount, refund on reject, WhatsApp updates', async () => {
@@ -380,12 +378,12 @@ test('6. Loyalty + messages: earn on serve, OTP to redeem, points discount, refu
   assert.equal(welcome.data.data.cafe.messaging.whatsapp, true);
   assert.equal(welcome.data.data.cafe.messaging.sms, false);
 
-  assert.equal((await placeOrder({ items: [{ menuItemId: toast._id.toString(), quantity: 1 }], customerPhone: '12' })).status, 400);
-  assert.equal((await placeOrder({ items: [{ menuItemId: toast._id.toString(), quantity: 1 }], notifyChannel: 'whatsapp' })).status, 400, 'needs a phone');
+  assert.equal((await placeOrder({ items: [{ menuItemId: toast.id, quantity: 1 }], customerPhone: '12' })).status, 400);
+  assert.equal((await placeOrder({ items: [{ menuItemId: toast.id, quantity: 1 }], notifyChannel: 'whatsapp' })).status, 400, 'needs a phone');
 
   sent.length = 0;
   const placed = await placeOrder({
-    items: [{ menuItemId: toast._id.toString(), quantity: 2 }],
+    items: [{ menuItemId: toast.id, quantity: 2 }],
     customerName: 'Asha',
     customerPhone: '98765 43210',
     notifyChannel: 'whatsapp',
@@ -407,13 +405,13 @@ test('6. Loyalty + messages: earn on serve, OTP to redeem, points discount, refu
   const serve = await api(`/api/waiter/orders/${num}/serve`, { method: 'PATCH', token: waiterToken });
   assert.equal(serve.status, 200, JSON.stringify(serve.data));
   // ₹400 + 5% tax = ₹420 → 10 pts per ₹100 = 42 points
-  let account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: '919876543210' });
+  let account = await prisma.loyaltyAccount.findUnique({ where: { cafeId_phone: { cafeId: cafe.id, phone: '919876543210' } } });
   assert.equal(account.pointsBalance, 42);
   assert.equal(account.name, 'Asha');
-  assert.equal((await Order.findOne({ cafeId: cafe._id, orderNumber: num })).loyaltyPointsEarned, 42);
+  assert.equal((await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: num } })).loyaltyPointsEarned, 42);
   // Serving can't credit twice
   await api(`/api/admin/orders/${num}/status`, { method: 'PATCH', token: ownerToken, body: { status: 'completed' } });
-  account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: '919876543210' });
+  account = await prisma.loyaltyAccount.findUnique({ where: { cafeId_phone: { cafeId: cafe.id, phone: '919876543210' } } });
   assert.equal(account.pointsBalance, 42);
 
   // Unknown number: same reply, no code
@@ -437,22 +435,22 @@ test('6. Loyalty + messages: earn on serve, OTP to redeem, points discount, refu
   assert.equal((await api(`/api/public/${cafe.slug}/loyalty/verify`, { method: 'POST', body: { phone: '9876543210', code } })).status, 401);
 
   // Spending more than allowed (50% of ₹100 = 50 pts, balance 42) / without token
-  assert.equal((await placeOrder({ items: [{ menuItemId: latte._id.toString(), quantity: 1 }], loyaltyPoints: 42, loyaltyToken: 'bad' })).status, 401);
-  assert.equal((await placeOrder({ items: [{ menuItemId: latte._id.toString(), quantity: 1 }], loyaltyPoints: 43, loyaltyToken })).status, 400);
+  assert.equal((await placeOrder({ items: [{ menuItemId: latte.id, quantity: 1 }], loyaltyPoints: 42, loyaltyToken: 'bad' })).status, 401);
+  assert.equal((await placeOrder({ items: [{ menuItemId: latte.id, quantity: 1 }], loyaltyPoints: 43, loyaltyToken })).status, 400);
 
   // Latte ₹100 − 40 pts (₹40) = ₹60 + 5% = ₹63
-  const redeem = await placeOrder({ items: [{ menuItemId: latte._id.toString(), quantity: 1 }], loyaltyPoints: 40, loyaltyToken });
+  const redeem = await placeOrder({ items: [{ menuItemId: latte.id, quantity: 1 }], loyaltyPoints: 40, loyaltyToken });
   assert.equal(redeem.status, 201, JSON.stringify(redeem.data));
   const r = redeem.data.data.order;
   assert.equal(r.loyaltyDiscountPaise, 4000);
   assert.equal(r.taxPaise, 300);
   assert.equal(r.totalPaise, 6300);
-  account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: '919876543210' });
+  account = await prisma.loyaltyAccount.findUnique({ where: { cafeId_phone: { cafeId: cafe.id, phone: '919876543210' } } });
   assert.equal(account.pointsBalance, 2);
 
   // Kitchen rejects → points come back
   await api(`/api/kitchen/orders/${r.orderNumber}/reject`, { method: 'PATCH', token: kitchenToken, body: { reason: 'kitchen_busy' } });
-  account = await LoyaltyAccount.findOne({ cafeId: cafe._id, phone: '919876543210' });
+  account = await prisma.loyaltyAccount.findUnique({ where: { cafeId_phone: { cafeId: cafe.id, phone: '919876543210' } } });
   assert.equal(account.pointsBalance, 42);
 
   const members = await api('/api/admin/loyalty/members', { token: managerToken });

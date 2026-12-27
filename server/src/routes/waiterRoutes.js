@@ -18,8 +18,10 @@ import {
   postRejectWaiterUpiPayment,
 } from '../controllers/waiterController.js';
 import {
+  getBillingPartyBill,
   getTableSession,
   postCloseTableSession,
+  postMarkPartyPaid,
   postTableSessionClosing,
 } from '../controllers/tableSessionController.js';
 
@@ -41,6 +43,8 @@ router.patch('/orders/:orderNumber/serve', patchServeWaiterOrder);
 router.patch('/orders/:orderNumber/complete', patchCompleteWaiterOrder);
 router.post('/tables/:tableId/clear', postClearWaiterTable);
 router.get('/tables/:tableId/session', getTableSession);
+router.get('/tables/:tableId/parties/:partyId/bill', getBillingPartyBill);
+router.post('/tables/:tableId/parties/:partyId/pay', postMarkPartyPaid);
 router.post('/tables/:tableId/session/close', postCloseTableSession);
 router.post('/tables/:tableId/session/closing', postTableSessionClosing);
 router.get('/assistance', getWaiterAssistance);

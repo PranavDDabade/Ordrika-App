@@ -6,7 +6,7 @@ import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx'
 import * as customerService from '../../../services/customerService.js';
 import { formatPaise } from '../../../utils/currency.js';
 import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
-import { downloadReceipt } from '../../../utils/receipt.js';
+import { computeGstSplit, downloadReceipt } from '../../../utils/receipt.js';
 import CustomerShell from '../components/CustomerShell.jsx';
 import OrderActions from '../components/OrderActions.jsx';
 import OrderUpiPayment from '../components/OrderUpiPayment.jsx';
@@ -58,7 +58,7 @@ function SuccessMark({ declined }) {
 
 export default function CustomerConfirmationPage() {
   const navigate = useNavigate();
-  const { activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
+  const { cafe, activeOrderSession, updateActiveOrderSnapshot, clearOrderSession } = useCustomerSession();
   const [refreshError, setRefreshError] = useState('');
   const t = useT();
 
@@ -238,13 +238,50 @@ export default function CustomerConfirmationPage() {
             )}
           </div>
         )}
-        <div className="pt-3 border-t border-dashed border-border flex items-center justify-between font-sans font-semibold text-[15px] text-text">
-          <span>{t('bill.total')}</span>
-          <span className="tabular">{formatPaise(order.totalPaise)}</span>
+        <div className="pt-3 border-t border-dashed border-border flex flex-col gap-1.5 font-sans text-[13px]">
+          {(() => {
+            const discountTotal =
+              Number(order.discountPaise || 0) +
+              Number(
+                order.loyaltyPointsRedeemed > 0
+                  ? order.loyaltyDiscountPaise || order.loyaltyPointsRedeemed * 100
+                  : 0
+              );
+            const gst = computeGstSplit({
+              taxPaise: order.taxPaise,
+              taxRateBps: Number.isInteger(order.taxRateBps)
+                ? order.taxRateBps
+                : cafe?.orderingPreferences?.taxRateBps || 0,
+              taxablePaise: Math.max(0, Number(order.subtotalPaise || 0) - discountTotal),
+            });
+            const gstin = order.cafeGstin || cafe?.gstin || '';
+            return (
+              <>
+                {gstin && (
+                  <div className="flex justify-between text-muted text-[12px]">
+                    <span>GSTIN</span>
+                    <span className="font-semibold text-text">{gstin}</span>
+                  </div>
+                )}
+                <div className="flex justify-between text-muted">
+                  <span>CGST ({gst.cgstRateLabel})</span>
+                  <span className="tabular text-text">{formatPaise(gst.cgstPaise)}</span>
+                </div>
+                <div className="flex justify-between text-muted">
+                  <span>SGST ({gst.sgstRateLabel})</span>
+                  <span className="tabular text-text">{formatPaise(gst.sgstPaise)}</span>
+                </div>
+              </>
+            );
+          })()}
+          <div className="pt-2 border-t border-dashed border-border flex items-center justify-between font-semibold text-[15px] text-text">
+            <span>{t('bill.total')}</span>
+            <span className="tabular">{formatPaise(order.totalPaise)}</span>
+          </div>
         </div>
         <button
           type="button"
-          onClick={() => downloadReceipt(order)}
+          onClick={() => downloadReceipt(order, cafe)}
           className="self-start inline-flex items-center gap-1.5 font-sans font-semibold text-[13px] text-primary underline underline-offset-2"
         >
           <Download className="w-3.5 h-3.5" />

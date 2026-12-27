@@ -91,6 +91,27 @@ export default function TableStatusCard({
               )}
             </span>
           )}
+          {session.billingParties?.length > 0 && (
+            <div className="flex flex-wrap gap-1 font-sans text-[11px] leading-[16px]">
+              {session.billingParties.map((bp) => (
+                <span
+                  key={bp.id}
+                  className={`px-1.5 py-0.5 rounded-sm ${
+                    bp.paymentStatus === 'paid'
+                      ? 'bg-success/15 text-success font-semibold'
+                      : 'bg-background text-text'
+                  }`}
+                >
+                  {bp.name} ·{' '}
+                  {bp.paymentStatus === 'paid'
+                    ? 'paid'
+                    : bp.totals?.outstandingPaise > 0
+                      ? `${formatPaise(bp.totals.outstandingPaise)} due`
+                      : 'open'}
+                </span>
+              ))}
+            </div>
+          )}
           {(session.counts?.pending > 0 || session.counts?.preparing > 0 || session.counts?.ready > 0) && (
             <div className="flex flex-wrap gap-1 font-sans text-[11px] leading-[16px]">
               {session.counts.pending > 0 && (

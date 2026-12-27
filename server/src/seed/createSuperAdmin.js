@@ -1,6 +1,6 @@
 import { getEnv } from '../config/env.js';
-import { connectDB, disconnectDB } from '../config/db.js';
-import { User } from '../models/User.js';
+import { connectDB, disconnectDB, prisma } from '../config/db.js';
+import { hashPassword } from '../models/User.js';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -22,23 +22,32 @@ async function main() {
   }
 
   const env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   try {
-    const passwordHash = await User.hashPassword(password);
-    const user = await User.findOneAndUpdate(
-      { email, cafeId: null },
-      {
-        $set: {
-          name,
-          role: 'super_admin',
-          cafeId: null,
-          status: 'Active',
-          passwordHash,
-        },
-      },
-      { upsert: true, new: true, runValidators: true }
-    );
+    const passwordHash = await hashPassword(password);
+    const existing = await prisma.user.findFirst({ where: { email, cafeId: null } });
+    const user = existing
+      ? await prisma.user.update({
+          where: { id: existing.id },
+          data: {
+            name,
+            role: 'super_admin',
+            cafeId: null,
+            status: 'Active',
+            passwordHash,
+          },
+        })
+      : await prisma.user.create({
+          data: {
+            email,
+            name,
+            role: 'super_admin',
+            cafeId: null,
+            status: 'Active',
+            passwordHash,
+          },
+        });
 
     console.log(`[super-admin] Ready: ${user.email} (role: ${user.role}, status: ${user.status})`);
   } finally {

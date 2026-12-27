@@ -6,7 +6,7 @@ import jwt from 'jsonwebtoken';
 import { io as ioClient } from 'socket.io-client';
 
 import { getEnv } from '../src/config/env.js';
-import { connectDB, disconnectDB } from '../src/config/db.js';
+import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
 import { setSocketEmitterOverride } from '../src/socket/socketEvents.js';
@@ -18,16 +18,8 @@ import {
   getOrderRoom,
   getWaiterRoom,
 } from '../src/socket/socketRooms.js';
-import { Cafe } from '../src/models/Cafe.js';
 import { User } from '../src/models/User.js';
-import { Category } from '../src/models/Category.js';
-import { MenuItem } from '../src/models/MenuItem.js';
 import { Table } from '../src/models/Table.js';
-import { Order } from '../src/models/Order.js';
-import { Payment } from '../src/models/Payment.js';
-import { AssistanceRequest } from '../src/models/AssistanceRequest.js';
-import { Counter } from '../src/models/Counter.js';
-import { SecurityEvent } from '../src/models/SecurityEvent.js';
 
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 const MOCK_RZP_CONFIG = Object.freeze({
@@ -168,107 +160,129 @@ function delay(ms) {
 
 before(async () => {
   env = getEnv();
-  await connectDB(env.mongodbUri);
+  await connectDB(env.databaseUrl);
 
   const ts = Date.now();
   const passwordHash = await User.hashPassword(DEMO_PASSWORD);
 
-  cafeA = await Cafe.create({
-    name: 'Socket Test Cafe A',
-    slug: `sock-cafe-a-${ts}`,
-    contactEmail: `sock-a-${ts}@cafeflow.local`,
-    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
-    status: 'Active',
+  cafeA = await prisma.cafe.create({
+    data: {
+      name: 'Socket Test Cafe A',
+      slug: `sock-cafe-a-${ts}`,
+      contactEmail: `sock-a-${ts}@cafeflow.local`,
+      businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
+      status: 'Active',
+    },
   });
-  cafeB = await Cafe.create({
-    name: 'Socket Test Cafe B',
-    slug: `sock-cafe-b-${ts}`,
-    contactEmail: `sock-b-${ts}@cafeflow.local`,
-    businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
-    status: 'Active',
+  cafeB = await prisma.cafe.create({
+    data: {
+      name: 'Socket Test Cafe B',
+      slug: `sock-cafe-b-${ts}`,
+      contactEmail: `sock-b-${ts}@cafeflow.local`,
+      businessHours: { weekday: '12:00 am – 11:59 pm', weekend: '12:00 am – 11:59 pm' },
+      status: 'Active',
+    },
   });
-  createdCafeIds.push(cafeA._id, cafeB._id);
+  createdCafeIds.push(cafeA.id, cafeB.id);
 
-  kitchenA = await User.create({
-    name: 'Socket Kitchen A',
-    email: `sock-kitchen-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'kitchen',
-    cafeId: cafeA._id,
-    status: 'On shift',
+  kitchenA = await prisma.user.create({
+    data: {
+      name: 'Socket Kitchen A',
+      email: `sock-kitchen-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'kitchen',
+      cafeId: cafeA.id,
+      status: 'On shift',
+    },
   });
-  waiterA = await User.create({
-    name: 'Socket Waiter A',
-    email: `sock-waiter-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'waiter',
-    cafeId: cafeA._id,
-    status: 'On shift',
+  waiterA = await prisma.user.create({
+    data: {
+      name: 'Socket Waiter A',
+      email: `sock-waiter-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'waiter',
+      cafeId: cafeA.id,
+      status: 'On shift',
+    },
   });
-  ownerA = await User.create({
-    name: 'Socket Owner A',
-    email: `sock-owner-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'owner',
-    cafeId: cafeA._id,
-    status: 'Active',
+  ownerA = await prisma.user.create({
+    data: {
+      name: 'Socket Owner A',
+      email: `sock-owner-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'owner',
+      cafeId: cafeA.id,
+      status: 'Active',
+    },
   });
-  managerA = await User.create({
-    name: 'Socket Manager A',
-    email: `sock-manager-a-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'manager',
-    cafeId: cafeA._id,
-    status: 'Active',
+  managerA = await prisma.user.create({
+    data: {
+      name: 'Socket Manager A',
+      email: `sock-manager-a-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'manager',
+      cafeId: cafeA.id,
+      status: 'Active',
+    },
   });
-  ownerB = await User.create({
-    name: 'Socket Owner B',
-    email: `sock-owner-b-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'owner',
-    cafeId: cafeB._id,
-    status: 'Active',
+  ownerB = await prisma.user.create({
+    data: {
+      name: 'Socket Owner B',
+      email: `sock-owner-b-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'owner',
+      cafeId: cafeB.id,
+      status: 'Active',
+    },
   });
-  superAdmin = await User.create({
-    name: 'Socket Super Admin',
-    email: `sock-super-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'super_admin',
-    cafeId: null,
-    status: 'Active',
+  superAdmin = await prisma.user.create({
+    data: {
+      name: 'Socket Super Admin',
+      email: `sock-super-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'super_admin',
+      cafeId: null,
+      status: 'Active',
+    },
   });
-  suspendedPlatform = await User.create({
-    name: 'Socket Suspended Platform',
-    email: `sock-susp-plat-${ts}@cafeflow.local`,
-    passwordHash,
-    role: 'support_admin',
-    cafeId: null,
-    status: 'Active',
+  suspendedPlatform = await prisma.user.create({
+    data: {
+      name: 'Socket Suspended Platform',
+      email: `sock-susp-plat-${ts}@cafeflow.local`,
+      passwordHash,
+      role: 'support_admin',
+      cafeId: null,
+      status: 'Active',
+    },
   });
   createdUserIds.push(
-    kitchenA._id,
-    waiterA._id,
-    ownerA._id,
-    managerA._id,
-    ownerB._id,
-    superAdmin._id,
-    suspendedPlatform._id
+    kitchenA.id,
+    waiterA.id,
+    ownerA.id,
+    managerA.id,
+    ownerB.id,
+    superAdmin.id,
+    suspendedPlatform.id
   );
 
-  catA = await Category.create({
-    cafeId: cafeA._id,
-    name: 'Bowls',
-    slug: 'bowls',
-    displayOrder: 1,
-    visibility: 'Published',
+  catA = await prisma.category.create({
+    data: {
+      cafeId: cafeA.id,
+      name: 'Bowls',
+      slug: 'bowls',
+      displayOrder: 1,
+      visibility: 'Published',
+    },
   });
-  itemA = await MenuItem.create({
-    cafeId: cafeA._id,
-    categoryId: catA._id,
-    slug: 'harvest-bowl',
-    name: 'Harvest bowl',
-    pricePaise: 1400,
-    availability: 'Available',
+  itemA = await prisma.menuItem.create({
+    data: {
+      cafeId: cafeA.id,
+      categoryId: catA.id,
+      slug: 'harvest-bowl',
+      name: 'Harvest bowl',
+      pricePaise: 1400,
+      availability: 'Available',
+    },
   });
 
   qrA1 = crypto.randomBytes(24).toString('hex');
@@ -276,11 +290,11 @@ before(async () => {
   qrA3 = crypto.randomBytes(24).toString('hex');
   qrA4 = crypto.randomBytes(24).toString('hex');
 
-  [tableA1, tableA2, tableA3, tableA4] = await Table.insertMany([
-    { cafeId: cafeA._id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA1) },
-    { cafeId: cafeA._id, number: '02', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA2) },
-    { cafeId: cafeA._id, number: '03', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA3) },
-    { cafeId: cafeA._id, number: '04', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA4) },
+  [tableA1, tableA2, tableA3, tableA4] = await Promise.all([
+    prisma.table.create({ data: { cafeId: cafeA.id, number: '01', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA1) } }),
+    prisma.table.create({ data: { cafeId: cafeA.id, number: '02', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA2) } }),
+    prisma.table.create({ data: { cafeId: cafeA.id, number: '03', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA3) } }),
+    prisma.table.create({ data: { cafeId: cafeA.id, number: '04', seats: 2, area: 'Main floor', qrTokenHash: Table.hashQrToken(qrA4) } }),
   ]);
 
   const app = createApp({
@@ -318,21 +332,21 @@ after(async () => {
   }
 
   if (createdCafeIds.length > 0) {
-    await Promise.all([
-      SecurityEvent.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      AssistanceRequest.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Payment.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Order.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Counter.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Table.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      MenuItem.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Category.deleteMany({ cafeId: { $in: createdCafeIds } }),
-      Cafe.deleteMany({ _id: { $in: createdCafeIds } }),
+    await prisma.$transaction([
+      prisma.securityEvent.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.assistanceRequest.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.payment.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.order.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.counter.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.table.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.menuItem.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.category.deleteMany({ where: { cafeId: { in: createdCafeIds } } }),
+      prisma.cafe.deleteMany({ where: { id: { in: createdCafeIds } } }),
     ]);
   }
   if (createdUserIds.length > 0) {
-    await SecurityEvent.deleteMany({ userId: { $in: createdUserIds } });
-    await User.deleteMany({ _id: { $in: createdUserIds } });
+    await prisma.securityEvent.deleteMany({ where: { userId: { in: createdUserIds } } });
+    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
   }
   await disconnectDB();
 });
@@ -352,7 +366,7 @@ test('1–10. Socket authentication: valid staff/platform connect; invalid/expir
 
   // 7. Expired JWT rejected
   const expiredJwt = jwt.sign(
-    { userId: kitchenA._id.toString(), role: 'kitchen', sessionId: 'expired_sid' },
+    { userId: kitchenA.id, role: 'kitchen', sessionId: 'expired_sid' },
     env.jwtSecret,
     { expiresIn: -10 }
   );
@@ -364,13 +378,13 @@ test('1–10. Socket authentication: valid staff/platform connect; invalid/expir
   await assert.rejects(() => connectSocket({ auth: { token: tempWaiterJwt } }), /revoked|logged out/i);
 
   // 9. Suspended cafe staff rejected
-  await Cafe.updateOne({ _id: cafeA._id }, { $set: { status: 'Suspended' } });
+  await prisma.cafe.update({ where: { id: cafeA.id }, data: { status: 'Suspended' } });
   await assert.rejects(() => connectSocket({ auth: { token: kitchenAToken } }), /suspended/i);
-  await Cafe.updateOne({ _id: cafeA._id }, { $set: { status: 'Active' } });
+  await prisma.cafe.update({ where: { id: cafeA.id }, data: { status: 'Active' } });
 
   // 10. Suspended platform user rejected
   const suspPlatToken = await loginAs(suspendedPlatform.email);
-  await User.updateOne({ _id: suspendedPlatform._id }, { $set: { status: 'Suspended' } });
+  await prisma.user.update({ where: { id: suspendedPlatform.id }, data: { status: 'Suspended' } });
   await assert.rejects(() => connectSocket({ auth: { token: suspPlatToken } }), /suspended/i);
 });
 
@@ -383,18 +397,18 @@ test('11–20. Room authorization: role-strict auto-join, blocked arbitrary join
   const srvWaiter = io.sockets.sockets.get(wSock.id);
   const srvOwner = io.sockets.sockets.get(oSock.id);
 
-  assert.ok(srvKitchen.rooms.has(getKitchenRoom(cafeA._id)));
-  assert.equal(srvKitchen.rooms.has(getAdminRoom(cafeA._id)), false);
+  assert.ok(srvKitchen.rooms.has(getKitchenRoom(cafeA.id)));
+  assert.equal(srvKitchen.rooms.has(getAdminRoom(cafeA.id)), false);
 
-  assert.ok(srvWaiter.rooms.has(getWaiterRoom(cafeA._id)));
-  assert.equal(srvWaiter.rooms.has(getKitchenRoom(cafeA._id)), false);
+  assert.ok(srvWaiter.rooms.has(getWaiterRoom(cafeA.id)));
+  assert.equal(srvWaiter.rooms.has(getKitchenRoom(cafeA.id)), false);
 
-  assert.ok(srvOwner.rooms.has(getAdminRoom(cafeA._id)));
+  assert.ok(srvOwner.rooms.has(getAdminRoom(cafeA.id)));
   assert.equal(srvOwner.rooms.has(PLATFORM_ADMIN_ROOM), false);
 
   // 14 & 15. Cross-cafe room join & platform room join as cafe staff rejected
   const crossJoinAck = await emitWithAck(kSock, 'join_room', {
-    room: getKitchenRoom(cafeB._id),
+    room: getKitchenRoom(cafeB.id),
   });
   assert.equal(crossJoinAck.ok, false);
 
@@ -409,10 +423,10 @@ test('11–20. Room authorization: role-strict auto-join, blocked arbitrary join
   const srvCust = io.sockets.sockets.get(custGuest.id);
 
   const custStaffAttempt = await emitWithAck(custGuest, 'join_room', {
-    room: getKitchenRoom(cafeA._id),
+    room: getKitchenRoom(cafeA.id),
   });
   assert.equal(custStaffAttempt.ok, false);
-  assert.equal(srvCust.rooms.has(getKitchenRoom(cafeA._id)), false);
+  assert.equal(srvCust.rooms.has(getKitchenRoom(cafeA.id)), false);
 
   // Create real order on tableA1 to test order room subscription
   const orderRes = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
@@ -421,7 +435,7 @@ test('11–20. Room authorization: role-strict auto-join, blocked arbitrary join
       qrToken: qrA1,
       idempotencyKey: `sock-ord-auth-${Date.now()}`,
       paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
+      items: [{ menuItemId: itemA.id, quantity: 1 }],
     },
   });
   assert.equal(orderRes.status, 201);
@@ -456,8 +470,8 @@ test('11–20. Room authorization: role-strict auto-join, blocked arbitrary join
     trackingToken,
   });
   assert.equal(okAck.ok, true);
-  assert.ok(srvCust.rooms.has(getOrderRoom(cafeA._id, order.orderNumber)));
-  assert.ok(srvCust.rooms.has(getCustomerMenuRoom(cafeA._id)));
+  assert.ok(srvCust.rooms.has(getOrderRoom(cafeA.id, order.orderNumber)));
+  assert.ok(srvCust.rooms.has(getCustomerMenuRoom(cafeA.id)));
 });
 
 test('21–32. Real-time event delivery across order lifecycle, Razorpay visibility, assistance, menu, platform, and cross-cafe isolation', async () => {
@@ -485,7 +499,7 @@ test('21–32. Real-time event delivery across order lifecycle, Razorpay visibil
       qrToken: qrA2,
       idempotencyKey: `sock-counter-${Date.now()}`,
       paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: itemA._id.toString(), quantity: 2 }],
+      items: [{ menuItemId: itemA.id, quantity: 2 }],
     },
   });
   assert.equal(counterRes.status, 201);
@@ -566,7 +580,7 @@ test('21–32. Real-time event delivery across order lifecycle, Razorpay visibil
       qrToken: qrA3,
       idempotencyKey: `sock-rzp-${Date.now()}`,
       paymentMethod: 'razorpay',
-      items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
+      items: [{ menuItemId: itemA.id, quantity: 1 }],
     },
   });
   assert.equal(rzpOrdRes.status, 201);
@@ -628,7 +642,7 @@ test('21–32. Real-time event delivery across order lifecycle, Razorpay visibil
   // 30. Menu update reaches Cafe A admin and authorized customer menu subscriber
   const custMenuP = waitForEvent(custRzpSock, 'menu:updated');
   const adminMenuP = waitForEvent(oSock, 'menu:updated');
-  await apiRequest(`/api/admin/menu/${itemA._id.toString()}/availability`, {
+  await apiRequest(`/api/admin/menu/${itemA.id}/availability`, {
     method: 'PATCH',
     token: ownerAToken,
     body: { availability: 'Sold out' },
@@ -638,13 +652,13 @@ test('21–32. Real-time event delivery across order lifecycle, Razorpay visibil
 
   // 31. Platform cafe status update reaches super_admin subscriber
   const platCafeP = waitForEvent(pSock, 'platform:cafe_status_updated');
-  await apiRequest(`/api/platform/cafes/${cafeB._id.toString()}/status`, {
+  await apiRequest(`/api/platform/cafes/${cafeB.id}/status`, {
     method: 'PATCH',
     token: superAdminToken,
     body: { status: 'Suspended', reason: 'Socket test suspension' },
   });
   assert.equal((await platCafeP).status, 'Suspended');
-  await apiRequest(`/api/platform/cafes/${cafeB._id.toString()}/status`, {
+  await apiRequest(`/api/platform/cafes/${cafeB.id}/status`, {
     method: 'PATCH',
     token: superAdminToken,
     body: { status: 'Active' },
@@ -663,7 +677,7 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
   });
 
   // Make itemA available again before testing transaction rollback on occupied tableA3
-  const availRes = await apiRequest(`/api/admin/menu/${itemA._id.toString()}/availability`, {
+  const availRes = await apiRequest(`/api/admin/menu/${itemA.id}/availability`, {
     method: 'PATCH',
     token: ownerAToken,
     body: { availability: 'Available' },
@@ -671,25 +685,47 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
   assert.equal(availRes.status, 200);
 
   // 33. A transaction that fails half-way rolls back the order number and emits 0 events
-  const counterBefore = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
-  const originalFindOneAndUpdate = Table.findOneAndUpdate;
-  Table.findOneAndUpdate = () => {
-    throw new Error('Simulated failure inside the order transaction');
-  };
-  const failRes = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
-    method: 'POST',
-    body: {
-      qrToken: qrA3,
-      idempotencyKey: `sock-fail-tx-${Date.now()}`,
-      paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
-    },
+  const counterBefore = await prisma.counter.findUnique({
+    where: { cafeId_name: { cafeId: cafeA.id, name: 'orderNumber' } },
   });
-  Table.findOneAndUpdate = originalFindOneAndUpdate;
+  await prisma.$executeRawUnsafe(`
+    CREATE OR REPLACE FUNCTION _test_abort_table_update() RETURNS trigger AS $$
+    BEGIN
+      IF NEW.id = '${tableA3.id}'::uuid THEN
+        RAISE EXCEPTION 'Simulated failure inside the order transaction';
+      END IF;
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql;
+  `);
+  await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS _test_abort_table_update_trg ON tables;`);
+  await prisma.$executeRawUnsafe(`
+    CREATE TRIGGER _test_abort_table_update_trg
+      BEFORE UPDATE ON tables
+      FOR EACH ROW
+      EXECUTE FUNCTION _test_abort_table_update();
+  `);
+  let failRes;
+  try {
+    failRes = await apiRequest(`/api/public/${cafeA.slug}/orders`, {
+      method: 'POST',
+      body: {
+        qrToken: qrA3,
+        idempotencyKey: `sock-fail-tx-${Date.now()}`,
+        paymentMethod: 'pay_at_counter',
+        items: [{ menuItemId: itemA.id, quantity: 1 }],
+      },
+    });
+  } finally {
+    await prisma.$executeRawUnsafe(`DROP TRIGGER IF EXISTS _test_abort_table_update_trg ON tables;`);
+    await prisma.$executeRawUnsafe(`DROP FUNCTION IF EXISTS _test_abort_table_update();`);
+  }
   assert.equal(failRes.status, 500);
   await delay(150);
   assert.equal(failedTxEvents, 0);
-  const counterAfter = await Counter.findOne({ cafeId: cafeA._id, name: 'orderNumber' });
+  const counterAfter = await prisma.counter.findUnique({
+    where: { cafeId_name: { cafeId: cafeA.id, name: 'orderNumber' } },
+  });
   assert.equal(counterAfter.seq, counterBefore.seq);
 
   // 34. Lost concurrent status update emits exactly 1 event, not 2
@@ -705,7 +741,7 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
       qrToken: qrA4,
       idempotencyKey: `sock-race-${Date.now()}`,
       paymentMethod: 'pay_at_counter',
-      items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
+      items: [{ menuItemId: itemA.id, quantity: 1 }],
     },
   });
   assert.equal(ordRes.status, 201);
@@ -740,13 +776,15 @@ test('33–41. Transaction safety (failed tx / lost race emit nothing; emit erro
         qrToken: qrA2,
         idempotencyKey: `sock-emit-err-${Date.now()}`,
         paymentMethod: 'pay_at_counter',
-        items: [{ menuItemId: itemA._id.toString(), quantity: 1 }],
+        items: [{ menuItemId: itemA.id, quantity: 1 }],
       },
     });
     assert.equal(commitDespiteEmitFail.status, 201);
-    const dbCheck = await Order.findOne({
-      cafeId: cafeA._id,
-      orderNumber: commitDespiteEmitFail.data.data.order.orderNumber,
+    const dbCheck = await prisma.order.findFirst({
+      where: {
+        cafeId: cafeA.id,
+        orderNumber: commitDespiteEmitFail.data.data.order.orderNumber,
+      },
     });
     assert.ok(dbCheck);
   } finally {

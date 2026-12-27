@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  buildReceiptHtml,
+  buildTableBillHtml,
+  computeGstSplit,
+} from '../client/src/utils/receipt.js';
+
+test('computeGstSplit divides GST evenly into CGST and SGST without losing a paisa', () => {
+  const even = computeGstSplit({ taxPaise: 7360, taxRateBps: 500, taxablePaise: 147200 });
+  assert.equal(even.cgstPaise, 3680);
+  assert.equal(even.sgstPaise, 3680);
+  assert.equal(even.cgstRateLabel, '2.5%');
+  assert.equal(even.sgstRateLabel, '2.5%');
+
+  const odd = computeGstSplit({ taxPaise: 101, taxRateBps: 500, taxablePaise: 2020 });
+  assert.equal(odd.cgstPaise + odd.sgstPaise, 101);
+});
+
+test('buildReceiptHtml matches GST bill layout with GSTIN, address, 4-col table, and CGST/SGST', () => {
+  const html = buildReceiptHtml({
+    orderNumber: 4284,
+    tableNumber: '18',
+    cafeName: 'The Garden Restaurant',
+    cafeAddress: 'Urban Estate, Phase II, Jalandhar-144001',
+    cafeGstin: '03AABCU9603R1ZM',
+    customerName: 'Dinank',
+    taxRateBps: 500,
+    subtotalPaise: 147200,
+    discountPaise: 0,
+    taxPaise: 7360,
+    totalPaise: 154560,
+    paymentMethod: 'pay_at_counter',
+    paymentStatus: 'Paid',
+    createdAt: '2024-12-04T07:08:00.000Z',
+    items: [
+      {
+        name: 'Cheese Omelette',
+        unitPricePaise: 24900,
+        quantity: 2,
+        lineTotalPaise: 49800,
+      },
+    ],
+  });
+
+  assert.ok(html.includes('The Garden Restaurant'));
+  assert.ok(html.includes('Urban Estate, Phase II, Jalandhar-144001'));
+  assert.ok(html.includes('GSTIN: 03AABCU9603R1ZM'));
+  assert.ok(html.includes('TAX INVOICE'));
+  assert.ok(html.includes('Invoice No: 4284'));
+  assert.ok(html.includes('Table: #18'));
+  assert.ok(html.includes('Name: Dinank'));
+  assert.ok(html.includes('CHEESE OMELETTE'));
+  assert.ok(html.includes('CGST (2.5%)'));
+  assert.ok(html.includes('SGST (2.5%)'));
+  assert.ok(html.includes('**SAVE PAPER SAVE NATURE !!'));
+});
+
+test('buildTableBillHtml formats multi-order table bill with GSTIN and CGST/SGST', () => {
+  const html = buildTableBillHtml({
+    tableNumber: '08',
+    cafeName: 'Willow & Oak',
+    cafeAddress: '128 Atlantic Ave',
+    cafeGstin: '27AABCU9603R1ZM',
+    taxRateBps: 500,
+    subtotalPaise: 20000,
+    discountPaise: 0,
+    taxPaise: 1000,
+    totalPaise: 21000,
+    orders: [
+      {
+        orderNumber: 101,
+        createdAt: '2026-12-25T10:00:00.000Z',
+        items: [{ name: 'Avocado Toast', unitPricePaise: 10000, quantity: 2, lineTotalPaise: 20000 }],
+      },
+    ],
+  });
+
+  assert.ok(html.includes('GSTIN: 27AABCU9603R1ZM'));
+  assert.ok(html.includes('CGST (2.5%)'));
+  assert.ok(html.includes('SGST (2.5%)'));
+  assert.ok(html.includes('AVOCADO TOAST'));
+});
