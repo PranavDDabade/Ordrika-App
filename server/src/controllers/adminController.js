@@ -1,5 +1,12 @@
 import * as adminService from '../services/adminService.js';
+import {
+  createCounterOrder,
+  handOverCounterOrder,
+  payCounterOrder,
+} from '../services/counterOrderService.js';
 import { getAdminFeedback } from '../services/feedbackService.js';
+import { getStaffMenu } from '../services/menuService.js';
+import { createStaffOrder } from '../services/staffOrderService.js';
 import {
   confirmUpiPayment,
   listUpiPayments,
@@ -55,6 +62,50 @@ export const postCounterRefund = asyncHandler((req) =>
     body: req.body,
   })
 );
+
+// Orders taken by an owner or manager: at the counter, or at a table like a waiter
+const placeOrderHandler = (place) => async (req, res, next) => {
+  try {
+    const { created, order } = await place(req);
+    return res
+      .status(created ? 201 : 200)
+      .json({ ok: true, idempotentReplay: !created, data: { order } });
+  } catch (err) {
+    return next(err);
+  }
+};
+export const postCounterOrder = placeOrderHandler((req) =>
+  createCounterOrder({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    body: req.body,
+  })
+);
+export const postTableOrder = placeOrderHandler((req) =>
+  createStaffOrder({
+    cafeId: req.cafeId,
+    cafeName: req.cafe?.name,
+    user: req.user,
+    tableId: req.params.tableId,
+    body: req.body,
+  })
+);
+export const getCounterMenu = asyncHandler((req) => getStaffMenu({ cafeId: req.cafeId }));
+
+const counterOrderAction = (action) =>
+  asyncHandler((req) =>
+    action({
+      cafeId: req.cafeId,
+      workspaceName: req.cafe?.name,
+      user: req.user,
+      orderNumber: req.params.orderNumber,
+      body: req.body,
+    })
+  );
+export const postCounterOrderPayment = counterOrderAction(payCounterOrder);
+export const postCounterOrderHandOver = counterOrderAction(handOverCounterOrder);
+
 export const postOrderRefund = asyncHandler((req) =>
   adminService.retryAdminOrderRefund({
     cafeId: req.cafeId,

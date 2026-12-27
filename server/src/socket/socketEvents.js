@@ -89,6 +89,7 @@ function serializeOrderItems(items = []) {
 export function serializeOrderCreatedPayload(order) {
   return {
     orderNumber: order.orderNumber,
+    orderType: order.orderType || 'dine_in',
     tableNumber: order.tableNumber,
     status: order.status,
     paymentMethod: order.paymentMethod,
@@ -107,6 +108,7 @@ export function serializeOrderCreatedPayload(order) {
 export function serializeOrderStatusPayload(order, previousStatus) {
   return {
     orderNumber: order.orderNumber,
+    orderType: order.orderType || 'dine_in',
     tableNumber: order.tableNumber,
     previousStatus,
     participantLabel: order.participantLabel || '',
@@ -148,6 +150,12 @@ function emitToTableWaiters(cafeId, tableId, eventName, payload) {
     });
 }
 
+/** Takeaway and counter orders have no table, so no waiter is told about them. */
+function emitToOrderWaiters(cafeId, order, eventName, payload) {
+  if (order.orderType && order.orderType !== 'dine_in') return;
+  emitToTableWaiters(cafeId, order.tableId, eventName, payload);
+}
+
 export function emitOrderCreated({ cafeId, order }) {
   const payload = serializeOrderCreatedPayload(order);
   // Staff screens also show who took the order; guests don't need the name
@@ -173,8 +181,9 @@ export function emitOrderCreated({ cafeId, order }) {
   safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:created', payload);
   safeEmitToRoom(getAdminRoom(cafeId), 'order:created', staffPayload);
 
-  // Payment visibility: unpaid Razorpay orders MUST NOT appear in kitchen queue
-  if (isKitchenVisiblePayment(order)) {
+  // Payment visibility: unpaid Razorpay orders MUST NOT appear in kitchen queue.
+  // A counter sale handed over on the spot leaves nothing to prepare.
+  if (isKitchenVisiblePayment(order) && order.status !== 'completed') {
     safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', staffPayload);
   }
 }
@@ -195,24 +204,24 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
       ...payload,
       items: serializeOrderItems(order.items),
     };
-    emitToTableWaiters(cafeId, order.tableId, 'waiter:ready_order_created', readyPayload);
-    emitToTableWaiters(cafeId, order.tableId, 'order:waiter_notified', readyPayload);
+    emitToOrderWaiters(cafeId, order, 'waiter:ready_order_created', readyPayload);
+    emitToOrderWaiters(cafeId, order, 'order:waiter_notified', readyPayload);
   }
 
   // Ready, served, completed and cancelled orders have their own waiter events below and above
   if (['accepted', 'preparing', 'rejected'].includes(order.status) && isKitchenVisiblePayment(order)) {
-    emitToTableWaiters(cafeId, order.tableId, 'order:status_updated', payload);
+    emitToOrderWaiters(cafeId, order, 'order:status_updated', payload);
   }
 
   if (order.status === 'served') {
-    emitToTableWaiters(cafeId, order.tableId, 'waiter:order_served', payload);
+    emitToOrderWaiters(cafeId, order, 'waiter:order_served', payload);
   }
 
   if (order.status === 'completed') {
     safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:completed', payload);
     safeEmitToRoom(getAdminRoom(cafeId), 'order:completed', payload);
     safeEmitToRoom(getKitchenRoom(cafeId), 'order:completed', payload);
-    emitToTableWaiters(cafeId, order.tableId, 'order:completed', payload);
+    emitToOrderWaiters(cafeId, order, 'order:completed', payload);
   }
 
   if (order.status === 'cancelled') {
@@ -221,7 +230,7 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
     if (isKitchenVisiblePayment(order)) {
       safeEmitToRoom(getKitchenRoom(cafeId), 'order:cancelled', payload);
     }
-    emitToTableWaiters(cafeId, order.tableId, 'order:cancelled', payload);
+    emitToOrderWaiters(cafeId, order, 'order:cancelled', payload);
   }
 
   if (order.status === 'rejected') {
@@ -256,7 +265,7 @@ export function emitPaymentCaptured({ cafeId, order, payment, newlyPaid = false 
       safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', orderPayload);
     }
     if (order.status === 'ready') {
-      emitToTableWaiters(cafeId, order.tableId, 'waiter:ready_order_created', orderPayload);
+      emitToOrderWaiters(cafeId, order, 'waiter:ready_order_created', orderPayload);
     }
   }
 }

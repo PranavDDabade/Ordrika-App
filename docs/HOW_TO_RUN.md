@@ -166,6 +166,21 @@ Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
 
 If the connection drops while sending, press **Send again**: the same order is never placed twice. The waiter's phone shows a red alert when the kitchen rejects an order that staff took.
 
+### Takeaway and Counter Orders (server only for now)
+Owners and managers can place orders that have no table. The screen for this comes later; these are the server addresses it will use:
+
+| Action | Address |
+|---|---|
+| Menu | `GET /api/admin/counter/menu` |
+| Place an order | `POST /api/admin/counter/orders` with `orderType` (`takeaway` or `counter`), `items` and `idempotencyKey` |
+| Pay while ordering | add `paymentCollected: true`, `paymentMethod` (`cash`, `card` or `upi`) and `amountPaise`, which must match the order's total |
+| Hand over at once | also add `handedOver: true`; the order is completed and skips the kitchen |
+| Pay later | `POST /api/admin/counter/orders/:orderNumber/pay` with `paymentMethod` |
+| Hand over a ready order | `POST /api/admin/counter/orders/:orderNumber/hand-over`; if unpaid, send the payment, or `notCollected: true` with a `reason` |
+| Find them | `GET /api/admin/orders?orderType=takeaway,counter` |
+
+Cancelling and refunds work as for any other order. Owners and managers can also order for a table with `POST /api/admin/tables/:tableId/orders`.
+
 ### Isolated E2E Fixture Accounts (Port `5174` against Test Backend `5050`)
 Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
 
@@ -217,6 +232,7 @@ npm --prefix server run test:subscription # trials, plans, payments, access afte
 npm --prefix server run test:performance # fewer database round trips, index use, gzip
 npm --prefix server run test:safety      # wrong passwords, signing staff out, error log, health check, cafe's day
 npm --prefix server run test:staff-orders # orders a waiter takes: prices, stock, bills, cancelling
+npm --prefix server run test:counter-orders # takeaway and counter orders: paying, handing over, refunds
 npm --prefix server run test:upi         # direct UPI: settings, guest claims, staff confirm/reject, waiter scope
 ```
 

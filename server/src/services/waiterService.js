@@ -42,6 +42,9 @@ const inScope = (tableIds, field = 'tableId') =>
   tableIds ? { [field]: { in: tableIds.map(String) } } : {};
 
 export function assertTableInScope(tableIds, tableId) {
+  if (tableIds && !tableId) {
+    throw createWaiterError('Takeaway and counter orders are handled at the counter.', 403);
+  }
   if (tableIds && !tableIds.some((id) => String(id) === String(tableId))) {
     throw createWaiterError('This table is assigned to another waiter.', 403);
   }

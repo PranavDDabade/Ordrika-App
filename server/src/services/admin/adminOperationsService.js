@@ -3,19 +3,19 @@ import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 import {
   buildOrderStatusUpdateData,
   ORDER_STATUSES,
+  ORDER_TYPES,
   releaseTableIfOrderClosed,
   validateOrderTransition,
 } from '../orderService.js';
 import {
   COUNTER_PAYMENT_METHODS,
   NOT_COLLECTED,
-  assertNoUpiClaim,
   isCounterRefundDue,
   markCounterRefundDue,
-  needsPaymentAtCounter,
   parseCounterMethod,
   recordCounterPayment,
   recordCounterRefund,
+  resolveCompletionPayment,
 } from '../counterPaymentService.js';
 import { refundCancelledOrder } from '../refundService.js';
 import { afterOrderStatusChange } from '../orderSideEffectsService.js';
@@ -236,6 +236,15 @@ export async function listAdminOrders({ cafeId, query = {} }) {
     where.paymentMethod = pm;
   }
 
+  if (query.orderType !== undefined && String(query.orderType).trim() !== '') {
+    // One type, or several separated by commas: "takeaway,counter"
+    const types = String(query.orderType).split(',').map((type) => type.trim());
+    if (!types.every((type) => ORDER_TYPES.includes(type))) {
+      throw createAdminError(`Invalid orderType filter. Allowed values: ${ORDER_TYPES.join(', ')}.`, 400);
+    }
+    where.orderType = { in: types };
+  }
+
   if (query.tableNumber !== undefined && String(query.tableNumber).trim() !== '') {
     where.tableNumber = String(query.tableNumber).trim().padStart(2, '0');
   }
@@ -320,30 +329,6 @@ export async function getAdminOrderStats({ cafeId }) {
   }
 
   return { byStatus, byPaymentStatus };
-}
-
-/**
- * Completing an unpaid counter order needs an answer about the money: collected (and how), or
- * never paid, which needs a reason and does not count as sales.
- */
-function resolveCompletionPayment(order, body, reason) {
-  if (!needsPaymentAtCounter(order)) return null;
-  assertNoUpiClaim([order]);
-  if (body.paymentCollected === true) {
-    return { collected: true, method: parseCounterMethod(body.paymentMethod) };
-  }
-  if (body.notCollected === true) {
-    if (reason.length < 3) {
-      throw createAdminError('Give a reason for closing this order without payment.', 400);
-    }
-    return { collected: false };
-  }
-  const err = createAdminError(
-    `Order #${order.orderNumber} is not paid yet. Confirm the payment, or close it as not collected.`,
-    409
-  );
-  err.code = 'PAYMENT_NOT_CONFIRMED';
-  throw err;
 }
 
 export async function updateAdminOrderStatus({

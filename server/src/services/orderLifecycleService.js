@@ -14,6 +14,7 @@ import {
 } from './orderService.js';
 import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './paymentService.js';
 import {
+  NOT_COLLECTED,
   assertNoUpiClaim,
   markCounterRefundDue,
   needsPaymentAtCounter,
@@ -42,9 +43,18 @@ function createLifecycleError(message, statusCode) {
 
 /**
  * Closes an order. `collect` ({ method, user }) also records the counter payment if one is still
- * due. Returns null when someone else changed the order first.
+ * due; `writeOff` closes it as never paid instead. `handOver` also closes a ready order, which
+ * skips the separate "served" step. Returns null when someone else changed the order first.
  */
-async function closeOrder({ orderId, match, nextStatus, reason = '', collect = null }) {
+export async function closeOrder({
+  orderId,
+  match,
+  nextStatus,
+  reason = '',
+  collect = null,
+  writeOff = false,
+  handOver = false,
+}) {
   const id = String(orderId);
   const result = await withTransaction(async (tx) => {
     const bill = await tx.order.findUnique({ where: { id }, select: { billingPartyId: true } });
@@ -53,14 +63,24 @@ async function closeOrder({ orderId, match, nextStatus, reason = '', collect = n
     if (!order) return null;
 
     const previousStatus = order.status;
+    const served =
+      handOver && previousStatus === 'ready' ? buildOrderStatusUpdateData(order, 'served') : {};
     // Already completed without a payment: only the money is still missing
     const updateData =
-      previousStatus === nextStatus ? {} : buildOrderStatusUpdateData(order, nextStatus, { reason });
+      previousStatus === nextStatus
+        ? {}
+        : {
+            ...served,
+            ...buildOrderStatusUpdateData({ ...order, ...served }, nextStatus, { reason }),
+          };
     const collecting = Boolean(collect) && needsPaymentAtCounter(order);
     if (collecting) {
       assertNoUpiClaim([order]);
       updateData.paymentStatus = 'Paid';
       updateData.paidAt = new Date();
+    } else if (writeOff && needsPaymentAtCounter(order)) {
+      assertNoUpiClaim([order]);
+      updateData.paymentStatus = NOT_COLLECTED;
     }
 
     const claimed = await tx.order.updateMany({

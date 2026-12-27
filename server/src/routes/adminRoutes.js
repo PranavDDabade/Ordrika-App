@@ -23,7 +23,7 @@ const router = Router();
 router.use(protect, requireCafeAccess, requireRole('owner', 'manager'), requireSubscription);
 
 // Areas that depend on the plan
-router.use('/orders', requireFeature('order_management'));
+router.use(['/orders', '/counter', '/tables/:tableId/orders'], requireFeature('order_management'));
 router.use(['/menu', '/categories'], requireFeature('menu_management'));
 router.use(['/qr-codes', '/tables/:tableId/qr-code'], requireFeature('qr_ordering'));
 router.use('/reports', requireFeature('sales_reports'), limitBasicReportRange);
@@ -41,6 +41,12 @@ router.post('/orders/:orderNumber/counter-refund', adminController.postCounterRe
 router.get('/upi-payments', requireFeature('order_management'), adminController.getUpiPayments);
 router.post('/upi-payments/:paymentId/confirm', requireFeature('order_management'), adminController.postConfirmUpiPayment);
 router.post('/upi-payments/:paymentId/reject', requireFeature('order_management'), adminController.postRejectUpiPayment);
+
+// Takeaway and counter orders, which have no table. Cancelling and refunds use the routes above.
+router.get('/counter/menu', adminController.getCounterMenu);
+router.post('/counter/orders', adminController.postCounterOrder);
+router.post('/counter/orders/:orderNumber/pay', adminController.postCounterOrderPayment);
+router.post('/counter/orders/:orderNumber/hand-over', adminController.postCounterOrderHandOver);
 
 // Customer feedback
 router.get('/feedback', adminController.getFeedback);
@@ -68,6 +74,7 @@ router.patch('/tables/:tableId', adminController.patchTable);
 router.delete('/tables/:tableId', adminController.deleteTable);
 router.patch('/tables/:tableId/assignment', adminController.patchTableAssignment);
 // Table sessions: owners and managers may also close a table that still has open items (audited)
+router.post('/tables/:tableId/orders', adminController.postTableOrder);
 router.get('/tables/:tableId/session', getTableSession);
 router.get('/tables/:tableId/parties/:partyId/bill', getBillingPartyBill);
 router.post('/tables/:tableId/parties/:partyId/pay', postMarkPartyPaid);

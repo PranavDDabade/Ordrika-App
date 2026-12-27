@@ -301,8 +301,10 @@ model Order {
   id                     String    @id @default(uuid()) @db.Uuid
   cafeId                 String    @map("cafe_id") @db.Uuid
   orderNumber            Int       @map("order_number")
-  tableId                String    @map("table_id") @db.Uuid
-  tableNumber            String    @map("table_number")
+  /// dine_in, takeaway or counter. Only dine-in orders have a table (checked by the database).
+  orderType              String    @default("dine_in") @map("order_type")
+  tableId                String?   @map("table_id") @db.Uuid
+  tableNumber            String    @default("") @map("table_number")
   tableSessionId         String?   @map("table_session_id") @db.Uuid
   billingPartyId         String?   @map("billing_party_id") @db.Uuid
   billingPartyLabel      String    @default("") @map("billing_party_label")
@@ -349,7 +351,7 @@ model Order {
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
   cafe            Cafe             @relation(fields: [cafeId], references: [id], onDelete: Cascade)
-  table           Table            @relation(fields: [tableId], references: [id], onDelete: NoAction)
+  table           Table?           @relation(fields: [tableId], references: [id], onDelete: NoAction)
   tableSession    TableSession?    @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
   billingParty    BillingParty?    @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
   waiter          User?            @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: SetNull)

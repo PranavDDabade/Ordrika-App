@@ -112,6 +112,7 @@ export function formatAdminOrder(order) {
   return {
     id,
     orderNumber: order.orderNumber,
+    orderType: order.orderType || 'dine_in',
     tableNumber: order.tableNumber,
     customerDetails: {
       name: customerDetails.name || 'Guest',

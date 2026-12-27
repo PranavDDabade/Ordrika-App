@@ -81,6 +81,7 @@ export function formatKitchenOrder(order) {
   const ts = order.timestampsByStatus || {};
   return {
     orderNumber: order.orderNumber,
+    orderType: order.orderType || 'dine_in',
     tableNumber: order.tableNumber,
     participantLabel: order.participantLabel || '',
     source: order.source || 'guest',

@@ -15,6 +15,7 @@ import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { mentionsAllergy } from '../utils/allergy.js';
 import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
 import { formatRejection } from '../utils/formatRejection.js';
+import { recordCounterPayment } from './counterPaymentService.js';
 import {
   closeOpenSessionForTable,
   formatSessionForGuest,
@@ -46,6 +47,9 @@ export const ORDER_STATUSES = Object.freeze([
   'cancelled',
   'rejected',
 ]);
+
+/** Only dine-in orders have a table. */
+export const ORDER_TYPES = Object.freeze(['dine_in', 'takeaway', 'counter']);
 
 export const TERMINAL_ORDER_STATUSES = Object.freeze(['completed', 'cancelled', 'rejected']);
 
@@ -134,6 +138,7 @@ export async function reassignTableAfterOrderClosed(
   { cafeId, tableId, closedOrderId },
   tx = null
 ) {
+  if (!tableId) return null; // a takeaway or counter order
   const client = tx || prisma;
   const cid = String(cafeId);
   const tid = String(tableId);
@@ -389,7 +394,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   };
 }
 
-function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots) {
+function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots, hasTable) {
   const allergyInstructions = itemSnapshots
     .filter((item) => mentionsAllergy(item.specialInstructions))
     .map((item) => `${item.nameSnapshot}: ${item.specialInstructions}`);
@@ -398,7 +403,9 @@ function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots) {
     const text = [noteText, ...allergyInstructions].filter(Boolean).join(' · ');
     return {
       noteTag: 'ALLERGY',
-      noteText: text || 'Customer reported an allergy. Check with the table before preparing.',
+      noteText:
+        text ||
+        `Customer reported an allergy. Check with the ${hasTable ? 'table' : 'customer'} before preparing.`,
     };
   }
 
@@ -436,8 +443,14 @@ function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotency
   return recoveredToken;
 }
 
-/** The order an earlier attempt with the same key already placed at this table, or null. */
-export async function findRepeatedOrder({ cafe, table, idempotencyKey, source }) {
+/** The order an earlier attempt with the same key already placed at this table or counter, or null. */
+export async function findRepeatedOrder({
+  cafe,
+  table,
+  orderType = 'dine_in',
+  idempotencyKey,
+  source,
+}) {
   const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
   if (key.length < 8) return null;
   const existing = await prisma.order.findUnique({
@@ -446,8 +459,16 @@ export async function findRepeatedOrder({ cafe, table, idempotencyKey, source })
     },
   });
   if (!existing) return null;
-  if (existing.source !== source || String(existing.tableId) !== String(table.id || table._id)) {
-    throw createOrderError('Idempotency key conflicts with another table order.', 409);
+  const tableId = table ? String(table.id || table._id) : null;
+  if (
+    existing.source !== source ||
+    existing.orderType !== orderType ||
+    existing.tableId !== tableId
+  ) {
+    throw createOrderError(
+      `Idempotency key conflicts with another ${table ? 'table ' : ''}order.`,
+      409
+    );
   }
   return existing;
 }
@@ -543,6 +564,8 @@ async function claimGuestBill(tx, link) {
  * - `claimBill(tx, link)`: locks the bill, counts the order on the session and returns
  *   { billingPartyId, billingPartyLabel, participantId, participantLabel }
  * - `placedBy`: the staff member, or null for a guest
+ * A takeaway or counter order has no table, session or bill. It passes `orderType` instead, and
+ * `settlement` ({ method, amountPaise, handedOver }) when it is paid for on the spot.
  * Returns { created, order, trackingToken }. `created` is false when the same order arrived twice
  * at the same moment; `order` is then the first one.
  */
@@ -552,10 +575,11 @@ export async function placeOrder(options) {
   } catch (err) {
     // The second of two identical requests can fail on whatever the first one just used: the
     // key, the last item in stock or the choice of bill. The order itself went through.
-    const { cafe, table, input, placedBy } = options;
+    const { cafe, table, orderType, input, placedBy } = options;
     const first = await findRepeatedOrder({
       cafe,
       table,
+      orderType,
       idempotencyKey: input.idempotencyKey,
       source: placedBy ? 'staff' : 'guest',
     }).catch((lookupErr) => {
@@ -566,9 +590,18 @@ export async function placeOrder(options) {
   }
 }
 
-async function placeNewOrder({ cafe, table, input, placedBy = null, findSession, claimBill }) {
+async function placeNewOrder({
+  cafe,
+  table = null,
+  orderType = 'dine_in',
+  input,
+  placedBy = null,
+  findSession = async () => null,
+  claimBill = async () => ({}),
+  settlement = null,
+}) {
   const cafeId = String(cafe.id || cafe._id);
-  const tableId = String(table.id || table._id);
+  const tableId = table ? String(table.id || table._id) : null;
   const source = placedBy ? 'staff' : 'guest';
 
   const uniqueIds = [...new Set(input.items.map((i) => i.menuItemId))];
@@ -666,6 +699,15 @@ async function placeNewOrder({ cafe, table, input, placedBy = null, findSession,
   const taxRateBps = Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0;
   const taxPaise = Math.round((taxablePaise * taxRateBps) / 10000);
   const totalPaise = taxablePaise + taxPaise;
+  if (settlement && settlement.amountPaise !== totalPaise) {
+    // For example, a price changed after the staff member's screen loaded
+    const err = createOrderError(
+      'The total has changed, so the order was not placed. Check the new total and try again.',
+      409
+    );
+    err.code = 'TOTAL_CHANGED';
+    throw err;
+  }
 
   const qtyByItemId = new Map();
   for (const snap of itemSnapshots) {
@@ -686,17 +728,17 @@ async function placeNewOrder({ cafe, table, input, placedBy = null, findSession,
 
   const { noteTag: derivedNoteTag, noteText: derivedNoteText } = deriveKitchenNote(
     input,
-    itemSnapshots
+    itemSnapshots,
+    Boolean(table)
   );
 
   const sessionLink = await findSession();
 
   const { rawToken, tokenHash } = generateTrackingTokenPair();
-  const trackingTokenEncrypted = encryptTrackingToken(rawToken, {
-    cafeId,
-    tableId,
-    idempotencyKey: input.idempotencyKey,
-  });
+  // Nobody follows an order without a table from their phone, so that token is not kept
+  const trackingTokenEncrypted = table
+    ? encryptTrackingToken(rawToken, { cafeId, tableId, idempotencyKey: input.idempotencyKey })
+    : null;
 
   let createdOrder = null;
   let updatedTableDoc = null;
@@ -741,14 +783,21 @@ async function placeNewOrder({ cafe, table, input, placedBy = null, findSession,
 
     const nextOrderNumber = await getNextSequence(cafeId, 'orderNumber', tx, 1000);
     const now = new Date();
+    const handedOver = Boolean(settlement?.handedOver);
+    const timestamps = { receivedAt: now.toISOString() };
+    if (handedOver) {
+      timestamps.servedAt = timestamps.receivedAt;
+      timestamps.completedAt = timestamps.receivedAt;
+    }
 
     const inserted = await tx.order.create({
       data: {
         cafeId,
         orderNumber: nextOrderNumber,
+        orderType,
         tableId,
-        tableNumber: table.number,
-        tableSessionId: sessionLink.session.id,
+        tableNumber: table?.number || '',
+        tableSessionId: sessionLink?.session.id || null,
         billingPartyId: bill.billingPartyId || null,
         billingPartyLabel: bill.billingPartyLabel || '',
         participantId: bill.participantId || null,
@@ -774,27 +823,37 @@ async function placeNewOrder({ cafe, table, input, placedBy = null, findSession,
           reference: '',
           rejectReason: '',
         },
-        paymentStatus: 'Pending',
-        status: 'new',
+        paymentStatus: settlement ? 'Paid' : 'Pending',
+        paidAt: settlement ? now : null,
+        status: handedOver ? 'completed' : 'new',
         noteTag: derivedNoteTag,
         noteText: derivedNoteText,
-        waiterId: table.assignedWaiterId || null,
+        waiterId: table?.assignedWaiterId || null,
         receivedAt: now,
-        timestampsByStatus: { receivedAt: now.toISOString() },
+        servedAt: handedOver ? now : null,
+        completedAt: handedOver ? now : null,
+        timestampsByStatus: timestamps,
         trackingTokenHash: tokenHash,
         trackingTokenEncrypted,
         idempotencyKey: input.idempotencyKey,
       },
     });
 
-    const occupied = await tx.table.updateMany({
-      where: { id: tableId, cafeId, retiredAt: null },
-      data: { status: 'Occupied', activeOrderId: inserted.id },
-    });
-    if (occupied.count !== 1) {
-      throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
+    if (settlement) {
+      await recordCounterPayment(tx, { order: inserted, method: settlement.method, user: placedBy });
     }
-    const occupiedTable = await tx.table.findUnique({ where: { id: tableId } });
+
+    let occupiedTable = null;
+    if (table) {
+      const occupied = await tx.table.updateMany({
+        where: { id: tableId, cafeId, retiredAt: null },
+        data: { status: 'Occupied', activeOrderId: inserted.id },
+      });
+      if (occupied.count !== 1) {
+        throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
+      }
+      occupiedTable = await tx.table.findUnique({ where: { id: tableId } });
+    }
 
     if (inserted.billingPartyId) {
       await syncBillingPartyPaymentState(inserted.billingPartyId, tx);

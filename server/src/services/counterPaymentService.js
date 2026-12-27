@@ -41,6 +41,30 @@ export function assertNoUpiClaim(orders) {
   }
 }
 
+/**
+ * Completing an unpaid counter order needs an answer about the money: collected (and how), or
+ * never paid, which needs a reason and does not count as sales. Null when nothing is due.
+ */
+export function resolveCompletionPayment(order, body, reason, { requireMethod = false } = {}) {
+  if (!needsPaymentAtCounter(order)) return null;
+  assertNoUpiClaim([order]);
+  if (body.paymentCollected === true) {
+    const method = parseCounterMethod(body.paymentMethod, { required: requireMethod });
+    return { collected: true, method };
+  }
+  if (body.notCollected === true) {
+    if (reason.length < 3) {
+      throw counterError('Give a reason for closing this order without payment.', 400);
+    }
+    return { collected: false };
+  }
+  throw counterError(
+    `Order #${order.orderNumber} is not paid yet. Confirm the payment, or close it as not collected.`,
+    409,
+    'PAYMENT_NOT_CONFIRMED'
+  );
+}
+
 async function record(tx, { kind, order, method, user, upiPaymentId = null, note = '' }) {
   try {
     return await tx.counterPayment.create({
