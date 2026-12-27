@@ -74,12 +74,28 @@ function getTzOffsetMs(timeZone, utcDate) {
 }
 
 /**
+ * UTC start and end of a calendar day ("YYYY-MM-DD") in the cafe's timezone, or null when the
+ * text is not a real date.
+ */
+export function getDateBoundsInTimezone(rawTimezone, ymd) {
+  const str = String(ymd || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return null;
+  const [year, month, day] = str.split('-').map(Number);
+  const probe = new Date(`${str}T12:00:00.000Z`);
+  if (Number.isNaN(probe.getTime()) || probe.toISOString().slice(0, 10) !== str) return null;
+  return boundsOfLocalDay(resolveIanaTimezone(rawTimezone), year, month, day);
+}
+
+/**
  * Computes exact UTC start and end Date boundaries for "today" in the cafe's timezone.
  */
 export function getDayBoundsInTimezone(rawTimezone, now = new Date()) {
   const timeZone = resolveIanaTimezone(rawTimezone);
   const { year, month, day } = getDatePartsInTz(timeZone, now);
+  return boundsOfLocalDay(timeZone, year, month, day);
+}
 
+function boundsOfLocalDay(timeZone, year, month, day) {
   const targetMidnightUtc = Date.UTC(year, month - 1, day, 0, 0, 0, 0);
   let offsetStart = getTzOffsetMs(timeZone, new Date(targetMidnightUtc));
   let start = new Date(targetMidnightUtc - offsetStart);

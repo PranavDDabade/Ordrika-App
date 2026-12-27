@@ -67,12 +67,6 @@ const ORDERING_PREFERENCE_DEFS = [
     onText: 'On · Guests enter their name before checkout',
     offText: 'Off · Optional guest name',
   },
-  {
-    key: 'kitchenAutoAccept',
-    title: 'Kitchen auto-accept',
-    onText: 'On · Paid/counter orders move straight to accepted',
-    offText: 'Off · Kitchen staff review new orders first',
-  },
 ];
 
 export default function AdminSettingsSection({ realtimeTick = 0 }) {
@@ -103,14 +97,12 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     requireCustomerDetails: false,
     payBeforeCooking: false,
     paymentMethods: 'both',
-    kitchenAutoAccept: false,
-    soundAlerts: true,
-    dailySummary: true,
   });
   const [branding, setBranding] = useState(null);
   const [loyalty, setLoyalty] = useState(null);
   const [notifications, setNotifications] = useState(null);
   const [upi, setUpi] = useState(null);
+  const [onlineCheckout, setOnlineCheckout] = useState(false);
   const [taxRatePercent, setTaxRatePercent] = useState('0.00');
 
   const [isLoading, setIsLoading] = useState(true);
@@ -133,6 +125,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     if (settings.loyalty) setLoyalty(settings.loyalty);
     if (settings.notifications) setNotifications(settings.notifications);
     if (settings.upi) setUpi(settings.upi);
+    setOnlineCheckout(settings.onlineCheckoutAvailable === true);
   }, []);
 
   const loadSettings = useCallback(
@@ -210,9 +203,6 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         requireCustomerDetails: Boolean(preferences.requireCustomerDetails),
         payBeforeCooking: Boolean(preferences.payBeforeCooking),
         paymentMethods: preferences.paymentMethods || 'both',
-        kitchenAutoAccept: Boolean(preferences.kitchenAutoAccept),
-        soundAlerts: Boolean(preferences.soundAlerts),
-        dailySummary: Boolean(preferences.dailySummary),
       });
 
       applySettingsPayload(latestSettings);
@@ -566,10 +556,17 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         <LoyaltyPanel loyalty={loyalty} isOwner={isOwner} onSaved={applySettingsPayload} onError={setActionError} />
       ) : activeTab === 'payments' ? (
         <div className="w-full flex flex-col gap-4">
-        <PaymentOptionsCard preferences={preferences} onChange={handleChangePayment} disabled={isSaving} />
+        <PaymentOptionsCard
+          preferences={preferences}
+          onlineCheckout={onlineCheckout}
+          upiReady={Boolean(upi?.enabled && upi?.vpa)}
+          onChange={handleChangePayment}
+          disabled={isSaving}
+        />
         <UpiSettingsCard
           upi={upi}
           paymentMethods={preferences.paymentMethods}
+          onlineCheckout={onlineCheckout}
           onSaved={applySettingsPayload}
           onError={setActionError}
         />
@@ -612,48 +609,12 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
           <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
             Notifications
           </h2>
-          <button
-            type="button"
-            onClick={() => handleTogglePreference('soundAlerts')}
-            className="bg-background rounded-md p-4 flex items-center justify-between text-left"
-          >
-            <div>
-              <p className="font-sans font-semibold text-[14px] text-text">
-                Kitchen sound alerts
-              </p>
-              <p className="font-sans text-[12px] text-muted">
-                Default preference for chime when new orders arrive
-              </p>
-            </div>
-            <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans text-[12px]">
-              {preferences.soundAlerts ? 'On' : 'Off'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTogglePreference('dailySummary')}
-            className="bg-background rounded-md p-4 flex items-center justify-between text-left"
-          >
-            <div>
-              <p className="font-sans font-semibold text-[14px] text-text">
-                Daily closeout summary
-              </p>
-              <p className="font-sans text-[12px] text-muted">
-                Daily closeout summary preference for {profile.contactEmail || 'cafe owner'}
-              </p>
-            </div>
-            <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans text-[12px]">
-              {preferences.dailySummary ? 'On' : 'Off'}
-            </span>
-          </button>
-          <div className="pt-2 border-t border-border">
-            <GuestMessagesPanel
-              notifications={notifications}
-              isOwner={isOwner}
-              onSaved={applySettingsPayload}
-              onError={setActionError}
-            />
-          </div>
+          <GuestMessagesPanel
+            notifications={notifications}
+            isOwner={isOwner}
+            onSaved={applySettingsPayload}
+            onError={setActionError}
+          />
         </section>
       ) : (
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-3 max-w-[680px]">

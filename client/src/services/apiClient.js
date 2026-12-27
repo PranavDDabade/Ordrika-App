@@ -84,7 +84,14 @@ async function parseResponseBody(response) {
   }
 }
 
+/** Message for the person, with the server's error code when it logged an unexpected error. */
 function extractErrorMessage(data, status) {
+  const message = readErrorMessage(data, status);
+  const reference = data?.error?.reference;
+  return reference ? `${message} (error code ${reference})` : message;
+}
+
+function readErrorMessage(data, status) {
   if (data && typeof data === 'object') {
     if (typeof data.message === 'string' && data.message.trim()) {
       return data.message.trim();

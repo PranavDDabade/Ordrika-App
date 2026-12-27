@@ -4,7 +4,13 @@ import { connectDB, disconnectDB } from './config/db.js';
 import { createApp } from './app.js';
 import { initSocketServer } from './socket/socketServer.js';
 import { startOrderSweeper } from './services/orderLifecycleService.js';
+import { logError } from './utils/logger.js';
 import { startSubscriptionJobs } from './services/subscription/subscriptionJobs.js';
+
+const SHUTDOWN_TIMEOUT_MS = 10_000;
+
+// A promise nobody waited for: write it down and keep taking orders
+process.on('unhandledRejection', (reason) => logError('unhandledRejection', reason));
 
 async function startServer() {
   const env = getEnv();
@@ -30,9 +36,10 @@ async function startServer() {
   const stopSubscriptionJobs = startSubscriptionJobs();
 
   let shuttingDown = false;
-  const shutdown = async (signal) => {
+  const shutdown = async (signal, exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    setTimeout(() => process.exit(exitCode || 1), SHUTDOWN_TIMEOUT_MS).unref();
     stopOrderSweeper();
     stopSubscriptionJobs();
     console.log(`[server] Received ${signal}, closing Socket.IO, HTTP server, and PostgreSQL...`);
@@ -42,7 +49,7 @@ async function startServer() {
         try {
           await disconnectDB();
           console.log('[server] Shutdown complete');
-          process.exit(0);
+          process.exit(exitCode);
         } catch (err) {
           console.error('[server] Error during disconnect:', err.message);
           process.exit(1);
@@ -53,6 +60,11 @@ async function startServer() {
 
   process.on('SIGINT', () => shutdown('SIGINT'));
   process.on('SIGTERM', () => shutdown('SIGTERM'));
+  // After an uncaught error the server's state can't be trusted: stop, and the host restarts it
+  process.on('uncaughtException', (err) => {
+    logError('uncaughtException', err);
+    shutdown('uncaughtException', 1);
+  });
 }
 
 startServer().catch((err) => {

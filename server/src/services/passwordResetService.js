@@ -1,5 +1,7 @@
 import { prisma } from '../config/db.js';
 import { generateRandomToken, hashPassword, hashToken } from '../models/User.js';
+import { disconnectStaffSockets } from '../socket/socketEvents.js';
+import { logError } from '../utils/logger.js';
 import { appUrl, isEmailConfigured, sendEmail } from './emailService.js';
 import { passwordChangedEmail, passwordResetEmail } from './emailTemplates.js';
 
@@ -60,7 +62,7 @@ async function audit({ user, cafe, action, event, ip }) {
       },
     });
   } catch (err) {
-    console.error(`[password-reset] audit failed: ${err?.message || err}`);
+    logError('password-reset audit', err);
   }
 }
 
@@ -192,6 +194,7 @@ export async function resetPassword({ token, password, ip = '' }) {
     },
   });
   if (claimed.count !== 1) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
+  disconnectStaffSockets({ userId: user.id });
 
   const cafe = user.cafeId
     ? await prisma.cafe.findUnique({ where: { id: user.cafeId }, select: { name: true, slug: true } })

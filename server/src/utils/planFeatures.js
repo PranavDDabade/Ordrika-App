@@ -10,11 +10,12 @@ export const FEATURE_CATALOG = Object.freeze([
   { key: 'waiter_dashboard', label: 'Waiter dashboard', levels: ['off', 'on'], defaultLevel: 'on' },
   { key: 'sales_reports', label: 'Sales reports', levels: ['off', 'basic', 'advanced'], defaultLevel: 'basic' },
   { key: 'analytics', label: 'Analytics', levels: ['off', 'basic', 'advanced'], defaultLevel: 'basic' },
-  { key: 'ai_automation', label: 'AI automation', levels: ['off', 'on'], defaultLevel: 'off' },
-  { key: 'ai_insights', label: 'AI insights', levels: ['off', 'basic', 'advanced'], defaultLevel: 'off' },
-  { key: 'multi_branch', label: 'Multi-branch support', levels: ['off', 'on'], defaultLevel: 'off' },
   { key: 'priority_support', label: 'Priority support', levels: ['off', 'on'], defaultLevel: 'off' },
 ]);
+
+/** Sold before but never built. Plans saved with them simply stop listing them. */
+const UNBUILT_FEATURES = new Set(['ai_automation', 'ai_insights', 'multi_branch']);
+const isBuilt = (entitlement) => !UNBUILT_FEATURES.has(entitlement?.key);
 
 export const FEATURE_LEVELS = Object.freeze(['off', 'on', 'basic', 'advanced']);
 
@@ -36,7 +37,7 @@ export function normalizeEntitlements(input) {
   if (!Array.isArray(input)) throw invalid('entitlements must be an array.');
   if (input.length > 60) throw invalid('A plan can have at most 60 features.');
   const seen = new Set();
-  return input.map((raw) => {
+  return input.filter(isBuilt).map((raw) => {
     const key = String(raw?.key || '').trim().toLowerCase();
     if (!/^[a-z0-9_]{2,40}$/.test(key)) {
       throw invalid('Feature keys may use lowercase letters, numbers and underscores (2-40).');
@@ -56,7 +57,7 @@ export function normalizeEntitlements(input) {
 
 /** Full feature list of a plan. Catalog features the plan never mentions use their defaults. */
 export function listEntitlements(plan) {
-  const own = new Map((plan?.entitlements || []).map((e) => [e.key, e]));
+  const own = new Map((plan?.entitlements || []).filter(isBuilt).map((e) => [e.key, e]));
   const known = FEATURE_CATALOG.map((f) => ({
     key: f.key,
     label: f.label,

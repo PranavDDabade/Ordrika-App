@@ -197,6 +197,28 @@ export function AuthProvider({ children }) {
     return validateSessionToken(activeToken);
   }, [validateSessionToken]);
 
+  /**
+   * Asks the server whether this sign-in still counts, without showing a loading screen. Signs out
+   * with the server's reason when it doesn't, and returns false. A failed check changes nothing.
+   */
+  const recheckSession = useCallback(async () => {
+    const activeToken = tokenRef.current;
+    if (!activeToken) return false;
+    try {
+      await authService.getCurrentUser(activeToken);
+      return true;
+    } catch (err) {
+      if (err?.status !== 401 && err?.status !== 403) return true;
+      if (tokenRef.current === activeToken) {
+        clearLocalSession({
+          type: 'auth',
+          message: err.message || 'Your session has expired. Please sign in again.',
+        });
+      }
+      return false;
+    }
+  }, [clearLocalSession]);
+
   const isAuthenticated = Boolean(token && user);
 
   const value = useMemo(
@@ -211,8 +233,9 @@ export function AuthProvider({ children }) {
       register,
       logout,
       refreshUser,
+      recheckSession,
     }),
-    [user, token, isAuthenticated, isLoading, sessionError, clearSessionError, login, register, logout, refreshUser]
+    [user, token, isAuthenticated, isLoading, sessionError, clearSessionError, login, register, logout, refreshUser, recheckSession]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

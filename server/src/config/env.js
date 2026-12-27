@@ -85,6 +85,13 @@ export function validateEnv() {
     throw new Error('Invalid UNPAID_ORDER_TTL_MINUTES. Must be a whole number from 5 to 720.');
   }
 
+  // Guests paying through the Razorpay checkout. Off unless switched on; cash, card at the counter,
+  // the cafe's own UPI ID and CafeFlow subscriptions never depend on it.
+  const guestOnlinePayments = (process.env.GUEST_ONLINE_PAYMENTS || 'off').trim().toLowerCase();
+  if (!['on', 'off'].includes(guestOnlinePayments)) {
+    throw new Error('Invalid GUEST_ONLINE_PAYMENTS. Use "on" or "off".');
+  }
+
   const isPlaceholder = (val) => !val || val.includes('replace_with_your');
   const razorpayConfigured = !isPlaceholder(razorpayKeyId) && !isPlaceholder(razorpayKeySecret);
   const razorpayWebhookConfigured = !isPlaceholder(razorpayWebhookSecret);
@@ -126,6 +133,7 @@ export function validateEnv() {
     razorpayWebhookSecret: isPlaceholder(razorpayWebhookSecret) ? '' : razorpayWebhookSecret,
     razorpayCurrency,
     unpaidOrderTtlMinutes,
+    guestOnlinePayments: guestOnlinePayments === 'on',
     razorpayConfigured,
     razorpayWebhookConfigured,
     twilioAccountSid: twilioConfigured ? twilioAccountSid : '',

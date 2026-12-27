@@ -1,11 +1,18 @@
 /**
  * Lightweight fixed-window in-memory rate limiter middleware.
  * Supports configurable windowMs, max requests, custom keyGenerator, and cleanup.
+ *
+ * With `countWhen(res)`, only requests whose response matches count, e.g. wrong passwords. Each
+ * request is counted when it arrives and taken off again when it turns out not to match, so many
+ * attempts sent at the same moment can't slip past the limit.
+ *
+ * The middleware has a `clear(key)` method that forgets the count of one key.
  */
 export function createRateLimiter({
   windowMs = 60 * 1000,
   max = 60,
   keyGenerator,
+  countWhen,
   message = 'Too many requests. Please wait a moment and try again.',
 } = {}) {
   const hits = new Map();
@@ -22,7 +29,7 @@ export function createRateLimiter({
     cleanupTimer.unref();
   }
 
-  return function rateLimitMiddleware(req, res, next) {
+  function rateLimitMiddleware(req, res, next) {
     const now = Date.now();
     const rawKey =
       typeof keyGenerator === 'function'
@@ -56,6 +63,16 @@ export function createRateLimiter({
       });
     }
 
+    if (typeof countWhen === 'function') {
+      const counted = entry;
+      res.once('finish', () => {
+        if (!countWhen(res)) counted.count = Math.max(0, counted.count - 1);
+      });
+    }
+
     return next();
-  };
+  }
+
+  rateLimitMiddleware.clear = (key) => hits.delete(key);
+  return rateLimitMiddleware;
 }

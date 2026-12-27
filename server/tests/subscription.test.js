@@ -243,9 +243,14 @@ test('default plans have the requested prices and are created only once', async 
   );
   const level = (slug, key) => plans[slug].entitlements.find((e) => e.key === key).level;
   assert.equal(level('starter', 'sales_reports'), 'basic');
-  assert.equal(level('starter', 'ai_automation'), 'off');
-  assert.equal(level('professional', 'ai_insights'), 'basic');
-  assert.equal(level('enterprise', 'multi_branch'), 'on');
+  assert.equal(level('starter', 'priority_support'), 'off');
+  assert.equal(level('professional', 'priority_support'), 'on');
+  assert.equal(level('enterprise', 'analytics'), 'advanced');
+  // Features CafeFlow does not have are not sold
+  for (const plan of Object.values(plans)) {
+    assert.ok(!plan.entitlements.some((e) => /^ai_|multi_branch/.test(e.key)));
+    assert.doesNotMatch(plan.description, /AI|branch/);
+  }
   assert.equal(await ensureDefaultPlans(), false);
 });
 

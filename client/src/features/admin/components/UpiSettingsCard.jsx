@@ -11,7 +11,7 @@ const VPA_PATTERN = /^[a-z0-9][a-z0-9._-]{1,255}@[a-z][a-z0-9.-]{1,63}$/i;
  * The cafe's own UPI ID. Guests pay it directly (no gateway, no fee) and staff confirm each
  * payment from the "UPI payments to check" list.
  */
-export default function UpiSettingsCard({ upi, paymentMethods, onSaved, onError }) {
+export default function UpiSettingsCard({ upi, paymentMethods, onlineCheckout, onSaved, onError }) {
   const [draft, setDraft] = useState({ enabled: false, vpa: '', payeeName: '' });
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState(0);
@@ -209,10 +209,10 @@ export default function UpiSettingsCard({ upi, paymentMethods, onSaved, onError 
           Use a business UPI ID (PhonePe Business, Paytm for Business, Google Pay for Business) for one-tap payments, and
           upload your QR above. Guests can always pay by scanning it or by typing your UPI ID.
         </li>
-        <li>When this is on, guests pay online by UPI instead of the card checkout.</li>
+        {onlineCheckout && <li>When this is on, guests pay online by UPI instead of the card checkout.</li>}
         <li>UPI orders go to the kitchen straight away, like counter orders. Guests tap “I’ve paid” and may add the 12-digit UPI reference; staff match each payment by reference, or by amount, time and the table/order note.</li>
         {paymentMethods === 'counter' && (
-          <li className="text-text font-semibold">“Counter only” is selected above, so guests will not see UPI until you allow online payment.</li>
+          <li className="text-text font-semibold">“Counter only” is selected above, so guests will not see UPI until you choose an option with {onlineCheckout ? 'online payment' : 'UPI'}.</li>
         )}
       </ul>
 

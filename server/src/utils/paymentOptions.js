@@ -1,3 +1,5 @@
+import { getEnv } from '../config/env.js';
+
 /** How guests may pay, as the owner set it in Settings. */
 export const PAYMENT_METHOD_OPTIONS = ['both', 'counter', 'online'];
 
@@ -15,18 +17,27 @@ export function getUpiDetails(cafe) {
   };
 }
 
+/** Whether guests may use the Razorpay checkout at all (GUEST_ONLINE_PAYMENTS). */
+export function isGuestOnlinePaymentOn() {
+  return getEnv().guestOnlinePayments;
+}
+
 export function getPaymentOptions(cafe) {
-  const methods = PAYMENT_METHOD_OPTIONS.includes(cafe?.preferences?.paymentMethods)
+  const chosen = PAYMENT_METHOD_OPTIONS.includes(cafe?.preferences?.paymentMethods)
     ? cafe.preferences.paymentMethods
     : 'both';
+  // Direct UPI counts as paying online
+  const upi = chosen !== 'counter' ? getUpiDetails(cafe) : null;
+  // With the Razorpay checkout off and no UPI ID there is no online way to pay. Guests must still
+  // be able to order, so the cafe takes payment at the counter whatever it chose.
+  const methods = upi || isGuestOnlinePaymentOn() ? chosen : 'counter';
   return {
     // 'advance': pay while ordering, before the kitchen cooks. 'end': one bill after the meal.
     timing: cafe?.preferences?.payBeforeCooking === true ? 'advance' : 'end',
     methods,
     counterAllowed: methods !== 'online',
     onlineAllowed: methods !== 'counter',
-    // Direct UPI counts as paying online
-    upi: methods !== 'counter' ? getUpiDetails(cafe) : null,
+    upi,
   };
 }
 

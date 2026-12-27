@@ -1,4 +1,5 @@
 // Multi-Group Table Sessions with Independent Billing end-to-end test suite.
+import './onlinePaymentsOn.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';

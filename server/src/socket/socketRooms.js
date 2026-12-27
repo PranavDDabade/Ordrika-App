@@ -23,6 +23,16 @@ export function getSubscriptionRoom(cafeId) {
   return `cafe:${String(cafeId)}:subscription`;
 }
 
+/** Every open screen of one staff member, used to sign them out everywhere. */
+export function getStaffUserRoom(userId) {
+  return `staff:user:${String(userId)}`;
+}
+
+/** The screens of one sign-in. */
+export function getStaffSessionRoom(sessionId) {
+  return `staff:session:${String(sessionId)}`;
+}
+
 export function getCustomerMenuRoom(cafeId) {
   return `cafe:${String(cafeId)}:menu`;
 }

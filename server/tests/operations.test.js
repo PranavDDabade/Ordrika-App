@@ -1,5 +1,6 @@
 // Covers floor operations: waiters see only their tables, payment options chosen by the owner,
 // and paying the whole table bill online.
+import './onlinePaymentsOn.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';

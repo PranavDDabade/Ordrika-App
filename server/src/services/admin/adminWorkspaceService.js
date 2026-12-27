@@ -1,6 +1,10 @@
 import { prisma } from '../../config/db.js';
 import { generateRandomToken } from '../../models/User.js';
-import { PAYMENT_METHOD_OPTIONS, UPI_VPA_PATTERN } from '../../utils/paymentOptions.js';
+import {
+  isGuestOnlinePaymentOn,
+  PAYMENT_METHOD_OPTIONS,
+  UPI_VPA_PATTERN,
+} from '../../utils/paymentOptions.js';
 import { formatBranding } from '../brandingService.js';
 import { getLoyaltyConfig } from '../loyaltyService.js';
 import { isMessagingConfigured } from '../notificationService.js';
@@ -13,7 +17,7 @@ import {
   toObjectId,
 } from './adminHelpers.js';
 import { computeEligibleRevenueForMatch } from './adminOperationsService.js';
-import { emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
+import { disconnectStaffSockets, emitCafeSettingsUpdated } from '../../socket/socketEvents.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
 import { deliverInviteEmail } from '../inviteEmailService.js';
 import { buildOverviewExcelBuffer, formatOverviewCsv } from './reportExportService.js';
@@ -241,6 +245,8 @@ export async function updateAdminStaffMember({ cafeId, workspaceName, actor, use
   }
 
   const updated = await prisma.user.update({ where: { id: target.id }, data });
+  // The old role's screen must stop getting live orders
+  if (updated.role !== target.role) disconnectStaffSockets({ userId: updated.id });
 
   await recordAdminAudit({
     cafeId: cafeUuid,
@@ -287,6 +293,7 @@ export async function updateAdminStaffStatus({
         : {}),
     },
   });
+  if (status === 'Suspended') disconnectStaffSockets({ userId: updated.id });
 
   await recordAdminAudit({
     cafeId: cafeUuid,
@@ -576,6 +583,8 @@ function formatCafeSettings(cafe) {
     },
     businessHours: cafe.businessHours || { weekday: '', weekend: '' },
     preferences: cafe.preferences || {},
+    // Whether guests can use the Razorpay checkout; a server setting, not the cafe's
+    onlineCheckoutAvailable: isGuestOnlinePaymentOn(),
     upi: {
       enabled: Boolean(cafe.upi?.enabled),
       vpa: cafe.upi?.vpa || '',

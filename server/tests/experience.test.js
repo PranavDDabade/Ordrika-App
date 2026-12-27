@@ -1,5 +1,6 @@
 // Covers the customer-experience fixes: several orders per table, payment recovery, refunds,
 // cancelling, expiry, waiter actions, allergies, opening hours, wait times and feedback.
+import './onlinePaymentsOn.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';

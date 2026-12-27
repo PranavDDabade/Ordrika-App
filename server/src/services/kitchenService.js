@@ -12,7 +12,9 @@ import {
   emitTableStatusUpdated,
 } from '../socket/socketEvents.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
+import { getCafeBasics } from '../utils/cafeBasics.js';
 import { formatRejection } from '../utils/formatRejection.js';
+import { getDateBoundsInTimezone, getDayBoundsInTimezone } from '../utils/timezone.js';
 import { markCounterRefundDue } from './counterPaymentService.js';
 import { refundCancelledOrder } from './refundService.js';
 import { lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
@@ -43,7 +45,8 @@ function parseOrderNumber(rawOrderNumber) {
   return num;
 }
 
-function parseDateFilter(rawDate) {
+/** One calendar day as the cafe sees it, not a UTC day. */
+async function parseDateFilter(cafeId, rawDate) {
   if (rawDate === undefined || rawDate === null || String(rawDate).trim() === '') {
     return null;
   }
@@ -51,12 +54,10 @@ function parseDateFilter(rawDate) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) {
     throw createKitchenError('Invalid date format. Expected YYYY-MM-DD.', 400);
   }
-  const start = new Date(`${str}T00:00:00.000Z`);
-  if (Number.isNaN(start.getTime()) || start.toISOString().slice(0, 10) !== str) {
-    throw createKitchenError('Invalid calendar date.', 400);
-  }
-  const end = new Date(`${str}T23:59:59.999Z`);
-  return { gte: start, lte: end };
+  const cafe = await getCafeBasics(cafeId);
+  const bounds = getDateBoundsInTimezone(cafe?.timezone, str);
+  if (!bounds) throw createKitchenError('Invalid calendar date.', 400);
+  return { gte: bounds.start, lte: bounds.end };
 }
 
 function parsePagination(query = {}, defaultLimit = 50) {
@@ -119,7 +120,7 @@ export function formatKitchenOrder(order) {
 
 export async function listActiveKitchenOrders({ cafeId, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 50);
-  const dateRange = parseDateFilter(query.date);
+  const dateRange = await parseDateFilter(cafeId, query.date);
 
   let statusFilter = { in: KITCHEN_ACTIVE_STATUSES };
   if (query.status !== undefined && String(query.status).trim() !== '') {
@@ -163,7 +164,7 @@ export async function listActiveKitchenOrders({ cafeId, query = {} }) {
 
 export async function listKitchenOrderHistory({ cafeId, query = {} }) {
   const { page, limit, skip } = parsePagination(query, 20);
-  const dateRange = parseDateFilter(query.date);
+  const dateRange = await parseDateFilter(cafeId, query.date);
 
   let statusFilter = { in: KITCHEN_HISTORY_STATUSES };
   if (query.status !== undefined && String(query.status).trim() !== '') {
@@ -320,10 +321,8 @@ export async function updateKitchenOrderStatus({
 
 export async function getKitchenStats({ cafeId }) {
   const cid = String(cafeId);
-  const startOfToday = new Date();
-  startOfToday.setUTCHours(0, 0, 0, 0);
-  const endOfToday = new Date();
-  endOfToday.setUTCHours(23, 59, 59, 999);
+  const cafe = await getCafeBasics(cid);
+  const { start: startOfToday, end: endOfToday } = getDayBoundsInTimezone(cafe?.timezone);
 
   const completedBase = { cafeId: cid, status: 'completed', ...KITCHEN_VISIBLE_PAYMENT_FILTER };
   const [activeRows, completedWithTime, completedWithoutTime] = await Promise.all([

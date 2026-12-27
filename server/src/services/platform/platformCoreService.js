@@ -9,7 +9,7 @@ import {
   recordPlatformAudit,
   toObjectId,
 } from './platformHelpers.js';
-import { emitPlatformCafeStatusUpdated } from '../../socket/socketEvents.js';
+import { disconnectStaffSockets, emitPlatformCafeStatusUpdated } from '../../socket/socketEvents.js';
 
 const ALLOWED_CAFE_TRANSITIONS = Object.freeze({
   Active: ['Suspended'],
@@ -386,6 +386,7 @@ export async function updatePlatformCafeStatus({ cafeId, actor, body = {} }) {
     );
   });
 
+  if (nextStatus === 'Suspended') disconnectStaffSockets({ cafeId: updatedCafe.id });
   emitPlatformCafeStatusUpdated({ cafe: updatedCafe });
 
   return getPlatformCafeDetails({ cafeId: updatedCafe.id });
@@ -591,6 +592,7 @@ export async function updatePlatformUserStatus({ actor, userId, body = {} }) {
     },
     include: { cafe: { select: { id: true, name: true, slug: true } } },
   });
+  if (status === 'Suspended') disconnectStaffSockets({ userId: updated.id });
 
   await recordPlatformAudit({
     user: actor,

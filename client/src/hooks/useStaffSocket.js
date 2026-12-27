@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext.jsx';
 import { connectStaffSocket } from '../services/socketClient.js';
 
+const REFUSED_RETRY_MS = 5000;
+
 /**
  * Shared staff Socket.IO lifecycle hook for Kitchen and Waiter (and future Admin/Platform).
  * Connects only after staff auth is validated, passes JWT strictly in handshake auth,
  * coalesces rapid event bursts, cleans up listeners cleanly, and resyncs on reconnect.
+ * When the server ends the connection (suspended, new role, signed out elsewhere) it signs out.
  */
 export function useStaffSocket({
   events = [],
@@ -13,7 +16,7 @@ export function useStaffSocket({
   onEvent,
   onReconnect,
 }) {
-  const { token, isAuthenticated, user } = useAuth();
+  const { token, isAuthenticated, user, recheckSession } = useAuth();
   const [connectionState, setConnectionState] = useState('disconnected'); // 'connected' | 'connecting' | 'disconnected' | 'error'
   const [socketError, setSocketError] = useState('');
 
@@ -40,6 +43,16 @@ export function useStaffSocket({
 
     let burstTimer = null;
     let pendingEvents = [];
+    let retryTimer = null;
+    let stopped = false;
+
+    // The server closed or refused the connection, so Socket.IO will not try again by itself
+    const handleRefused = async () => {
+      const stillSignedIn = await recheckSession();
+      if (stopped || !stillSignedIn) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => socket.connect(), REFUSED_RETRY_MS);
+    };
 
     const flushEvents = () => {
       const batch = pendingEvents;
@@ -61,11 +74,13 @@ export function useStaffSocket({
 
     const handleDisconnect = () => {
       setConnectionState('disconnected');
+      if (!socket.active) handleRefused();
     };
 
     const handleConnectError = (err) => {
       setConnectionState('error');
       setSocketError(err?.message || 'Realtime connection unavailable');
+      if (!socket.active) handleRefused();
     };
 
     socket.on('connect', handleConnect);
@@ -85,6 +100,8 @@ export function useStaffSocket({
     }
 
     return () => {
+      stopped = true;
+      window.clearTimeout(retryTimer);
       if (burstTimer) {
         window.clearTimeout(burstTimer);
       }

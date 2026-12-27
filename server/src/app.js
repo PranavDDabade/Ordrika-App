@@ -2,8 +2,8 @@ import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
-import { isDbConnected, prisma } from './config/db.js';
-import authRoutes from './routes/authRoutes.js';
+import { prisma } from './config/db.js';
+import { createAuthRoutes } from './routes/authRoutes.js';
 import { createPublicRoutes } from './routes/publicRoutes.js';
 import { createRazorpayWebhookRoutes } from './routes/razorpayWebhookRoutes.js';
 import kitchenRoutes from './routes/kitchenRoutes.js';
@@ -11,7 +11,28 @@ import waiterRoutes from './routes/waiterRoutes.js';
 import adminRoutes from './routes/adminRoutes.js';
 import platformRoutes from './routes/platformRoutes.js';
 import { createSubscriptionRoutes } from './routes/subscriptionRoutes.js';
+import { createErrorReference, logError } from './utils/logger.js';
 import { serveAsset } from './controllers/publicController.js';
+
+const HEALTH_DB_TIMEOUT_MS = 3000;
+
+/** True when the database answers a trivial query in time. */
+async function isDatabaseAnswering() {
+  let timer;
+  try {
+    await Promise.race([
+      prisma.$queryRaw`SELECT 1`,
+      new Promise((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), HEALTH_DB_TIMEOUT_MS);
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function createApp({
   corsOrigins = [],
@@ -53,24 +74,19 @@ export function createApp({
 
   app.use(express.json({ limit: '1mb' }));
 
+  // The host reads the status code: without the database no order can be taken, so that is a 503
   app.get('/api/health', async (_req, res) => {
-    let dbState = isDbConnected() ? 'connected' : 'disconnected';
-    try {
-      await prisma.$queryRaw`SELECT 1`;
-      dbState = 'connected';
-    } catch {
-      dbState = 'disconnected';
-    }
-    res.status(200).json({
-      ok: true,
+    const ok = await isDatabaseAnswering();
+    res.status(ok ? 200 : 503).json({
+      ok,
       service: 'cafeflow-server',
-      dbState,
+      dbState: ok ? 'connected' : 'disconnected',
       timestamp: new Date().toISOString(),
     });
   });
 
   app.get('/api/assets/:assetId', serveAsset);
-  app.use('/api/auth', authRoutes);
+  app.use('/api/auth', createAuthRoutes(rateLimitOverrides.auth));
   app.use('/api/kitchen', kitchenRoutes);
   app.use('/api/waiter', waiterRoutes);
   app.use('/api/admin', adminRoutes);
@@ -91,12 +107,14 @@ export function createApp({
     next(error);
   });
 
-  app.use((err, _req, res, _next) => {
+  app.use((err, req, res, _next) => {
     const statusCode = err.statusCode || (err.name === 'ValidationError' ? 400 : 500);
     const message =
       statusCode === 500 && nodeEnv === 'production'
         ? 'Internal server error'
         : err.message || 'Unexpected error';
+    const reference = statusCode >= 500 ? createErrorReference() : undefined;
+    if (reference) logError('request', err, { reference, req, statusCode });
     const payload = {
       ok: false,
       message,
@@ -106,6 +124,8 @@ export function createApp({
         // Machine-readable reason, e.g. SUBSCRIPTION_REQUIRED (Mongo/Node error codes stay private)
         ...(err.statusCode && typeof err.code === 'string' ? { code: err.code } : {}),
         ...(err.statusCode && err.details ? { details: err.details } : {}),
+        // Also in the server log, to find this exact error again
+        ...(reference ? { reference } : {}),
       },
     };
     if (nodeEnv !== 'production' && err.stack) {

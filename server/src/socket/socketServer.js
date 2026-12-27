@@ -6,6 +6,8 @@ import {
   getCustomerMenuRoom,
   getOrderRoom,
   getParticipantRoom,
+  getStaffSessionRoom,
+  getStaffUserRoom,
   getSubscriptionRoom,
   getTableRoom,
   getTableSessionRoom,
@@ -86,6 +88,7 @@ export function initSocketServer(httpServer, { corsOrigins = [] } = {}) {
 
     // Join strictly server-determined rooms on connection
     if (principal.kind === 'staff') {
+      socket.join([getStaffUserRoom(principal.userId), getStaffSessionRoom(principal.sessionId)]);
       if (principal.cafeId) socket.join(getSubscriptionRoom(principal.cafeId));
       if (principal.hasAccess) {
         for (const room of getAuthorizedStaffRooms(principal)) {

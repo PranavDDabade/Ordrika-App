@@ -36,6 +36,9 @@ services:
         sync: false
       - key: RAZORPAY_CURRENCY
         value: INR
+      # Guests paying through the Razorpay checkout; "off" leaves cash, card and the cafe's own UPI
+      - key: GUEST_ONLINE_PAYMENTS
+        value: "off"
       - key: PUBLIC_APP_URL
         sync: false
       - key: TWILIO_ACCOUNT_SID

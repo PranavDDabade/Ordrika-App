@@ -8,6 +8,8 @@ import {
   getKitchenRoom,
   getOrderRoom,
   getParticipantRoom,
+  getStaffSessionRoom,
+  getStaffUserRoom,
   getSubscriptionRoom,
   getTableSessionRoom,
   getTableRoom,
@@ -44,6 +46,24 @@ function safeEmitToRoom(room, eventName, payload) {
   } catch (err) {
     // Never fail a committed DB/REST operation due to socket delivery failure
     console.error(`[socket] Delivery error for ${eventName} -> ${room}:`, err.message);
+  }
+}
+
+/**
+ * Closes the live connection of staff whose sign-in just ended: one sign-in, one person, or a
+ * whole cafe (every staff screen joins the cafe's subscription room). Call after the change is
+ * saved, so the screen's next check is refused.
+ */
+export function disconnectStaffSockets({ sessionId, userId, cafeId }) {
+  try {
+    const room = sessionId
+      ? getStaffSessionRoom(sessionId)
+      : userId
+        ? getStaffUserRoom(userId)
+        : getSubscriptionRoom(cafeId);
+    ioInstance?.in(room).disconnectSockets();
+  } catch (err) {
+    console.error('[socket] Could not disconnect staff:', err.message);
   }
 }
 

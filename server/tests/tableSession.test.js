@@ -2,6 +2,7 @@
 // table session with their own credential, orders, tracks and pays on their own, and staff see
 // the table's orders together and close the session safely.
 // Runs against the seeded demo cafe (npm run seed first) on tables created for this run.
+import './onlinePaymentsOn.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';

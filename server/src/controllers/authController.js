@@ -16,6 +16,8 @@ import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
 import { formatBranding } from '../services/brandingService.js';
 import { createSignupSubscription } from '../services/subscription/subscriptionAccessService.js';
+import { disconnectStaffSockets } from '../socket/socketEvents.js';
+import { logError } from '../utils/logger.js';
 import { appUrl, sendEmail } from '../services/emailService.js';
 import { welcomeEmail } from '../services/emailTemplates.js';
 import {
@@ -238,6 +240,7 @@ export async function logout(req, res, next) {
           tokenVersion: { increment: 1 },
         },
       });
+      disconnectStaffSockets({ userId: req.auth.userId });
     } else {
       const existing = await prisma.user.findUnique({
         where: { id: req.auth.userId },
@@ -248,6 +251,7 @@ export async function logout(req, res, next) {
         where: { id: req.auth.userId },
         data: { activeSessions: nextSessions },
       });
+      disconnectStaffSockets({ sessionId: req.auth.sessionId });
     }
 
     return res.status(200).json({
@@ -513,7 +517,7 @@ export async function forgotPassword(req, res, next) {
     res.status(200).json({ ok: true, message: FORGOT_PASSWORD_MESSAGE });
 
     requestPasswordReset({ email, ip: req.ip }).catch((err) => {
-      console.error(`[password-reset] request failed: ${err?.message || err}`);
+      logError('password-reset', err);
     });
     return undefined;
   } catch (err) {
@@ -539,6 +543,7 @@ export async function resetPasswordHandler(req, res, next) {
       password: req.body?.password,
       ip: req.ip,
     });
+    res.locals.onPasswordReset?.(result.email);
     return res.status(200).json({
       ok: true,
       message: 'Your password has been changed. Sign in with your new password.',

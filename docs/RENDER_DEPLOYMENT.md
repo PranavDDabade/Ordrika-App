@@ -34,7 +34,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
    | `RAZORPAY_KEY_SECRET` | Your Razorpay key secret (or `replace_with_your_razorpay_key_secret` if testing counter-only) |
    | `RAZORPAY_WEBHOOK_SECRET` | Your Razorpay webhook secret (or `replace_with_your_razorpay_webhook_secret` if testing counter-only) |
 
-   *(Note: `JWT_SECRET`, `NODE_ENV`, `JWT_EXPIRES_IN`, `RAZORPAY_CURRENCY`, and `VITE_API_HOST` are configured automatically by `render.yaml`.)*
+   *(Note: `JWT_SECRET`, `NODE_ENV`, `JWT_EXPIRES_IN`, `RAZORPAY_CURRENCY`, `GUEST_ONLINE_PAYMENTS` (`off`), and `VITE_API_HOST` are configured automatically by `render.yaml`.)*
 
 5. Click **Apply** and wait for both `cafeflow-server` and `cafeflow-client` to finish deploying.
 
@@ -71,7 +71,7 @@ Make sure `render.yaml` and your latest edits are committed and pushed to `main`
 ## Required External Settings & Verification
 
 1. **PostgreSQL Network & SSL:** If using an external managed PostgreSQL database (Neon, Supabase, RDS, Render Postgres), ensure network access allows Render connections and include `?sslmode=require` if required by the provider.
-2. **Razorpay Webhook (if using online payments):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`. Cafe subscriptions use this webhook too: tick `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid` and `refund.processed` ([details](SUBSCRIPTIONS.md#razorpay-setup)).
+2. **Razorpay Webhook (for subscriptions, and for guests if `GUEST_ONLINE_PAYMENTS=on`):** Point your Razorpay webhook URL to `https://<your-backend>.onrender.com/api/webhooks/razorpay` using the same `RAZORPAY_WEBHOOK_SECRET`. Cafe subscriptions use this webhook too: tick `payment.authorized`, `payment.captured`, `payment.failed`, `order.paid` and `refund.processed` ([details](SUBSCRIPTIONS.md#razorpay-setup)).
 3. **Verify Backend:** Open `https://<your-backend>.onrender.com/api/health` and confirm `"ok": true` and `"dbState": "connected"`.
 4. **Emails (password reset, staff invites):** add `RESEND_API_KEY` and `EMAIL_FROM` to `cafeflow-server`, and set `PUBLIC_APP_URL` to the frontend URL so links in emails open the right site. Step by step: [EMAIL.md](EMAIL.md).
 5. **Verify Mobile Table QR:** Log into `https://<your-frontend>.onrender.com/admin/qr-codes`, generate/regenerate a table QR, and scan it with your phone camera (no localhost or Wi-Fi IP needed).

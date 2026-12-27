@@ -51,6 +51,7 @@ npm --prefix server run prisma:deploy
    - `JWT_SECRET=` (minimum 32 characters)
    - `JWT_EXPIRES_IN=7d`
    - `TOKEN_ENCRYPTION_KEY=` (exact 64-character hex string)
+   - `GUEST_ONLINE_PAYMENTS=off` (default) or `on` to let guests pay through the Razorpay checkout. Off leaves cash, card at the counter and the cafe's own UPI ID
    - `RAZORPAY_KEY_ID=` / `RAZORPAY_KEY_SECRET=` / `RAZORPAY_WEBHOOK_SECRET=` / `RAZORPAY_CURRENCY=INR`
    - `UNPAID_ORDER_TTL_MINUTES=20` (optional, 5-720: unpaid online orders are cancelled after this many minutes)
    - `PUBLIC_APP_URL=` (optional) the guest app address used in message links; defaults to the first `CORS_ORIGIN`
@@ -97,7 +98,9 @@ npm run dev
 
 *(Or run them in 2 separate terminals with `npm --prefix server run dev` and `npm --prefix client run dev`.)*
 
-Verify backend health: open `http://localhost:5000/api/health` (should show `"dbState":"connected"`).
+Verify backend health: open `http://localhost:5000/api/health` (should show `"dbState":"connected"`; it answers with status 503 when the database is down).
+
+When a screen shows "error code 1A2B3C4D", search the server log for that code to see what went wrong.
 
 ---
 
@@ -170,6 +173,15 @@ Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
 
 ## 8. Running Automated Tests
 
+### Everything
+GitHub runs these on every push (`.github/workflows/tests.yml`). The server command makes temporary databases named `cafeflow_ci_…` on a PostgreSQL server on this computer, runs every suite, and removes them again; your own databases are not touched.
+
+```powershell
+$env:TEST_DATABASE_URL = "postgresql://cafeflow:cafeflow@localhost:5432/postgres"
+npm --prefix server test
+npm test
+```
+
 ### Phase 11.1 Foundation Guard & Config Tests (Non-Mutating)
 ```powershell
 node --test tests/phase11-1-foundation.test.mjs
@@ -196,6 +208,7 @@ npm --prefix server run test:features   # uploads, themes, coupons, stock, kitch
 npm --prefix server run test:operations # waiter table scoping, payment options, online table bill
 npm --prefix server run test:subscription # trials, plans, payments, access after expiry
 npm --prefix server run test:performance # fewer database round trips, index use, gzip
+npm --prefix server run test:safety      # wrong passwords, signing staff out, error log, health check, cafe's day
 npm --prefix server run test:upi         # direct UPI: settings, guest claims, staff confirm/reject, waiter scope
 ```
 

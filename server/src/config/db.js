@@ -5,22 +5,18 @@ const globalForPrisma = globalThis;
 export const prisma =
   globalForPrisma.__cafeflowPrisma ||
   new PrismaClient({
+    // Prisma's own error log prints the values of a failed query (emails, password hashes), so it
+    // stays off in production: failed requests are logged by utils/logger.js without them.
     log:
       process.env.NODE_ENV === 'development'
         ? ['warn', 'error']
         : process.env.NODE_ENV === 'test'
           ? [{ emit: 'event', level: 'query' }, 'error']
-          : ['error'],
+          : [],
   });
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.__cafeflowPrisma = prisma;
-}
-
-let connected = false;
-
-export function isDbConnected() {
-  return connected;
 }
 
 export async function connectDB(databaseUrl) {
@@ -29,13 +25,11 @@ export async function connectDB(databaseUrl) {
   }
   await prisma.$connect();
   await prisma.$queryRaw`SELECT 1`;
-  connected = true;
   console.log('[db] PostgreSQL connected');
   return prisma;
 }
 
 export async function disconnectDB() {
-  connected = false;
   await prisma.$disconnect();
 }
 
