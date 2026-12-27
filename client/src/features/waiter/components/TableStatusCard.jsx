@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { Link } from 'react-router-dom';
 import { Users } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
 import PaymentMethodButtons from '../../../components/staff/PaymentMethodButtons.jsx';
@@ -143,7 +144,10 @@ export default function TableStatusCard({
           {openOrders.map((order) => (
             <li key={order.orderNumber}>
               <span className="text-text font-semibold">#{order.orderNumber}</span>
-              {order.participantLabel ? <span className="text-text"> {order.participantLabel}</span> : null} ·{' '}
+              {order.participantLabel || order.source === 'staff' ? (
+                <span className="text-text"> {order.participantLabel || `by ${order.placedByName}`}</span>
+              ) : null}{' '}
+              ·{' '}
               {order.status} ·{' '}
               {describePayment(order)}
               {order.noteTag === 'ALLERGY' && (
@@ -154,6 +158,20 @@ export default function TableStatusCard({
             </li>
           ))}
         </ul>
+      )}
+
+      {session?.status === 'closing' ? (
+        <span className="w-full rounded-md border border-border px-3 py-2 text-center font-sans font-semibold text-[12px] leading-[18px] text-muted">
+          New orders paused
+        </span>
+      ) : (
+        <Link
+          to={`/waiter/tables/${table.id}/order`}
+          aria-label={`Take an order at table ${table.number}`}
+          className="w-full border border-primary text-primary text-center rounded-md px-3 py-2 font-sans font-semibold text-[12px] leading-[18px] hover:bg-secondary/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          Take order
+        </Link>
       )}
 
       {session && (

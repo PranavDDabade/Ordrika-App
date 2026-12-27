@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useMatch } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
+import { useAuth } from '../../../context/AuthContext';
+import { useRejectedOrderAlerts } from '../hooks/useRejectedOrderAlerts.js';
 import WaiterBottomNav from '../components/WaiterBottomNav';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as waiterService from '../../../services/waiterService.js';
@@ -13,6 +15,7 @@ const WAITER_SOCKET_EVENTS = [
   'waiter:assistance_acknowledged',
   'waiter:assistance_resolved',
   'order:waiter_notified',
+  'order:status_updated',
   'order:completed',
   'order:cancelled',
   'table:status_updated',
@@ -22,8 +25,13 @@ const WAITER_SOCKET_EVENTS = [
   'upi:claimed',
   'upi:decided',
 ];
+const MENU_SOCKET_EVENTS = ['menu:updated', 'categories:updated'];
+const ALL_SOCKET_EVENTS = [...WAITER_SOCKET_EVENTS, ...MENU_SOCKET_EVENTS];
 
 export default function WaiterLayout() {
+  const { user } = useAuth();
+  // The order screen has its own bottom bar
+  const isTakingOrder = Boolean(useMatch('/waiter/tables/:tableId/order'));
   const [tables, setTables] = useState([]);
   const [readyOrders, setReadyOrders] = useState([]);
   const [assistanceRequests, setAssistanceRequests] = useState([]);
@@ -47,6 +55,8 @@ export default function WaiterLayout() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   // Bumped on every realtime event so panels with their own data (UPI checks) reload
   const [realtimeTick, setRealtimeTick] = useState(0);
+  // Bumped when the menu changed, for the order screen
+  const [menuTick, setMenuTick] = useState(0);
   const knownAlertsRef = useRef(null);
 
   const loadWaiterWorkspace = useCallback(async ({ silent = false } = {}) => {
@@ -94,14 +104,27 @@ export default function WaiterLayout() {
     }
   }, [assistanceRequests, readyOrders, isLoading, soundEnabled]);
 
+  const { alerts: rejectedOrders, dismissAlert, watchOrder } = useRejectedOrderAlerts({
+    userId: String(user?.id || user?._id || ''),
+    tables,
+    onAlert: () => {
+      if (!soundEnabled) return;
+      playNotificationSound();
+      navigator.vibrate?.([200, 100, 200]);
+    },
+  });
+
   const { connectionState } = useStaffSocket({
-    events: WAITER_SOCKET_EVENTS,
+    events: ALL_SOCKET_EVENTS,
     onEvent: (batch) => {
+      if (batch.some((e) => MENU_SOCKET_EVENTS.includes(e.event))) setMenuTick((t) => t + 1);
+      if (batch.every((e) => MENU_SOCKET_EVENTS.includes(e.event))) return;
       if (soundEnabled && batch?.some?.((e) => e.event === 'upi:claimed')) playNotificationSound();
       setRealtimeTick((t) => t + 1);
       loadWaiterWorkspace({ silent: true });
     },
     onReconnect: () => {
+      setMenuTick((t) => t + 1);
       setRealtimeTick((t) => t + 1);
       loadWaiterWorkspace({ silent: true });
     },
@@ -213,6 +236,32 @@ export default function WaiterLayout() {
           </div>
         )}
 
+        {rejectedOrders.map((order) => (
+          <div
+            key={order.orderNumber}
+            role="alert"
+            className="sticky top-0 z-30 w-full bg-danger text-surface px-5 py-3 flex items-start justify-between gap-3"
+          >
+            <div className="min-w-0 font-sans text-[13px] leading-[19px]">
+              <p className="font-semibold text-[14px]">
+                Kitchen rejected order #{order.orderNumber} · Table {order.table}
+              </p>
+              <p className="break-words">
+                {[order.reason, order.placedByName && `Taken by ${order.placedByName}`, 'Please tell the guests.']
+                  .filter(Boolean)
+                  .join(' · ')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => dismissAlert(order.orderNumber)}
+              className="shrink-0 rounded-md bg-surface/15 px-3 py-2 font-sans font-semibold text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-surface"
+            >
+              OK
+            </button>
+          </div>
+        ))}
+
         <Outlet
           context={{
             tables,
@@ -237,10 +286,15 @@ export default function WaiterLayout() {
             },
             serveOrder,
             realtimeTick,
+            menuTick,
+            watchOrder,
+            rejectedOrders,
           }}
         />
 
-        <WaiterBottomNav readyCount={stats.readyOrdersCount ?? readyOrders.length} />
+        {!isTakingOrder && (
+          <WaiterBottomNav readyCount={stats.readyOrdersCount ?? readyOrders.length} />
+        )}
       </div>
     </div>
   );

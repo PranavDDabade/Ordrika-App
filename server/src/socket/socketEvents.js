@@ -199,6 +199,11 @@ export function emitOrderStatusUpdated({ cafeId, order, previousStatus }) {
     emitToTableWaiters(cafeId, order.tableId, 'order:waiter_notified', readyPayload);
   }
 
+  // Ready, served, completed and cancelled orders have their own waiter events below and above
+  if (['accepted', 'preparing', 'rejected'].includes(order.status) && isKitchenVisiblePayment(order)) {
+    emitToTableWaiters(cafeId, order.tableId, 'order:status_updated', payload);
+  }
+
   if (order.status === 'served') {
     emitToTableWaiters(cafeId, order.tableId, 'waiter:order_served', payload);
   }
@@ -359,6 +364,7 @@ export function emitMenuUpdated({ cafeId, action, item = null }) {
 
   safeEmitToRoom(getAdminRoom(cafeId), 'menu:updated', payload);
   safeEmitToRoom(getKitchenRoom(cafeId), 'menu:updated', payload);
+  safeEmitToRoom(getWaiterRoom(cafeId), 'menu:updated', payload);
   safeEmitToRoom(getCustomerMenuRoom(cafeId), 'menu:updated', payload);
 }
 
@@ -369,6 +375,7 @@ export function emitCategoriesUpdated({ cafeId, action }) {
   };
 
   safeEmitToRoom(getAdminRoom(cafeId), 'categories:updated', payload);
+  safeEmitToRoom(getWaiterRoom(cafeId), 'categories:updated', payload);
   safeEmitToRoom(getCustomerMenuRoom(cafeId), 'categories:updated', payload);
 }
 

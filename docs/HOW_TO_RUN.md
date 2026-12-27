@@ -159,6 +159,13 @@ Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
 
 *(For `npm run preview -- --port 5174`, replace `:5173` with `:5174`.)*
 
+### Taking an Order as a Waiter
+1. Sign in as the waiter and press **Take order** on any table.
+2. Add dishes, press **View cart**, choose the bill (asked only when the table already has an open one) and press **Send to kitchen**.
+3. **Table orders** on the same card shows who took each order, adds more to a bill, and cancels an order until the kitchen accepts it.
+
+If the connection drops while sending, press **Send again**: the same order is never placed twice. The waiter's phone shows a red alert when the kitchen rejects an order that staff took.
+
 ### Isolated E2E Fixture Accounts (Port `5174` against Test Backend `5050`)
 Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
 
@@ -179,7 +186,7 @@ GitHub runs these on every push (`.github/workflows/tests.yml`). The server comm
 ```powershell
 $env:TEST_DATABASE_URL = "postgresql://cafeflow:cafeflow@localhost:5432/postgres"
 npm --prefix server test
-npm test
+npm test   # shared rules without a database, including the cart used by guests and waiters
 ```
 
 ### Phase 11.1 Foundation Guard & Config Tests (Non-Mutating)

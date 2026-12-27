@@ -97,6 +97,7 @@ export function formatWaiterOrder(order) {
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',
     status: order.status,
+    statusReason: order.statusReason || '',
     items: (order.items || []).map((item) => ({
       name: item.nameSnapshot,
       quantity: item.quantity,

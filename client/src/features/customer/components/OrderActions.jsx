@@ -21,6 +21,13 @@ export default function OrderActions({ orderSession, onChanged }) {
 
   const order = orderSession?.order;
   if (!order || order.status !== 'new') return null;
+  if (order.source === 'staff') {
+    return (
+      <p className="w-full rounded-md bg-surface p-3 font-sans text-[13px] leading-[19px] text-muted">
+        {t('actions.staffOrder')}
+      </p>
+    );
+  }
   const isPaid = order.paymentStatus === 'Paid';
   const isUnpaidOnline = order.paymentMethod === 'razorpay' && !isPaid;
   const busy = Boolean(busyAction);

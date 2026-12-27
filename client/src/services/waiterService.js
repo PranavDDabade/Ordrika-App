@@ -66,6 +66,8 @@ export function normalizeWaiterReadyOrder(order) {
     numericOrderNumber: order.orderNumber,
     table: String(order.tableNumber || ''),
     status: order.status,
+    statusReason: order.statusReason || '',
+    placedByName: order.placedByName || '',
     readyLabel,
     readyAt: order.readyAt || null,
     items: (order.items || []).map((item, idx) => ({
@@ -155,6 +157,34 @@ export async function getWaiterOrderDetails(orderNumber) {
     `/waiter/orders/${encodeURIComponent(String(orderNumber || '').trim())}`
   );
   return normalizeWaiterReadyOrder(res?.data?.order);
+}
+
+/** The dishes that can be ordered now, as guests see them, plus the tax rate. */
+export async function getWaiterMenu() {
+  const res = await apiClient.get('/waiter/menu');
+  return {
+    items: res?.data?.items || [],
+    categories: res?.data?.categories || [],
+    taxRateBps: res?.data?.taxRateBps || 0,
+  };
+}
+
+// A request that hangs on bad Wi-Fi ends here, so the waiter can send the same order again
+const PLACE_ORDER_TIMEOUT_MS = 20000;
+
+/** Sending the same `idempotencyKey` again returns the first order instead of placing another. */
+export async function placeWaiterOrder(tableId, { idempotencyKey, body }) {
+  const res = await apiClient.post(
+    `/waiter/tables/${encodeURIComponent(tableId)}/orders`,
+    { ...body, idempotencyKey },
+    { signal: globalThis.AbortSignal?.timeout?.(PLACE_ORDER_TIMEOUT_MS) }
+  );
+  return res.data.order;
+}
+
+/** Takes back an order staff placed, until the kitchen accepts it. */
+export async function cancelWaiterOrder(orderNumber) {
+  await apiClient.patch(`/waiter/orders/${encodeURIComponent(orderNumber)}/cancel`, {});
 }
 
 export async function serveWaiterOrder(orderNumber) {

@@ -540,6 +540,40 @@ test('11. The kitchen and the guests on that bill see the order live; guests can
   assert.equal((await orderRow(order.orderNumber)).status, 'new');
 });
 
+test('11b. Waiters hear at once when the kitchen accepts or rejects, and when the menu changes', async () => {
+  const mine = await connect({ token: tokens.waiter });
+  const other = await connect({ token: tokens.waiter2 });
+  const heard = { mine: [], other: [] };
+  mine.on('order:status_updated', (p) => heard.mine.push(p));
+  other.on('order:status_updated', (p) => heard.other.push(p));
+  const menuNews = Promise.all(
+    [mine, other].map((s) => new Promise((resolve) => s.once('menu:updated', resolve)))
+  );
+  const item = await makeItem('Crumble');
+  const table = await newTable({ assignedWaiterId: users.waiter.id });
+  const order = await placed(table, { items: [line(item)] });
+  const next = await placed(table, { billingPartyId: order.billingPartyId });
+  assert.equal((await kitchenStatus(next.orderNumber, 'accepted')).status, 200);
+  const rejected = await api(`/api/kitchen/orders/${order.orderNumber}/reject`, {
+    method: 'PATCH',
+    token: tokens.kitchen,
+    body: { reason: 'out_of_stock', outOfStockItemIds: [item.id] },
+  });
+  assert.equal(rejected.status, 200, JSON.stringify(rejected.body));
+  assert.equal((await menuNews)[0].availability, 'Sold out');
+  for (let i = 0; i < 40 && heard.mine.length < 2; i += 1) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(heard.mine.map((p) => [p.orderNumber, p.status]).sort(), [
+    [order.orderNumber, 'rejected'],
+    [next.orderNumber, 'accepted'],
+  ]);
+  assert.equal(heard.other.length, 0, 'only the waiter of that table is told');
+
+  // A waiter whose connection dropped meanwhile can still look up why
+  const details = await api(`/api/waiter/orders/${order.orderNumber}`, { token: tokens.waiter });
+  assert.equal(details.body.data.order.status, 'rejected');
+  assert.match(details.body.data.order.statusReason, /stock/i);
+});
+
 test('12. A waiter can take back a staff order until the kitchen accepts it', async () => {
   const item = await makeItem('Fragile', { stockQuantity: 2 });
   const table = await newTable();

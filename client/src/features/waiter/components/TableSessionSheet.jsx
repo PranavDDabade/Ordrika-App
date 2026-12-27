@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, PauseCircle, PlayCircle, Receipt, Users } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Check, PauseCircle, PlayCircle, Plus, Receipt, Users } from 'lucide-react';
 import Modal from '../../../components/ui/Modal.jsx';
 import * as waiterService from '../../../services/waiterService.js';
 import * as adminService from '../../../services/adminService.js';
@@ -12,6 +13,7 @@ const APIS = {
     closing: waiterService.setWaiterTableSessionClosing,
     partyBill: waiterService.getWaiterBillingPartyBill,
     markPartyPaid: waiterService.markWaiterBillingPartyPaid,
+    cancelOrder: waiterService.cancelWaiterOrder,
   },
   admin: {
     load: adminService.getAdminTableSession,
@@ -61,6 +63,8 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const [activePartyBill, setActivePartyBill] = useState(null);
   const [billLoadingId, setBillLoadingId] = useState('');
   const [payingPartyId, setPayingPartyId] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(null);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     try {
@@ -76,7 +80,18 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
 
   useEffect(() => {
     load();
-  }, [load, table.session?.orderCount, table.session?.status, table.session?.participantCount]);
+  }, [
+    load,
+    table.session?.orderCount,
+    table.session?.status,
+    table.session?.participantCount,
+    // An order moved on in the kitchen or was paid
+    JSON.stringify([
+      table.session?.counts,
+      table.session?.totals,
+      table.openOrders?.map((order) => [order.orderNumber, order.status]),
+    ]),
+  ]);
 
   const run = async (kind, action) => {
     setBusy(kind);
@@ -101,6 +116,13 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   };
 
   const billingParties = data?.billingParties || [];
+  // The server checks the same; once the kitchen or a payment is involved, the owner decides
+  const canCancel = (order) =>
+    Boolean(api.cancelOrder) &&
+    order.source === 'staff' &&
+    order.status === 'new' &&
+    order.paymentStatus === 'Pending' &&
+    order.upiStatus !== 'claimed';
   const viewPartyBill = async (partyId) => {
     if (activePartyBill?.billingPartyId === partyId) {
       setActivePartyBill(null);
@@ -215,6 +237,9 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                                 <span className="font-semibold text-text">
                                   #{order.orderNumber}
                                   {order.participantLabel ? ` · ${order.participantLabel}` : ''}
+                                  {order.source === 'staff' &&
+                                    order.customerName !== 'Guest' &&
+                                    ` · ${order.customerName}`}
                                 </span>
                                 <span className="text-muted">{formatPaise(order.totalPaise)}</span>
                               </div>
@@ -224,7 +249,46 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                               <div className="mt-0.5 flex flex-wrap gap-1.5">
                                 <span className="px-1.5 rounded-sm bg-secondary text-primary">{STATUS_LABEL[order.status] || order.status}</span>
                                 <span className="px-1.5 rounded-sm bg-background text-text">{paymentLabel(order)}</span>
+                                {order.source === 'staff' && (
+                                  <span className="text-muted">Taken by {order.placedByName}</span>
+                                )}
                               </div>
+                              {canCancel(order) &&
+                                (cancellingOrder === order.orderNumber ? (
+                                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                                    <span className="w-full text-text">Cancel order #{order.orderNumber}?</span>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busy)}
+                                      onClick={() =>
+                                        run(`cancel-${order.orderNumber}`, async () => {
+                                          setCancellingOrder(null);
+                                          await api.cancelOrder(order.orderNumber);
+                                        })
+                                      }
+                                      className="rounded-md bg-danger text-surface px-3 py-2 font-semibold disabled:opacity-50"
+                                    >
+                                      Yes, cancel it
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(busy)}
+                                      onClick={() => setCancellingOrder(null)}
+                                      className="rounded-md bg-background text-text px-3 py-2 font-semibold"
+                                    >
+                                      Keep it
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(busy)}
+                                    onClick={() => setCancellingOrder(order.orderNumber)}
+                                    className="mt-1 py-1 font-semibold text-danger underline disabled:opacity-50"
+                                  >
+                                    {busy === `cancel-${order.orderNumber}` ? 'Cancelling…' : 'Cancel order'}
+                                  </button>
+                                ))}
                             </li>
                           ))}
                         </ul>
@@ -232,6 +296,16 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
 
                       {party.id !== 'unassigned' && (
                         <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                          {area === 'waiter' && !party.isPaidLocked && data.status !== 'closing' && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/waiter/tables/${table.id}/order?bill=${party.id}`)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-surface border border-primary font-sans font-semibold text-[11px] text-primary hover:bg-secondary/50"
+                            >
+                              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                              Add to this bill
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={billLoadingId === party.id}

@@ -341,6 +341,7 @@ export const STRINGS = {
   'actions.editConfirm': ["This cancels the order and puts its dishes back in your cart.", "इससे ऑर्डर रद्द होगा और उसके पकवान आपके कार्ट में वापस आ जाएँगे।", "यामुळे ऑर्डर रद्द होईल आणि त्यातील पदार्थ तुमच्या कार्टमध्ये परत येतील."],
   'actions.cancelConfirm': ["Cancel order #{n}?", "ऑर्डर #{n} रद्द करें?", "ऑर्डर #{n} रद्द करायची?"],
   'actions.refundNote': ["Your payment will be refunded, which usually takes 5–7 working days.", "आपका भुगतान लौटा दिया जाएगा, इसमें आमतौर पर 5–7 कार्यदिवस लगते हैं।", "तुमचे पैसे परत केले जातील, याला साधारण 5–7 कामकाजाचे दिवस लागतात."],
+  'actions.staffOrder': ["A staff member took this order. Please ask them if you want to change it.", "यह ऑर्डर हमारे स्टाफ़ ने लिया है। बदलाव के लिए कृपया उनसे कहें।", "ही ऑर्डर आमच्या स्टाफने घेतली आहे. बदल हवा असल्यास कृपया त्यांना सांगा."],
   'actions.keep': ["Keep order", "ऑर्डर रखें", "ऑर्डर ठेवा"],
   'actions.wait': ["Please wait…", "कृपया रुकें…", "कृपया थांबा…"],
   'actions.edit': ["Edit order", "ऑर्डर बदलें", "ऑर्डर बदला"],

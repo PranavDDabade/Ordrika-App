@@ -52,6 +52,7 @@ const ResetPasswordPage = lazy(() => import('./features/auth/pages/ResetPassword
 const WaiterLayout = lazy(() => import('./features/waiter/pages/WaiterLayout'));
 const WaiterTablesPage = lazy(() => import('./features/waiter/pages/WaiterTablesPage'));
 const WaiterReadyOrdersPage = lazy(() => import('./features/waiter/pages/WaiterReadyOrdersPage'));
+const WaiterOrderPage = lazy(() => import('./features/waiter/pages/WaiterOrderPage'));
 const WaiterProfilePage = lazy(() => import('./features/waiter/pages/WaiterProfilePage'));
 const KitchenDashboardPage = lazy(() => import('./features/kitchen/pages/KitchenDashboardPage'));
 const AdminDashboardPage = lazy(() => import('./features/admin/pages/AdminDashboardPage'));
@@ -139,6 +140,7 @@ export default function App() {
               >
                 <Route index element={<Navigate to="/waiter/tables" replace />} />
                 <Route path="tables" element={<WaiterTablesPage />} />
+                <Route path="tables/:tableId/order" element={<WaiterOrderPage />} />
                 <Route path="ready" element={<WaiterReadyOrdersPage />} />
                 <Route path="profile" element={<WaiterProfilePage />} />
               </Route>
