@@ -11,6 +11,9 @@ import {
   patchAcknowledgeWaiterAssistance,
   getWaiterDashboardStats,
   patchCompleteWaiterOrder,
+  patchCancelWaiterOrder,
+  getWaiterMenu,
+  postWaiterOrder,
   patchResolveWaiterAssistance,
   postClearWaiterTable,
   getWaiterUpiPayments,
@@ -36,11 +39,14 @@ router.use(
   requireFeature('waiter_dashboard')
 );
 
+router.get('/menu', getWaiterMenu);
 router.get('/tables', getWaiterTables);
+router.post('/tables/:tableId/orders', postWaiterOrder);
 router.get('/ready-orders', getWaiterReadyOrders);
 router.get('/orders/:orderNumber', getWaiterOrder);
 router.patch('/orders/:orderNumber/serve', patchServeWaiterOrder);
 router.patch('/orders/:orderNumber/complete', patchCompleteWaiterOrder);
+router.patch('/orders/:orderNumber/cancel', patchCancelWaiterOrder);
 router.post('/tables/:tableId/clear', postClearWaiterTable);
 router.get('/tables/:tableId/session', getTableSession);
 router.get('/tables/:tableId/parties/:partyId/bill', getBillingPartyBill);

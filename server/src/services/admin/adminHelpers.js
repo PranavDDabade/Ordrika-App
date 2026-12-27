@@ -116,6 +116,8 @@ export function formatAdminOrder(order) {
     customerDetails: {
       name: customerDetails.name || 'Guest',
     },
+    source: order.source || 'guest',
+    placedByName: order.placedByName || '',
     items: (order.items || []).map((item) => ({
       menuItemId: item.menuItemId ? String(item.menuItemId) : null,
       name: item.nameSnapshot,

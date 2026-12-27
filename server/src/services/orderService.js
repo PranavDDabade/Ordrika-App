@@ -243,6 +243,8 @@ export function formatPublicOrderSummary(order, cafe) {
     participantLabel: order.participantLabel || '',
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',
+    // 'staff' when a waiter took the order: guests can see and pay for it, but not cancel it
+    source: order.source || 'guest',
     status: order.status,
     statusReason: order.statusReason || '',
     rejection: formatRejection(order),
@@ -262,6 +264,54 @@ export function formatPublicOrderSummary(order, cafe) {
   };
 }
 
+/** The checks and fields that are the same whoever places the order. */
+export function normalizeOrderBasics(payload = {}) {
+  const rawKey = payload.idempotencyKey;
+  if (!rawKey || typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 128) {
+    throw createOrderError('A valid idempotencyKey (8–128 characters) is required.', 400);
+  }
+
+  if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > 50) {
+    throw createOrderError('Order must include between 1 and 50 items.', 400);
+  }
+
+  const items = payload.items.map((entry, idx) => {
+    const itemId = entry?.menuItemId || entry?.itemId;
+    if (!itemId || !isValidId(String(itemId))) {
+      throw createOrderError(`Item at index ${idx} has an invalid menuItemId.`, 400);
+    }
+
+    const quantity = Number(entry?.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
+      throw createOrderError(`Item at index ${idx} must have an integer quantity between 1 and 50.`, 400);
+    }
+
+    const selectedAddOns = Array.isArray(entry?.selectedAddOns)
+      ? [...new Set(entry.selectedAddOns.map((id) => String(id).trim()).filter(Boolean))]
+      : [];
+
+    const specialInstructions =
+      typeof entry?.specialInstructions === 'string'
+        ? entry.specialInstructions.trim().slice(0, 250)
+        : '';
+
+    return {
+      menuItemId: String(itemId).trim(),
+      quantity,
+      selectedAddOns,
+      specialInstructions,
+    };
+  });
+
+  return {
+    idempotencyKey: rawKey.trim(),
+    items,
+    couponCode: typeof payload.couponCode === 'string' ? payload.couponCode.trim().toUpperCase() : '',
+    hasAllergy: payload.hasAllergy === true || payload.noteTag === 'ALLERGY',
+    noteText: typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '',
+  };
+}
+
 function validateAndNormalizeOrderInput(cafe, payload = {}) {
   if (cafe.preferences?.acceptNewOrders === false) {
     throw createOrderError('This cafe is currently not accepting new orders.', 403);
@@ -270,11 +320,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     throw createOrderError('This cafe is closed right now, so orders cannot be placed.', 403);
   }
 
-  const rawKey = payload.idempotencyKey;
-  if (!rawKey || typeof rawKey !== 'string' || rawKey.trim().length < 8 || rawKey.trim().length > 128) {
-    throw createOrderError('A valid idempotencyKey (8–128 characters) is required.', 400);
-  }
-  const idempotencyKey = rawKey.trim();
+  const basics = normalizeOrderBasics(payload);
 
   const requestedMethod = payload.paymentMethod === undefined ? 'pay_at_counter' : payload.paymentMethod;
   if (typeof requestedMethod !== 'string' || !ALLOWED_PUBLIC_PAYMENT_METHODS.includes(requestedMethod)) {
@@ -303,39 +349,6 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     throw createOrderError('Customer email format is invalid.', 400);
   }
 
-  if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > 50) {
-    throw createOrderError('Order must include between 1 and 50 items.', 400);
-  }
-
-  const normalizedItems = payload.items.map((entry, idx) => {
-    const itemId = entry?.menuItemId || entry?.itemId;
-    if (!itemId || !isValidId(String(itemId))) {
-      throw createOrderError(`Item at index ${idx} has an invalid menuItemId.`, 400);
-    }
-
-    const quantity = Number(entry?.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
-      throw createOrderError(`Item at index ${idx} must have an integer quantity between 1 and 50.`, 400);
-    }
-
-    const selectedAddOns = Array.isArray(entry?.selectedAddOns)
-      ? [...new Set(entry.selectedAddOns.map((id) => String(id).trim()).filter(Boolean))]
-      : [];
-
-    const specialInstructions =
-      typeof entry?.specialInstructions === 'string'
-        ? entry.specialInstructions.trim().slice(0, 250)
-        : '';
-
-    return {
-      menuItemId: String(itemId).trim(),
-      quantity,
-      selectedAddOns,
-      specialInstructions,
-    };
-  });
-
-  const hasAllergy = payload.hasAllergy === true || payload.noteTag === 'ALLERGY';
   const rawPhone = payload.customerPhone;
   const customerPhone =
     rawPhone === undefined || rawPhone === null || String(rawPhone).trim() === ''
@@ -355,17 +368,14 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     notifyChannel = payload.notifyChannel;
   }
 
-  const couponCode = typeof payload.couponCode === 'string' ? payload.couponCode.trim().toUpperCase() : '';
   const loyaltyPoints =
     payload.loyaltyPoints === undefined || payload.loyaltyPoints === null ? 0 : Number(payload.loyaltyPoints);
   if (!Number.isInteger(loyaltyPoints) || loyaltyPoints < 0) {
     throw createOrderError('loyaltyPoints must be a whole number.', 400);
   }
-  const noteText =
-    typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '';
 
   return {
-    idempotencyKey,
+    ...basics,
     paymentMethod,
     upiChosen: requestedMethod === 'upi',
     customerDetails: {
@@ -374,12 +384,8 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
       phone: customerPhone,
     },
     notifyChannel,
-    couponCode,
     loyaltyPoints,
     loyaltyToken: typeof payload.loyaltyToken === 'string' ? payload.loyaltyToken : '',
-    items: normalizedItems,
-    hasAllergy,
-    noteText,
   };
 }
 
@@ -430,30 +436,45 @@ function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotency
   return recoveredToken;
 }
 
+/** The order an earlier attempt with the same key already placed at this table, or null. */
+export async function findRepeatedOrder({ cafe, table, idempotencyKey, source }) {
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (key.length < 8) return null;
+  const existing = await prisma.order.findUnique({
+    where: {
+      cafeId_idempotencyKey: { cafeId: String(cafe.id || cafe._id), idempotencyKey: key },
+    },
+  });
+  if (!existing) return null;
+  if (existing.source !== source || String(existing.tableId) !== String(table.id || table._id)) {
+    throw createOrderError('Idempotency key conflicts with another table order.', 409);
+  }
+  return existing;
+}
+
+/** A guest's order, placed from the table's QR code. */
 export async function createPublicOrder({ cafe, table, payload, participantToken = '' }) {
   const cafeId = String(cafe.id || cafe._id);
   const tableId = String(table.id || table._id);
 
-  const replayKey = typeof payload?.idempotencyKey === 'string' ? payload.idempotencyKey.trim() : '';
-  const existing =
-    replayKey.length >= 8 &&
-    (await prisma.order.findUnique({
-      where: { cafeId_idempotencyKey: { cafeId, idempotencyKey: replayKey } },
-    }));
-
-  if (existing) {
-    const recoveredToken = recoverTrackingTokenForReplay(existing, {
+  const replay = (order) => ({
+    created: false,
+    idempotentReplay: true,
+    order: formatPublicOrderSummary(order, cafe),
+    trackingToken: recoverTrackingTokenForReplay(order, {
       cafe,
       table,
-      idempotencyKey: replayKey,
-    });
-    return {
-      created: false,
-      idempotentReplay: true,
-      order: formatPublicOrderSummary(existing, cafe),
-      trackingToken: recoveredToken,
-    };
-  }
+      idempotencyKey: order.idempotencyKey,
+    }),
+  });
+
+  const existing = await findRepeatedOrder({
+    cafe,
+    table,
+    idempotencyKey: payload?.idempotencyKey,
+    source: 'guest',
+  });
+  if (existing) return replay(existing);
 
   await assertCanTakeGuestOrders(cafeId);
   const input = validateAndNormalizeOrderInput(cafe, payload);
@@ -471,6 +492,84 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
       409
     );
   }
+
+  const placed = await placeOrder({
+    cafe,
+    table,
+    input,
+    findSession: () => resolveOrderSession({ cafe, table, rawParticipantToken: participantToken }),
+    claimBill: claimGuestBill,
+  });
+  if (!placed.created) return replay(placed.order);
+  return {
+    created: true,
+    idempotentReplay: false,
+    order: formatPublicOrderSummary(placed.order, cafe),
+    trackingToken: placed.trackingToken,
+  };
+}
+
+/** Checks, inside the order's transaction, that the guest is still on a bill that takes orders. */
+async function claimGuestBill(tx, link) {
+  if (link.billingPartyId) {
+    // The bill may have been paid, or this guest may have switched bills, a moment ago
+    await lockBillingParties([link.billingPartyId], tx);
+    const member = await tx.tableSessionParticipant.findFirst({
+      where: {
+        sessionId: link.session.id,
+        participantId: link.participantId,
+        billingPartyId: link.billingPartyId,
+      },
+      select: { billingParty: { select: { isPaidLocked: true } } },
+    });
+    if (!member) throw createOrderError('Your bill just changed. Please try again.', 409);
+    if (member.billingParty?.isPaidLocked) {
+      const err = createOrderError(
+        'This bill has already been paid. Start a new bill to place another order.',
+        409
+      );
+      err.code = 'BILLING_PARTY_PAID';
+      throw err;
+    }
+  }
+  await recordSessionOrder(link.session.id, tx);
+  return link;
+}
+
+/**
+ * Places an order: prices, tax, stock, coupon, points, number and live updates are the same for
+ * guests and staff. The caller has already checked who may order and passes:
+ * - `findSession()`: the table's open session, called once the items are known to be orderable
+ * - `claimBill(tx, link)`: locks the bill, counts the order on the session and returns
+ *   { billingPartyId, billingPartyLabel, participantId, participantLabel }
+ * - `placedBy`: the staff member, or null for a guest
+ * Returns { created, order, trackingToken }. `created` is false when the same order arrived twice
+ * at the same moment; `order` is then the first one.
+ */
+export async function placeOrder(options) {
+  try {
+    return await placeNewOrder(options);
+  } catch (err) {
+    // The second of two identical requests can fail on whatever the first one just used: the
+    // key, the last item in stock or the choice of bill. The order itself went through.
+    const { cafe, table, input, placedBy } = options;
+    const first = await findRepeatedOrder({
+      cafe,
+      table,
+      idempotencyKey: input.idempotencyKey,
+      source: placedBy ? 'staff' : 'guest',
+    }).catch((lookupErr) => {
+      throw isUniqueViolation(err) ? lookupErr : err;
+    });
+    if (first) return { created: false, order: first, trackingToken: null };
+    throw err;
+  }
+}
+
+async function placeNewOrder({ cafe, table, input, placedBy = null, findSession, claimBill }) {
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+  const source = placedBy ? 'staff' : 'guest';
 
   const uniqueIds = [...new Set(input.items.map((i) => i.menuItemId))];
   const menuItems = await prisma.menuItem.findMany({
@@ -590,11 +689,7 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     itemSnapshots
   );
 
-  const sessionLink = await resolveOrderSession({
-    cafe,
-    table,
-    rawParticipantToken: participantToken,
-  });
+  const sessionLink = await findSession();
 
   const { rawToken, tokenHash } = generateTrackingTokenPair();
   const trackingTokenEncrypted = encryptTrackingToken(rawToken, {
@@ -607,147 +702,107 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
   let updatedTableDoc = null;
   let soldOutItemIds = [];
 
-  try {
-    await withTransaction(async (tx) => {
-      soldOutItemIds = [];
-      if (sessionLink.billingPartyId) {
-        // The bill may have been paid, or this guest may have switched bills, a moment ago
-        await lockBillingParties([sessionLink.billingPartyId], tx);
-        const member = await tx.tableSessionParticipant.findFirst({
-          where: {
-            sessionId: sessionLink.session.id,
-            participantId: sessionLink.participantId,
-            billingPartyId: sessionLink.billingPartyId,
-          },
-          select: { billingParty: { select: { isPaidLocked: true } } },
-        });
-        if (!member) throw createOrderError('Your bill just changed. Please try again.', 409);
-        if (member.billingParty?.isPaidLocked) {
-          const err = createOrderError(
-            'This bill has already been paid. Start a new bill to place another order.',
-            409
-          );
-          err.code = 'BILLING_PARTY_PAID';
-          throw err;
-        }
-      }
-      await recordSessionOrder(sessionLink.session.id, tx);
+  await withTransaction(async (tx) => {
+    soldOutItemIds = [];
+    const bill = await claimBill(tx, sessionLink);
 
-      for (const [id, qty] of qtyByItemId) {
-        const item = itemMap.get(id);
-        if (!Number.isInteger(item.stockQuantity)) continue;
-        const takenCount = await tx.menuItem.updateMany({
-          where: { id: item.id, cafeId, stockQuantity: { gte: qty } },
-          data: { stockQuantity: { decrement: qty } },
-        });
-        if (takenCount.count !== 1) {
-          throw createOrderError(`Not enough "${item.name}" left. Please reduce the quantity.`, 409);
-        }
-        const taken = await tx.menuItem.findUnique({ where: { id: item.id } });
-        if (taken && taken.stockQuantity === 0) {
-          await tx.menuItem.updateMany({
-            where: { id: item.id, stockQuantity: 0 },
-            data: { availability: 'Sold out', soldOutReason: 'Stock ran out' },
-          });
-          soldOutItemIds.push(item.id);
-        }
-      }
-
-      if (coupon) {
-        await consumeCouponUse(coupon, tx);
-      }
-
-      if (loyaltyPointsRedeemed > 0) {
-        const spent = await tx.loyaltyAccount.updateMany({
-          where: { cafeId, phone: loyaltyPhone, pointsBalance: { gte: loyaltyPointsRedeemed } },
-          data: { pointsBalance: { decrement: loyaltyPointsRedeemed } },
-        });
-        if (spent.count !== 1) throw createOrderError('Not enough loyalty points.', 409);
-      }
-
-      const nextOrderNumber = await getNextSequence(cafeId, 'orderNumber', tx, 1000);
-      const now = new Date();
-
-      const inserted = await tx.order.create({
-        data: {
-          cafeId,
-          orderNumber: nextOrderNumber,
-          tableId,
-          tableNumber: table.number,
-          tableSessionId: sessionLink.session.id,
-          billingPartyId: sessionLink.billingPartyId || null,
-          billingPartyLabel: sessionLink.billingPartyLabel || '',
-          participantId: sessionLink.participantId,
-          participantLabel: sessionLink.participantLabel,
-          customerDetails: input.customerDetails,
-          items: itemSnapshots,
-          subtotalPaise,
-          couponCode: coupon ? coupon.code : '',
-          discountPaise,
-          loyaltyPointsRedeemed,
-          loyaltyDiscountPaise,
-          taxPaise,
-          totalPaise,
-          notifyChannel: input.notifyChannel,
-          paymentMethod: input.paymentMethod,
-          upi: {
-            chosen: Boolean(input.upiChosen),
-            status: 'none',
-            paymentId: null,
-            reference: '',
-            rejectReason: '',
-          },
-          paymentStatus: 'Pending',
-          status: 'new',
-          noteTag: derivedNoteTag,
-          noteText: derivedNoteText,
-          waiterId: table.assignedWaiterId || null,
-          receivedAt: now,
-          timestampsByStatus: { receivedAt: now.toISOString() },
-          trackingTokenHash: tokenHash,
-          trackingTokenEncrypted,
-          idempotencyKey: input.idempotencyKey,
-        },
+    // Always in the same order, so two orders with the same items can't block each other
+    for (const [id, qty] of [...qtyByItemId].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      const item = itemMap.get(id);
+      if (!Number.isInteger(item.stockQuantity)) continue;
+      const takenCount = await tx.menuItem.updateMany({
+        where: { id: item.id, cafeId, stockQuantity: { gte: qty } },
+        data: { stockQuantity: { decrement: qty } },
       });
-
-      const occupied = await tx.table.updateMany({
-        where: { id: tableId, cafeId, retiredAt: null },
-        data: { status: 'Occupied', activeOrderId: inserted.id },
-      });
-      if (occupied.count !== 1) {
-        throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
+      if (takenCount.count !== 1) {
+        throw createOrderError(`Not enough "${item.name}" left. Please reduce the quantity.`, 409);
       }
-      const occupiedTable = await tx.table.findUnique({ where: { id: tableId } });
-
-      if (inserted.billingPartyId) {
-        await syncBillingPartyPaymentState(inserted.billingPartyId, tx);
-      }
-
-      createdOrder = inserted;
-      updatedTableDoc = occupiedTable;
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      const winner = await prisma.order.findUnique({
-        where: { cafeId_idempotencyKey: { cafeId, idempotencyKey: input.idempotencyKey } },
-      });
-
-      if (winner) {
-        const recoveredToken = recoverTrackingTokenForReplay(winner, {
-          cafe,
-          table,
-          idempotencyKey: input.idempotencyKey,
+      const taken = await tx.menuItem.findUnique({ where: { id: item.id } });
+      if (taken && taken.stockQuantity === 0) {
+        await tx.menuItem.updateMany({
+          where: { id: item.id, stockQuantity: 0 },
+          data: { availability: 'Sold out', soldOutReason: 'Stock ran out' },
         });
-        return {
-          created: false,
-          idempotentReplay: true,
-          order: formatPublicOrderSummary(winner, cafe),
-          trackingToken: recoveredToken,
-        };
+        soldOutItemIds.push(item.id);
       }
     }
-    throw err;
-  }
+
+    if (coupon) {
+      await consumeCouponUse(coupon, tx);
+    }
+
+    if (loyaltyPointsRedeemed > 0) {
+      const spent = await tx.loyaltyAccount.updateMany({
+        where: { cafeId, phone: loyaltyPhone, pointsBalance: { gte: loyaltyPointsRedeemed } },
+        data: { pointsBalance: { decrement: loyaltyPointsRedeemed } },
+      });
+      if (spent.count !== 1) throw createOrderError('Not enough loyalty points.', 409);
+    }
+
+    const nextOrderNumber = await getNextSequence(cafeId, 'orderNumber', tx, 1000);
+    const now = new Date();
+
+    const inserted = await tx.order.create({
+      data: {
+        cafeId,
+        orderNumber: nextOrderNumber,
+        tableId,
+        tableNumber: table.number,
+        tableSessionId: sessionLink.session.id,
+        billingPartyId: bill.billingPartyId || null,
+        billingPartyLabel: bill.billingPartyLabel || '',
+        participantId: bill.participantId || null,
+        participantLabel: bill.participantLabel || '',
+        source,
+        placedById: placedBy ? String(placedBy.id || placedBy._id) : null,
+        placedByName: placedBy?.name || '',
+        customerDetails: input.customerDetails,
+        items: itemSnapshots,
+        subtotalPaise,
+        couponCode: coupon ? coupon.code : '',
+        discountPaise,
+        loyaltyPointsRedeemed,
+        loyaltyDiscountPaise,
+        taxPaise,
+        totalPaise,
+        notifyChannel: input.notifyChannel,
+        paymentMethod: input.paymentMethod,
+        upi: {
+          chosen: Boolean(input.upiChosen),
+          status: 'none',
+          paymentId: null,
+          reference: '',
+          rejectReason: '',
+        },
+        paymentStatus: 'Pending',
+        status: 'new',
+        noteTag: derivedNoteTag,
+        noteText: derivedNoteText,
+        waiterId: table.assignedWaiterId || null,
+        receivedAt: now,
+        timestampsByStatus: { receivedAt: now.toISOString() },
+        trackingTokenHash: tokenHash,
+        trackingTokenEncrypted,
+        idempotencyKey: input.idempotencyKey,
+      },
+    });
+
+    const occupied = await tx.table.updateMany({
+      where: { id: tableId, cafeId, retiredAt: null },
+      data: { status: 'Occupied', activeOrderId: inserted.id },
+    });
+    if (occupied.count !== 1) {
+      throw createOrderError('This table is no longer available. Please ask a staff member.', 409);
+    }
+    const occupiedTable = await tx.table.findUnique({ where: { id: tableId } });
+
+    if (inserted.billingPartyId) {
+      await syncBillingPartyPaymentState(inserted.billingPartyId, tx);
+    }
+
+    createdOrder = inserted;
+    updatedTableDoc = occupiedTable;
+  });
 
   emitOrderCreated({ cafeId, order: createdOrder });
   if (updatedTableDoc) {
@@ -764,12 +819,7 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
     void notifyOrderReceived({ order: createdOrder, cafe });
   }
 
-  return {
-    created: true,
-    idempotentReplay: false,
-    order: formatPublicOrderSummary(createdOrder, cafe),
-    trackingToken: rawToken,
-  };
+  return { created: true, order: createdOrder, trackingToken: rawToken };
 }
 
 export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTrackingToken }) {

@@ -87,6 +87,7 @@ model User {
   uploadedAssets           Asset[]
   assignedTables           Table[]               @relation("AssignedWaiter")
   waiterOrders             Order[]               @relation("OrderWaiter")
+  placedOrders             Order[]               @relation("OrderPlacedBy")
   acknowledgedAssistances  AssistanceRequest[]
   counterPayments          CounterPayment[]
   securityEvents           SecurityEvent[]
@@ -332,6 +333,9 @@ model Order {
   noteTag                String?   @map("note_tag")
   noteText               String    @default("") @map("note_text")
   waiterId               String?   @map("waiter_id") @db.Uuid
+  source                 String    @default("guest")
+  placedById             String?   @map("placed_by_id") @db.Uuid
+  placedByName           String    @default("") @map("placed_by_name")
   waiterNotifiedAt       DateTime? @map("waiter_notified_at")
   timestampsByStatus     Json      @default("{}") @map("timestamps_by_status")
   receivedAt             DateTime  @default(now()) @map("received_at")
@@ -349,6 +353,7 @@ model Order {
   tableSession    TableSession?    @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
   billingParty    BillingParty?    @relation(fields: [billingPartyId], references: [id], onDelete: SetNull)
   waiter          User?            @relation("OrderWaiter", fields: [waiterId], references: [id], onDelete: SetNull)
+  placedBy        User?            @relation("OrderPlacedBy", fields: [placedById], references: [id], onDelete: SetNull)
   payments        Payment[]
   counterPayments CounterPayment[]
   feedback        Feedback?

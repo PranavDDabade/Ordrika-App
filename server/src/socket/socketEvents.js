@@ -97,6 +97,7 @@ export function serializeOrderCreatedPayload(order) {
     items: serializeOrderItems(order.items),
     // Which guest and billing party at the table placed it; never contact details
     participantLabel: order.participantLabel || '',
+    source: order.source || 'guest',
     tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',
@@ -149,6 +150,8 @@ function emitToTableWaiters(cafeId, tableId, eventName, payload) {
 
 export function emitOrderCreated({ cafeId, order }) {
   const payload = serializeOrderCreatedPayload(order);
+  // Staff screens also show who took the order; guests don't need the name
+  const staffPayload = { ...payload, placedByName: order.placedByName || '' };
   // The guest's other phones/tabs in the session follow this order from now on. They join the
   // order room (server-side) instead of getting a second copy of each event.
   if (order.tableSessionId && ioInstance && !customEmitterOverride) {
@@ -168,11 +171,11 @@ export function emitOrderCreated({ cafeId, order }) {
     }
   }
   safeEmitToRoom(getOrderRoom(cafeId, order.orderNumber), 'order:created', payload);
-  safeEmitToRoom(getAdminRoom(cafeId), 'order:created', payload);
+  safeEmitToRoom(getAdminRoom(cafeId), 'order:created', staffPayload);
 
   // Payment visibility: unpaid Razorpay orders MUST NOT appear in kitchen queue
   if (isKitchenVisiblePayment(order)) {
-    safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', payload);
+    safeEmitToRoom(getKitchenRoom(cafeId), 'kitchen:order_created', staffPayload);
   }
 }
 

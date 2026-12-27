@@ -7,7 +7,10 @@ import {
   acknowledgeWaiterAssistance,
   getWaiterStats,
 } from '../services/waiterService.js';
+import { getStaffMenu } from '../services/menuService.js';
+import { createStaffOrder } from '../services/staffOrderService.js';
 import {
+  cancelStaffOrder,
   clearTable,
   completeServedOrder,
   resolveWaiterAssistance,
@@ -38,6 +41,25 @@ function waiterAction(run) {
 
 export const patchCompleteWaiterOrder = waiterAction(completeServedOrder);
 export const postClearWaiterTable = waiterAction(clearTable);
+export const patchCancelWaiterOrder = waiterAction(cancelStaffOrder);
+export const getWaiterMenu = waiterAction(getStaffMenu);
+
+export async function postWaiterOrder(req, res, next) {
+  try {
+    const { created, order } = await createStaffOrder({
+      cafeId: req.cafeId,
+      cafeName: req.cafe?.name,
+      user: req.user,
+      tableId: req.params.tableId,
+      body: req.body,
+    });
+    return res
+      .status(created ? 201 : 200)
+      .json({ ok: true, idempotentReplay: !created, data: { order } });
+  } catch (err) {
+    return next(err);
+  }
+}
 export const patchResolveWaiterAssistance = waiterAction(resolveWaiterAssistance);
 
 // Direct UPI payments waiting for staff to check

@@ -30,6 +30,7 @@ import {
   refreshCustomerPayment,
   switchOrderToCounter,
 } from '../services/orderLifecycleService.js';
+import { formatMenuItem, getPublishedMenu } from '../services/menuService.js';
 import { submitOrderFeedback } from '../services/feedbackService.js';
 import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
@@ -76,35 +77,6 @@ function createHttpError(message, statusCode) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
-}
-
-function formatPublicMenuItem(item, categoryMap) {
-  const cat = categoryMap.get(String(item.categoryId));
-  return {
-    id: String(item.id || item._id),
-    slug: item.slug,
-    categoryId: String(item.categoryId),
-    categorySlug: cat?.slug || '',
-    categoryName: cat?.name || '',
-    name: item.name,
-    description: item.description || '',
-    fullDescription: item.fullDescription || item.description || '',
-    pricePaise: item.pricePaise,
-    imageUrl: item.imageUrl || '',
-    availability: item.availability,
-    lowStock:
-      Number.isInteger(item.stockQuantity) && item.stockQuantity > 0 && item.stockQuantity <= 5
-        ? item.stockQuantity
-        : null,
-    isPopular: Boolean(item.isPopular),
-    dietType: item.dietType || '',
-    badges: (item.badges || []).map((b) => ({ label: b.label, tone: b.tone })),
-    addOns: (item.addOns || []).map((a) => ({
-      id: a.id,
-      label: a.label,
-      pricePaise: a.pricePaise,
-    })),
-  };
 }
 
 export async function getWelcome(req, res, next) {
@@ -177,22 +149,12 @@ export async function getPublicMenu(req, res, next) {
   try {
     const cafe = await resolveCafeBySlug(req.params.cafeSlug);
 
-    const [categories, allItems, openState, estimatedWaitMinutes, offers] = await Promise.all([
-      prisma.category.findMany({
-        where: { cafeId: cafe.id, visibility: 'Published' },
-        orderBy: [{ displayOrder: 'asc' }, { name: 'asc' }],
-      }),
-      prisma.menuItem.findMany({
-        where: { cafeId: cafe.id },
-        orderBy: [{ isPopular: 'desc' }, { name: 'asc' }],
-      }),
+    const [menu, openState, estimatedWaitMinutes, offers] = await Promise.all([
+      getPublishedMenu(cafe.id),
       getGuestOpenState(cafe),
       getEstimatedWaitMinutes(cafe.id),
       listPublicOffers(cafe.id),
     ]);
-
-    const categoryMap = new Map(categories.map((c) => [String(c.id), c]));
-    const menuItems = allItems.filter((item) => categoryMap.has(String(item.categoryId)));
 
     return res.status(200).json({
       ok: true,
@@ -212,13 +174,7 @@ export async function getPublicMenu(req, res, next) {
         },
         offers,
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
-        categories: categories.map((c) => ({
-          id: c.id,
-          name: c.name,
-          slug: c.slug,
-          displayOrder: c.displayOrder,
-        })),
-        items: menuItems.map((item) => formatPublicMenuItem(item, categoryMap)),
+        ...menu,
       },
     });
   } catch (err) {
@@ -261,7 +217,7 @@ export async function getPublicMenuItem(req, res, next) {
     return res.status(200).json({
       ok: true,
       data: {
-        item: formatPublicMenuItem(item, categoryMap),
+        item: formatMenuItem(item, categoryMap),
       },
     });
   } catch (err) {

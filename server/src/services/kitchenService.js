@@ -83,6 +83,8 @@ export function formatKitchenOrder(order) {
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
     participantLabel: order.participantLabel || '',
+    source: order.source || 'guest',
+    placedByName: order.placedByName || '',
     tableSessionId: order.tableSessionId ? String(order.tableSessionId) : null,
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',

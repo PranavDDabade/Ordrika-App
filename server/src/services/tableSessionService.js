@@ -692,18 +692,92 @@ export async function resolveOrderSession({ cafe, table, rawParticipantToken }) 
   };
 }
 
-export async function recordSessionOrder(sessionId, tx) {
+/** Which bill a staff order goes on: `billingPartyId`, or `newBill` (true or { name, kind }). */
+export function parseStaffBillChoice(body = {}) {
+  const rawId = body.billingPartyId;
+  const hasId = rawId !== undefined && rawId !== null && rawId !== '';
+  const newBill = body.newBill || null;
+  if (hasId && newBill) throw sessionError('Choose an open bill or a new one, not both.', 400);
+  if (hasId && !isValidId(String(rawId))) throw sessionError('Invalid billing party ID.', 400);
+  return {
+    billingPartyId: hasId ? String(rawId).trim() : null,
+    newBill: newBill ? { name: newBill.name, kind: newBill.kind } : null,
+  };
+}
+
+export async function findStaffOrderSession({ cafe, table }) {
+  const { session } = await getOrOpenSession({ cafe, table });
+  if (session.status !== 'active') {
+    throw sessionError(
+      'This table is being closed, so it is not taking new orders.',
+      409,
+      'TABLE_SESSION_CLOSING'
+    );
+  }
+  return { session };
+}
+
+/**
+ * Puts a staff order on a bill, inside the order's transaction. Without a choice the table gets
+ * its first bill, but when it already has open ones staff must say which: never a guess.
+ */
+export async function claimStaffBill(tx, { session }, { table, choice }) {
+  let party;
+  if (choice.billingPartyId) {
+    // A payment of this bill waits for the order, or the order sees that it was paid
+    await lockBillingParties([choice.billingPartyId], tx);
+    party = await tx.billingParty.findFirst({
+      where: { id: choice.billingPartyId, tableSessionId: session.id },
+    });
+    if (!party) throw sessionError('That bill is not open at this table.', 404, 'BILL_NOT_FOUND');
+    if (party.isPaidLocked) {
+      throw sessionError(
+        'This bill has already been paid. Start a new bill for this order.',
+        409,
+        'BILLING_PARTY_PAID'
+      );
+    }
+  } else {
+    // Numbering the bill also makes another new bill at this table wait until this one is saved
+    party = await createBillingPartyRecord(
+      { cafeId: table.cafeId, tableId: table.id, sessionId: session.id, ...(choice.newBill || {}) },
+      tx
+    );
+    if (!choice.newBill) {
+      const open = await tx.billingParty.findMany({
+        where: { tableSessionId: session.id, isPaidLocked: false, id: { not: party.id } },
+        orderBy: { partyNumber: 'asc' },
+      });
+      if (open.length > 0) {
+        throw sessionError(
+          'This table already has an open bill. Choose a bill or start a new one.',
+          409,
+          'BILL_CHOICE_REQUIRED',
+          { bills: open.map((p) => ({ id: String(p.id), name: partyDisplayName(p) })) }
+        );
+      }
+    }
+  }
+  await recordSessionOrder(
+    session.id,
+    tx,
+    'This table was just closed. Refresh and send the order again.'
+  );
+  return { billingPartyId: String(party.id), billingPartyLabel: partyDisplayName(party) };
+}
+
+export async function recordSessionOrder(
+  sessionId,
+  tx,
+  closedMessage = 'This table session just closed. Scan the table QR code again to order.'
+) {
   const client = tx || prisma;
   const result = await client.tableSession.updateMany({
     where: { id: String(sessionId), isOpen: true, status: 'active' },
     data: { orderCount: { increment: 1 }, lastActivityAt: new Date() },
   });
   if (result.count === 0) {
-    throw sessionError(
-      'This table session just closed. Scan the table QR code again to order.',
-      409,
-      'TABLE_SESSION_ENDED'
-    );
+    throw sessionError(closedMessage, 409, 'TABLE_SESSION_ENDED');
   }
 }
 
@@ -859,7 +933,8 @@ export async function findCloseBlockers(session) {
   return blockers;
 }
 
-async function loadStaffTable({ cafeId, user, tableId }) {
+/** An active table of this cafe that the staff member may work with. */
+export async function loadStaffTable({ cafeId, user, tableId }) {
   if (!isValidId(String(tableId || ''))) {
     throw sessionError('Invalid table ID.', 400);
   }
@@ -902,6 +977,8 @@ function formatStaffOrderItem(o) {
     totalPaise: o.totalPaise,
     participantId: o.participantId || null,
     participantLabel: o.participantLabel || '',
+    source: o.source || 'guest',
+    placedByName: o.placedByName || '',
     billingPartyId: o.billingPartyId ? String(o.billingPartyId) : null,
     billingPartyLabel: o.billingPartyLabel || '',
     customerName: o.customerDetails?.name || o.participantLabel || 'Guest',
@@ -1021,6 +1098,8 @@ export async function getStaffTableSession({ cafeId, user, tableId }) {
       customerDetails: true,
       participantId: true,
       participantLabel: true,
+      source: true,
+      placedByName: true,
       billingPartyId: true,
       billingPartyLabel: true,
       items: true,

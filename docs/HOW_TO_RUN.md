@@ -209,6 +209,7 @@ npm --prefix server run test:operations # waiter table scoping, payment options,
 npm --prefix server run test:subscription # trials, plans, payments, access after expiry
 npm --prefix server run test:performance # fewer database round trips, index use, gzip
 npm --prefix server run test:safety      # wrong passwords, signing staff out, error log, health check, cafe's day
+npm --prefix server run test:staff-orders # orders a waiter takes: prices, stock, bills, cancelling
 npm --prefix server run test:upi         # direct UPI: settings, guest claims, staff confirm/reject, waiter scope
 ```
 

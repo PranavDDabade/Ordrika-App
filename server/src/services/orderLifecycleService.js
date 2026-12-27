@@ -22,7 +22,7 @@ import {
 } from './counterPaymentService.js';
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
-import { assertTableInScope, getWaiterTableIds } from './waiterService.js';
+import { assertTableInScope, formatWaiterOrder, getWaiterTableIds } from './waiterService.js';
 import {
   closeOpenSessionForTable,
   findOpenSession,
@@ -144,6 +144,13 @@ export async function cancelCustomerOrder({ gatewayOptions = {}, ...auth }) {
     );
   }
 
+  if (order.source === 'staff') {
+    throw createLifecycleError(
+      'A staff member placed this order. Please ask them to cancel it.',
+      409
+    );
+  }
+
   await reconcileOrderPayment({ order, ...gatewayOptions });
 
   const orderId = String(order.id || order._id);
@@ -179,6 +186,66 @@ async function auditWaiter({ cafeId, cafeName, user, ...event }) {
       ...event,
     },
   });
+}
+
+/** Takes back an order staff placed by mistake, as long as the kitchen has not accepted it. */
+export async function cancelStaffOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
+  const parsed = Number(String(orderNumber || '').trim());
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw createLifecycleError('Invalid order number.', 400);
+  }
+  const cid = String(cafeId);
+  const order = await prisma.order.findUnique({
+    where: { cafeId_orderNumber: { cafeId: cid, orderNumber: parsed } },
+  });
+  if (!order) throw createLifecycleError('Order not found.', 404);
+  assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), order.tableId);
+  if (order.source !== 'staff') {
+    throw createLifecycleError('Only orders placed by staff can be cancelled here.', 409);
+  }
+  if (order.status === 'cancelled') return { order: formatWaiterOrder(order) };
+  if (order.status !== 'new') {
+    throw createLifecycleError(
+      'The kitchen has already accepted this order. Ask the owner or manager to cancel it.',
+      409
+    );
+  }
+  if (order.paymentStatus !== 'Pending') {
+    throw createLifecycleError(
+      'This order has already been paid. Ask the owner or manager to cancel and refund it.',
+      409
+    );
+  }
+  assertNoUpiClaim([order]);
+
+  const typed = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  const reason = typed || 'Cancelled by staff';
+  const closed = await closeOrder({
+    orderId: order.id,
+    match: {
+      status: 'new',
+      paymentStatus: 'Pending',
+      NOT: { upi: { path: ['status'], equals: 'claimed' } },
+    },
+    nextStatus: 'cancelled',
+    reason,
+  });
+  if (!closed) throw createLifecycleError('This order was just updated. Please refresh.', 409);
+
+  await auditWaiter({
+    cafeId: cid,
+    cafeName,
+    user,
+    event: `Staff cancelled order #${parsed} (Table ${order.tableNumber})`,
+    action: 'staff.order.cancelled',
+    orderId: order.id,
+    orderNumber: parsed,
+    tableNumber: order.tableNumber,
+    previousStatus: 'new',
+    newStatus: 'cancelled',
+    reason: reason.slice(0, 250),
+  });
+  return { order: formatWaiterOrder(closed.order) };
 }
 
 export async function completeServedOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
