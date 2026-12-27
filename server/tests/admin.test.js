@@ -349,7 +349,7 @@ before(async () => {
     orderNumber: 6005,
     status: 'completed',
     paymentMethod: 'pay_at_counter',
-    paymentStatus: 'Pending',
+    paymentStatus: 'Paid',
     totalPaise: 4000,
     createdAt: new Date('2026-12-25T10:00:00.000Z'),
   });
@@ -483,23 +483,37 @@ test('3. Orders: list/filter/pagination, safe details, completion releases table
     409
   );
 
-  // Concurrent completion on #6001 (served -> completed): one 200, one 409, paymentStatus stays untouched, table released!
+  // An unpaid counter order cannot be completed without confirming the money, and a
+  // paymentStatus sent by the browser is ignored
+  const unconfirmed = await apiRequest('/api/admin/orders/6001/status', {
+    method: 'PATCH',
+    token: ownerAToken,
+    body: { status: 'completed', paymentStatus: 'Paid' },
+  });
+  assert.equal(unconfirmed.status, 409);
+  assert.equal(
+    (await prisma.order.findFirst({ where: { cafeId: cafeA.id, orderNumber: 6001 } })).paymentStatus,
+    'Pending'
+  );
+
+  // Concurrent completion on #6001 (served -> completed): one 200, one 409, paid once, table released!
   const [c1, c2] = await Promise.all([
     apiRequest('/api/admin/orders/6001/status', {
       method: 'PATCH',
       token: ownerAToken,
-      body: { status: 'completed', paymentStatus: 'Paid' },
+      body: { status: 'completed', paymentCollected: true, paymentMethod: 'cash' },
     }),
     apiRequest('/api/admin/orders/6001/status', {
       method: 'PATCH',
       token: ownerAToken,
-      body: { status: 'completed' },
+      body: { status: 'completed', paymentCollected: true, paymentMethod: 'cash' },
     }),
   ]);
   assert.deepEqual([c1.status, c2.status].sort((a, b) => a - b), [200, 409]);
   const winner = c1.status === 200 ? c1 : c2;
   assert.equal(winner.data.data.order.status, 'completed');
-  assert.equal(winner.data.data.order.paymentStatus, 'Pending'); // Payment unchanged!
+  assert.equal(winner.data.data.order.paymentStatus, 'Paid');
+  assert.equal(await prisma.counterPayment.count({ where: { orderId: winner.data.data.order.id } }), 1);
   assert.ok(winner.data.data.order.timestampsByStatus.completedAt);
 
   const releasedT1 = await prisma.table.findUnique({ where: { id: tableA1.id } });

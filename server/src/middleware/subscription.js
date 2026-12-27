@@ -53,7 +53,7 @@ export function limitBasicReportRange(req, _res, next) {
 const LIMIT_COUNTERS = {
   maxTables: {
     label: 'tables',
-    count: (cafeId) => prisma.table.count({ where: { cafeId: String(cafeId) } }),
+    count: (cafeId) => prisma.table.count({ where: { cafeId: String(cafeId), retiredAt: null } }),
   },
   maxStaff: {
     label: 'staff members',

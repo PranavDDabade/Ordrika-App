@@ -12,6 +12,11 @@ export const isAwaitingOnlinePayment = (order) =>
 
 /** `t` is the guest-language translator from useT(). */
 export function describeRefund(order, t) {
+  // Money paid at the counter or by direct UPI is given back by the staff, not by the bank
+  if (order?.paymentMethod === 'pay_at_counter' && ['cancelled', 'rejected'].includes(order.status)) {
+    if (order.refundStatus === 'pending') return t('refund.counterPending');
+    if (order.refundStatus === 'processed') return t('refund.counterProcessed');
+  }
   const extra = !['cancelled', 'rejected'].includes(order?.status) ? 'Extra' : '';
   switch (order?.refundStatus) {
     case 'processed':

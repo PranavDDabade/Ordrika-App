@@ -70,7 +70,8 @@ export default function OrderActions({ orderSession, onChanged }) {
             {confirming === 'edit'
               ? t('actions.editConfirm')
               : t('actions.cancelConfirm', { n: order.orderNumber })}
-            {isPaid && ` ${t('actions.refundNote')}`}
+            {isPaid &&
+              ` ${t(order.paymentMethod === 'pay_at_counter' ? 'refund.counterPending' : 'actions.refundNote')}`}
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button

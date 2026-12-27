@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Users } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
+import PaymentMethodButtons from '../../../components/staff/PaymentMethodButtons.jsx';
 import TableSessionSheet from './TableSessionSheet.jsx';
 
 function describePayment(order) {
@@ -26,12 +27,15 @@ export default function TableStatusCard({
     (o) =>
       o.status !== 'served' && (o.paymentMethod === 'pay_at_counter' || o.paymentStatus === 'Paid')
   );
-  const toCollectPaise = openOrders
-    .filter((o) => o.paymentMethod === 'pay_at_counter' && o.paymentStatus !== 'Paid')
-    .reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+  // The session also counts orders that were completed without a payment
+  const toCollectPaise =
+    session?.totals?.outstandingPaise ??
+    openOrders
+      .filter((o) => o.paymentMethod === 'pay_at_counter' && o.paymentStatus !== 'Paid')
+      .reduce((sum, o) => sum + (o.totalPaise || 0), 0);
 
-  const handleClear = async () => {
-    await onClear(table.id, { paymentCollected: toCollectPaise > 0 });
+  const handleClear = async (paymentMethod) => {
+    await onClear(table.id, paymentMethod ? { paymentCollected: true, paymentMethod } : {});
     setIsConfirming(false);
   };
 
@@ -164,27 +168,35 @@ export default function TableStatusCard({
 
       {!isAvailable && toServe.length === 0 && (
         <div className="w-full mt-auto pt-1 flex flex-col gap-2">
+          {isConfirming && toCollectPaise > 0 ? (
+            <PaymentMethodButtons
+              label={
+                isClearing
+                  ? 'Clearing…'
+                  : `Collected ${formatPaise(toCollectPaise)}? Tap how it was paid to clear the table.`
+              }
+              disabled={isClearing}
+              onPick={handleClear}
+            />
+          ) : (
+            <>
           {isConfirming && (
-            <p className="font-sans text-[12px] leading-[18px] text-text">
-              {toCollectPaise > 0
-                ? `Have you collected ${formatPaise(toCollectPaise)}?`
-                : 'Have the guests left?'}
-            </p>
+            <p className="font-sans text-[12px] leading-[18px] text-text">Have the guests left?</p>
           )}
           <button
             type="button"
             disabled={isClearing}
-            onClick={isConfirming ? handleClear : () => setIsConfirming(true)}
+            onClick={isConfirming ? () => handleClear() : () => setIsConfirming(true)}
             className="w-full bg-primary text-surface rounded-md px-3 py-2.5 font-sans font-semibold text-[13px] leading-[18px] disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
           >
             {isClearing
               ? 'Clearing…'
               : isConfirming
-                ? toCollectPaise > 0
-                  ? 'Yes, paid. Clear table'
-                  : 'Yes, clear table'
+                ? 'Yes, clear table'
                 : 'Clear table'}
           </button>
+            </>
+          )}
           {isConfirming && !isClearing && (
             <button
               type="button"

@@ -6,9 +6,24 @@ import {
   releaseTableIfOrderClosed,
   validateOrderTransition,
 } from '../orderService.js';
+import {
+  COUNTER_PAYMENT_METHODS,
+  NOT_COLLECTED,
+  assertNoUpiClaim,
+  isCounterRefundDue,
+  markCounterRefundDue,
+  needsPaymentAtCounter,
+  parseCounterMethod,
+  recordCounterPayment,
+  recordCounterRefund,
+} from '../counterPaymentService.js';
 import { refundCancelledOrder } from '../refundService.js';
 import { afterOrderStatusChange } from '../orderSideEffectsService.js';
-import { emitOrderStatusUpdated, emitTableStatusUpdated } from '../../socket/socketEvents.js';
+import {
+  emitOrderStatusUpdated,
+  emitRefundUpdated,
+  emitTableStatusUpdated,
+} from '../../socket/socketEvents.js';
 import { lockBillingParties, syncBillingPartyPaymentState } from '../tableSessionService.js';
 import {
   ACTIVE_ORDER_STATUSES,
@@ -110,9 +125,9 @@ export async function getAdminDashboard({ cafeId, now = new Date() }) {
         status: { in: ACTIVE_ORDER_STATUSES },
       },
     }),
-    prisma.table.count({ where: { cafeId: cafeUuid } }),
-    prisma.table.count({ where: { cafeId: cafeUuid, status: 'Occupied' } }),
-    prisma.table.count({ where: { cafeId: cafeUuid, status: 'Available' } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null, status: 'Occupied' } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null, status: 'Available' } }),
     prisma.order.findMany({
       where: { cafeId: cafeUuid },
       orderBy: [{ createdAt: 'desc' }, { orderNumber: 'desc' }],
@@ -207,7 +222,7 @@ export async function listAdminOrders({ cafeId, query = {} }) {
 
   if (query.paymentStatus !== undefined && String(query.paymentStatus).trim() !== '') {
     const ps = String(query.paymentStatus).trim();
-    if (!['Paid', 'Pending', 'Failed', 'Refunded', 'Partially refunded'].includes(ps)) {
+    if (!['Paid', 'Pending', 'Failed', 'Refunded', 'Partially refunded', NOT_COLLECTED].includes(ps)) {
       throw createAdminError(`Invalid paymentStatus filter "${ps}".`, 400);
     }
     where.paymentStatus = ps;
@@ -268,6 +283,7 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
 
   const order = await prisma.order.findUnique({
     where: { cafeId_orderNumber: { cafeId: cafeUuid, orderNumber: parsedNumber } },
+    include: { counterPayments: { orderBy: { createdAt: 'asc' } } },
   });
 
   if (!order) {
@@ -304,6 +320,30 @@ export async function getAdminOrderStats({ cafeId }) {
   }
 
   return { byStatus, byPaymentStatus };
+}
+
+/**
+ * Completing an unpaid counter order needs an answer about the money: collected (and how), or
+ * never paid, which needs a reason and does not count as sales.
+ */
+function resolveCompletionPayment(order, body, reason) {
+  if (!needsPaymentAtCounter(order)) return null;
+  assertNoUpiClaim([order]);
+  if (body.paymentCollected === true) {
+    return { collected: true, method: parseCounterMethod(body.paymentMethod) };
+  }
+  if (body.notCollected === true) {
+    if (reason.length < 3) {
+      throw createAdminError('Give a reason for closing this order without payment.', 400);
+    }
+    return { collected: false };
+  }
+  const err = createAdminError(
+    `Order #${order.orderNumber} is not paid yet. Confirm the payment, or close it as not collected.`,
+    409
+  );
+  err.code = 'PAYMENT_NOT_CONFIRMED';
+  throw err;
 }
 
 export async function updateAdminOrderStatus({
@@ -343,7 +383,11 @@ export async function updateAdminOrderStatus({
   }
 
   validateOrderTransition(existing.status, nextStatus);
+  const settlement =
+    nextStatus === 'completed' ? resolveCompletionPayment(existing, body, reason) : null;
   const updateData = buildOrderStatusUpdateData(existing, nextStatus, { reason });
+  if (settlement?.collected) Object.assign(updateData, { paymentStatus: 'Paid', paidAt: new Date() });
+  else if (settlement) updateData.paymentStatus = NOT_COLLECTED;
 
   let updatedOrder = null;
   let releasedTableDoc = null;
@@ -355,6 +399,7 @@ export async function updateAdminOrderStatus({
         id: existing.id,
         cafeId: cafeUuid,
         status: existing.status,
+        ...(settlement ? { paymentStatus: existing.paymentStatus } : {}),
       },
       data: updateData,
     });
@@ -366,7 +411,13 @@ export async function updateAdminOrderStatus({
       );
     }
 
-    updatedOrder = await tx.order.findUnique({ where: { id: existing.id } });
+    updatedOrder = await markCounterRefundDue(
+      tx,
+      await tx.order.findUnique({ where: { id: existing.id } })
+    );
+    if (settlement?.collected) {
+      await recordCounterPayment(tx, { order: updatedOrder, method: settlement.method, user });
+    }
     if (updatedOrder?.billingPartyId) {
       await syncBillingPartyPaymentState(updatedOrder.billingPartyId, tx);
     }
@@ -378,7 +429,9 @@ export async function updateAdminOrderStatus({
     workspaceName,
     user,
     action: 'admin.order.status_updated',
-    event: `Admin order #${updatedOrder.orderNumber}: ${existing.status} -> ${nextStatus}`,
+    event: `Admin order #${updatedOrder.orderNumber}: ${existing.status} -> ${nextStatus}${
+      settlement ? (settlement.collected ? `, paid (${settlement.method})` : `, not collected: ${reason}`) : ''
+    }`,
     orderId: updatedOrder.id,
     orderNumber: updatedOrder.orderNumber,
     tableNumber: updatedOrder.tableNumber,
@@ -407,8 +460,12 @@ export async function updateAdminOrderStatus({
       })) || updatedOrder;
   }
 
+  const counterPayments = await prisma.counterPayment.findMany({
+    where: { orderId: updatedOrder.id },
+    orderBy: { createdAt: 'asc' },
+  });
   return {
-    order: formatAdminOrder(updatedOrder),
+    order: formatAdminOrder({ ...updatedOrder, counterPayments }),
     previousStatus: existing.status,
     newStatus: nextStatus,
   };
@@ -433,6 +490,13 @@ export async function retryAdminOrderRefund({
     throw createAdminError('Only cancelled or rejected orders can be refunded.', 409);
   }
 
+  if (isCounterRefundDue(order) && order.refundStatus !== 'failed') {
+    throw createAdminError(
+      'This order was not paid through its own online payment. Give the money back, then record the refund.',
+      409
+    );
+  }
+
   const refunded = await refundCancelledOrder({
     orderId: order.id,
     reason: order.statusReason,
@@ -452,6 +516,50 @@ export async function retryAdminOrderRefund({
     orderId: order.id,
     orderNumber: order.orderNumber,
     tableNumber: order.tableNumber,
+  });
+
+  return { order: formatAdminOrder(refunded) };
+}
+
+/** Records that the cafe gave a guest their money back for a cancelled order it had been paid for. */
+export async function recordAdminCounterRefund({ cafeId, workspaceName, user, orderNumber, body = {} }) {
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const where = { cafeId_orderNumber: { cafeId: cafeUuid, orderNumber: parseOrderNumber(orderNumber) } };
+  const order = await prisma.order.findUnique({ where });
+  if (!order) throw createAdminError('Order not found.', 404);
+  if (!isCounterRefundDue(order)) {
+    throw createAdminError('This order has no refund waiting to be given.', 409);
+  }
+  const method = parseCounterMethod(body?.paymentMethod, {
+    required: true,
+    allowed: order.billPaymentId ? [...COUNTER_PAYMENT_METHODS, 'online'] : COUNTER_PAYMENT_METHODS,
+  });
+
+  const refunded = await withTransaction(async (tx) => {
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: order.status, paymentStatus: 'Paid' },
+      data: { paymentStatus: 'Refunded', refundStatus: 'processed' },
+    });
+    if (claimed.count !== 1) {
+      throw createAdminError('This refund was already recorded. Please refresh.', 409);
+    }
+    await recordCounterRefund(tx, { order, method, user, note: body?.note });
+    return tx.order.findUnique({
+      where,
+      include: { counterPayments: { orderBy: { createdAt: 'asc' } } },
+    });
+  });
+
+  emitRefundUpdated({ cafeId: cafeUuid, order: refunded });
+  await recordAdminAudit({
+    cafeId: cafeUuid,
+    workspaceName,
+    user,
+    action: 'admin.order.counter_refunded',
+    event: `Refund given for order #${refunded.orderNumber} (${method})`,
+    orderId: refunded.id,
+    orderNumber: refunded.orderNumber,
+    tableNumber: refunded.tableNumber,
   });
 
   return { order: formatAdminOrder(refunded) };

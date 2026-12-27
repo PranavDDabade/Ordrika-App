@@ -415,6 +415,8 @@ export const STRINGS = {
   'upi.gotIt': ['OK, got it', 'ठीक है', 'ठीक आहे'],
   'upi.confirmed': ['UPI payment received. Thank you!', 'UPI भुगतान मिल गया। धन्यवाद!', 'UPI पेमेंट मिळाले. धन्यवाद!'],
   'upi.rejected': ['The cafe could not find this payment: {reason} Check your UPI app and send it again (adding the reference number helps), or pay at the counter.', 'कैफ़े को यह भुगतान नहीं मिला: {reason} अपना UPI ऐप देखकर फिर भेजें (रेफ़रेंस नंबर डालने से मदद मिलती है), या काउंटर पर भुगतान करें।', 'कॅफेला हे पेमेंट सापडले नाही: {reason} तुमचे UPI ॲप तपासून पुन्हा पाठवा (रेफरन्स नंबर टाकल्यास मदत होते), किंवा काउंटरवर पैसे द्या.'],
+  'refund.counterPending': ["Please ask a staff member to give your payment back.", "कृपया अपना भुगतान वापस लेने के लिए स्टाफ़ से कहें।", "कृपया तुमचे पैसे परत घेण्यासाठी कर्मचाऱ्यांना सांगा."],
+  'refund.counterProcessed': ["The cafe has given your payment back.", "कैफ़े ने आपका भुगतान वापस कर दिया है।", "कॅफेने तुमचे पैसे परत केले आहेत."],
   'refund.processed': ["Your payment has been refunded. Banks usually show it within 5–7 working days.", "आपका भुगतान लौटा दिया गया है। बैंक में यह आमतौर पर 5–7 कार्यदिवस में दिखता है।", "तुमचे पैसे परत केले आहेत. बँकेत ते साधारण 5–7 कामकाजाच्या दिवसांत दिसतात."],
   'refund.processedExtra': ["Your extra payment has been refunded. Banks usually show it within 5–7 working days.", "आपका अतिरिक्त भुगतान लौटा दिया गया है। बैंक में यह आमतौर पर 5–7 कार्यदिवस में दिखता है।", "तुमचे जादा पैसे परत केले आहेत. बँकेत ते साधारण 5–7 कामकाजाच्या दिवसांत दिसतात."],
   'refund.pending': ["Your payment is being refunded.", "आपका भुगतान लौटाया जा रहा है।", "तुमचे पैसे परत केले जात आहेत."],

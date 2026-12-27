@@ -191,9 +191,10 @@ export async function resolveWaiterAssistance(requestId) {
 }
 
 /** Completes served orders, closes waiter calls and frees the table. */
-export async function clearWaiterTable(tableId, { paymentCollected = false } = {}) {
+export async function clearWaiterTable(tableId, { paymentCollected = false, paymentMethod } = {}) {
   const res = await apiClient.post(`/waiter/tables/${encodeURIComponent(tableId)}/clear`, {
     paymentCollected,
+    paymentMethod,
   });
   return res?.data || null;
 }
@@ -239,10 +240,10 @@ export async function getWaiterBillingPartyBill(tableId, partyId) {
   return res?.data?.bill || null;
 }
 
-export async function markWaiterBillingPartyPaid(tableId, partyId) {
+export async function markWaiterBillingPartyPaid(tableId, partyId, paymentMethod) {
   const res = await apiClient.post(
     `/waiter/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
-    {}
+    { paymentMethod }
   );
   return res?.data || null;
 }

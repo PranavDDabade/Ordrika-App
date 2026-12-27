@@ -2,6 +2,7 @@ import { prisma, withTransaction } from '../config/db.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
 import { hashTrackingToken } from '../models/Order.js';
 import { handleBillWebhook } from './billPaymentService.js';
+import { NOT_COLLECTED } from './counterPaymentService.js';
 import { handleSubscriptionWebhook } from './subscription/subscriptionBillingService.js';
 import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { resolveCafeBySlug } from './qrService.js';
@@ -79,7 +80,8 @@ function buildCapturedPaymentAndOrderPatches({ order, payment, gatewayPayment = 
 
   if (
     order.paymentMethod !== 'razorpay' &&
-    (order.paymentStatus === 'Paid' || order.status === 'completed')
+    (order.paymentStatus === 'Paid' ||
+      (order.status === 'completed' && order.paymentStatus !== NOT_COLLECTED))
   ) {
     return {
       duplicate: false,

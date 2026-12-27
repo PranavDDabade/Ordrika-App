@@ -2,6 +2,7 @@ import { prisma, withTransaction } from '../config/db.js';
 import { isValidId } from '../utils/id.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
 import { emitTableSessionUpdated, emitTableStatusUpdated, emitUpiPaymentClaimed, emitUpiPaymentDecided } from '../socket/socketEvents.js';
+import { markCounterRefundDue, recordCounterPayment } from './counterPaymentService.js';
 import { findOpenSession, lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 import { formatUpiPayment } from '../utils/formatUpiPayment.js';
 import { getPaymentOptions } from '../utils/paymentOptions.js';
@@ -219,7 +220,7 @@ async function decide({ cafeId, user, paymentId, decision, reason = '' }) {
 
     const now = new Date();
     for (const ord of matchingOrders) {
-      const updated = await tx.order.update({
+      let updated = await tx.order.update({
         where: { id: ord.id },
         data:
           decision === 'confirmed'
@@ -231,6 +232,16 @@ async function decide({ cafeId, user, paymentId, decision, reason = '' }) {
                 upi: { ...(ord.upi || {}), status: 'rejected', rejectReason: reason },
               },
       });
+      if (decision === 'confirmed' && ord.paymentStatus === 'Pending') {
+        await recordCounterPayment(tx, {
+          order: updated,
+          method: 'upi',
+          user: { id: user.id || user._id, name: user.name },
+          upiPaymentId: payment.id,
+        });
+        // The order may have been cancelled while the payment waited to be checked
+        updated = await markCounterRefundDue(tx, updated);
+      }
       orders.push(updated);
     }
 

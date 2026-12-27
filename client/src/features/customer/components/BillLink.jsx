@@ -21,7 +21,7 @@ export default function BillLink({ className = '' }) {
   const hasBillOrder = orderSessions.some(
     (s) =>
       s.order?.paymentMethod === 'pay_at_counter' &&
-      s.order?.paymentStatus !== 'Paid' &&
+      s.order?.paymentStatus === 'Pending' &&
       !['cancelled', 'rejected'].includes(s.order?.status)
   );
   if (!payAfterMeal || qrStatus !== 'valid' || !hasBillOrder) return null;

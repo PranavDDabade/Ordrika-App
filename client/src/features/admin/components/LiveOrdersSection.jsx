@@ -9,9 +9,13 @@ import {
   getAdminOrderDetails,
   getAdminOrders,
   getAdminOrderStats,
+  recordAdminCounterRefund,
   refundAdminOrder,
   updateAdminOrderStatus,
 } from '../../../services/adminService';
+import PaymentMethodButtons, {
+  PAYMENT_METHOD_NAMES,
+} from '../../../components/staff/PaymentMethodButtons.jsx';
 import OrderNote from '../../../shared/components/OrderNote.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
@@ -21,6 +25,22 @@ const REFUND_LABELS = {
   processed: 'Refunded',
   failed: 'Refund failed',
 };
+
+/** Counter money is given back by staff, so "in progress" would be wrong until they do it. */
+function refundLabel(order) {
+  if (order?.refundStatus === 'pending' && isRefundToGive(order)) return 'Refund to give';
+  return REFUND_LABELS[order?.refundStatus] || '';
+}
+
+function isRefundToGive(order) {
+  return (
+    ['cancelled', 'rejected'].includes(order?.status) &&
+    order.paymentMethod === 'pay_at_counter' &&
+    order.paymentStatus === 'Paid'
+  );
+}
+
+const NOT_COLLECTED_VALUE = 'not_collected';
 
 function padTwo(num) {
   return String(num ?? 0).padStart(2, '0');
@@ -157,10 +177,22 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
     }
   };
 
+  const confirmOrder = confirmState
+    ? [selectedOrder, ...orders].find((o) => o?.orderNumber === confirmState.orderNumber)
+    : null;
+  const isCancellingPaid =
+    ['cancelled', 'rejected'].includes(confirmState?.nextStatus) &&
+    confirmOrder?.paymentStatus === 'Paid';
+  const willRefund = isCancellingPaid && confirmOrder.paymentMethod === 'razorpay';
+  const needsSettlement =
+    confirmState?.nextStatus === 'completed' &&
+    confirmOrder?.paymentMethod === 'pay_at_counter' &&
+    confirmOrder?.paymentStatus === 'Pending';
+
   const handleExecuteStatusTransition = async (event) => {
     if (event) event.preventDefault();
     if (!confirmState) return;
-    const { orderNumber, nextStatus, selectedReason = '', reason = '' } = confirmState;
+    const { orderNumber, nextStatus, selectedReason = '', reason = '', settlement = '' } = confirmState;
     const isTermination = nextStatus === 'cancelled' || nextStatus === 'rejected';
     const manualReason = String(reason || '').trim();
 
@@ -180,12 +212,31 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
       }
     }
 
+    let payment;
+    if (needsSettlement) {
+      if (!settlement) {
+        setActionError('Choose how the guest paid, or that the payment was not collected.');
+        return;
+      }
+      if (settlement === NOT_COLLECTED_VALUE) {
+        if (manualReason.length < 3) {
+          setActionError('Give a reason for closing this order without payment.');
+          return;
+        }
+        resolvedReason = manualReason;
+        payment = { notCollected: true };
+      } else {
+        payment = { paymentCollected: true, paymentMethod: settlement };
+      }
+    }
+
     setUpdatingOrderNum(orderNumber);
     setActionError('');
     try {
       const res = await updateAdminOrderStatus(orderNumber, {
         status: nextStatus,
         reason: resolvedReason.slice(0, 250),
+        payment,
       });
       setConfirmState(null);
       if (selectedOrder && selectedOrder.orderNumber === orderNumber && res?.order) {
@@ -194,6 +245,19 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
       await loadData({ silent: true });
     } catch (err) {
       setActionError(err?.message || 'Unable to update order status.');
+    } finally {
+      setUpdatingOrderNum(null);
+    }
+  };
+
+  const handleCounterRefund = async (orderNumber, method) => {
+    setUpdatingOrderNum(orderNumber);
+    setActionError('');
+    try {
+      setSelectedOrder(await recordAdminCounterRefund(orderNumber, method));
+      await loadData({ silent: true });
+    } catch (err) {
+      setActionError(err?.message || 'Unable to record this refund.');
     } finally {
       setUpdatingOrderNum(null);
     }
@@ -216,13 +280,6 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
     }
   };
 
-  const confirmOrder = confirmState
-    ? [selectedOrder, ...orders].find((o) => o?.orderNumber === confirmState.orderNumber)
-    : null;
-  const willRefund =
-    ['cancelled', 'rejected'].includes(confirmState?.nextStatus) &&
-    confirmOrder?.paymentMethod === 'razorpay' &&
-    confirmOrder?.paymentStatus === 'Paid';
 
   return (
     <>
@@ -329,6 +386,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
             <option value="Failed">Failed</option>
             <option value="Refunded">Refunded</option>
             <option value="Partially refunded">Partially refunded</option>
+            <option value="Not collected">Not collected</option>
           </select>
 
           <select
@@ -460,7 +518,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                         {['pending', 'failed'].includes(order.refundStatus) && (
                           <span className="text-danger font-semibold">
                             {' '}
-                            · {REFUND_LABELS[order.refundStatus]}
+                            · {refundLabel(order)}
                           </span>
                         )}
                       </span>
@@ -642,12 +700,21 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                     {selectedOrder.paymentStatus}
                   </span>
                 </div>
-                {REFUND_LABELS[selectedOrder.refundStatus] && (
+                {(selectedOrder.counterPayments || []).map((entry) => (
+                  <div key={entry.kind} className="flex items-center justify-between gap-2 text-muted">
+                    <span>{entry.kind === 'refund' ? 'Given back' : 'Collected'}</span>
+                    <span className="text-right">
+                      {formatPaise(entry.amountPaise)} · {PAYMENT_METHOD_NAMES[entry.method] || entry.method}
+                      {entry.recordedByName ? ` · ${entry.recordedByName}` : ''} · {formatShortTime(entry.createdAt)}
+                    </span>
+                  </div>
+                ))}
+                {refundLabel(selectedOrder) && (
                   <div className="flex items-center justify-between gap-2 text-muted">
                     <span>Refund</span>
                     <span className="flex items-center gap-2">
                       <span className={selectedOrder.refundStatus === 'failed' ? 'text-danger' : ''}>
-                        {REFUND_LABELS[selectedOrder.refundStatus]}
+                        {refundLabel(selectedOrder)}
                       </span>
                       {selectedOrder.refundStatus === 'failed' &&
                         ['cancelled', 'rejected'].includes(selectedOrder.status) && (
@@ -661,6 +728,16 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                           </button>
                         )}
                     </span>
+                  </div>
+                )}
+                {isRefundToGive(selectedOrder) && (
+                  <div className="rounded-md bg-warning/60 px-3 py-2.5 my-1">
+                    <PaymentMethodButtons
+                      label={`${selectedOrder.paidOnGroupBill ? 'Paid online with the group bill. ' : ''}Give back ${formatPaise(selectedOrder.totalPaise)}, then tap how you returned it.`}
+                      methods={['cash', 'card', 'upi', ...(selectedOrder.paidOnGroupBill ? ['online'] : [])]}
+                      disabled={updatingOrderNum === selectedOrder.orderNumber}
+                      onPick={(method) => handleCounterRefund(selectedOrder.orderNumber, method)}
+                    />
                   </div>
                 )}
                 <div className="flex items-center justify-between pt-1">
@@ -779,7 +856,50 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                     Razorpay.
                   </strong>
                 )}
+                {isCancellingPaid && !willRefund && (
+                  <strong className="block pt-2 text-text">
+                    The guest already paid {formatPaise(confirmOrder.totalPaise)}. Give it back, then
+                    record the refund on this order.
+                  </strong>
+                )}
               </p>
+
+              {needsSettlement && (
+                <div className="flex flex-col gap-2">
+                  <PaymentMethodButtons
+                    label={`Collected ${formatPaise(confirmOrder.totalPaise)}? How was it paid?`}
+                    value={confirmState.settlement || ''}
+                    onPick={(settlement) => {
+                      setActionError('');
+                      setConfirmState((prev) => (prev ? { ...prev, settlement } : null));
+                    }}
+                  />
+                  <label className="flex items-center gap-2 font-sans text-[13px] text-text">
+                    <input
+                      type="checkbox"
+                      checked={confirmState.settlement === NOT_COLLECTED_VALUE}
+                      onChange={(e) => {
+                        setActionError('');
+                        const settlement = e.target.checked ? NOT_COLLECTED_VALUE : '';
+                        setConfirmState((prev) => (prev ? { ...prev, settlement } : null));
+                      }}
+                    />
+                    Not collected (does not count as sales)
+                  </label>
+                  {confirmState.settlement === NOT_COLLECTED_VALUE && (
+                    <input
+                      aria-label="Reason the payment was not collected"
+                      value={confirmState.reason || ''}
+                      maxLength={200}
+                      onChange={(e) =>
+                        setConfirmState((prev) => (prev ? { ...prev, reason: e.target.value } : null))
+                      }
+                      placeholder="Reason, e.g. guests left without paying"
+                      className="w-full rounded-md bg-background px-3 py-2 font-sans text-[13px] text-text border border-border focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  )}
+                </div>
+              )}
 
               {(confirmState.nextStatus === 'cancelled' ||
                 confirmState.nextStatus === 'rejected') && (

@@ -89,8 +89,12 @@ export async function getAdminOrderDetails(orderNumber) {
   return res?.data?.order || null;
 }
 
-export async function updateAdminOrderStatus(orderNumber, { status, reason } = {}) {
-  const payload = { status };
+/**
+ * Completing an unpaid counter order also needs `payment`: { paymentCollected: true, paymentMethod }
+ * or { notCollected: true } with a reason.
+ */
+export async function updateAdminOrderStatus(orderNumber, { status, reason, payment } = {}) {
+  const payload = { status, ...(payment || {}) };
   if (typeof reason === 'string' && reason.trim()) {
     payload.reason = reason.trim();
   }
@@ -105,6 +109,15 @@ export async function refundAdminOrder(orderNumber) {
   const res = await apiClient.post(
     `/admin/orders/${encodeURIComponent(String(orderNumber))}/refund`,
     {}
+  );
+  return res?.data?.order || null;
+}
+
+/** Records that the guest got their money back at the counter. */
+export async function recordAdminCounterRefund(orderNumber, paymentMethod) {
+  const res = await apiClient.post(
+    `/admin/orders/${encodeURIComponent(String(orderNumber))}/counter-refund`,
+    { paymentMethod }
   );
   return res?.data?.order || null;
 }
@@ -213,10 +226,10 @@ export async function getAdminBillingPartyBill(tableId, partyId) {
   return res?.data?.bill || null;
 }
 
-export async function markAdminBillingPartyPaid(tableId, partyId) {
+export async function markAdminBillingPartyPaid(tableId, partyId, paymentMethod) {
   const res = await apiClient.post(
     `/admin/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
-    {}
+    { paymentMethod }
   );
   return res?.data || null;
 }

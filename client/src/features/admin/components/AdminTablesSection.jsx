@@ -760,8 +760,8 @@ export default function AdminTablesSection({ realtimeTick = 0 }) {
                 Delete Table {deleteTarget.number}?
               </h3>
               <p className="font-sans text-[13px] text-muted">
-                Tables with active orders cannot be deleted. Deleting removes this table and its QR
-                association.
+                This takes the table off your floor and stops its QR code. Its past orders and
+                payments stay in your reports. Tables with open or unpaid orders cannot be deleted.
               </p>
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button

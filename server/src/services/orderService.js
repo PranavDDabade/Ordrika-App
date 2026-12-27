@@ -711,7 +711,7 @@ export async function createPublicOrder({ cafe, table, payload, participantToken
       });
 
       const occupied = await tx.table.updateMany({
-        where: { id: tableId, cafeId },
+        where: { id: tableId, cafeId, retiredAt: null },
         data: { status: 'Occupied', activeOrderId: inserted.id },
       });
       if (occupied.count !== 1) {

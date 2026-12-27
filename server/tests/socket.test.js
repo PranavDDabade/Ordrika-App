@@ -560,7 +560,7 @@ test('21–32. Real-time event delivery across order lifecycle, Razorpay visibil
   await apiRequest(`/api/admin/orders/${counterOrderNum}/status`, {
     method: 'PATCH',
     token: ownerAToken,
-    body: { status: 'completed' },
+    body: { status: 'completed', paymentCollected: true, paymentMethod: 'cash' },
   });
   assert.equal((await cDoneP).status, 'completed');
   assert.equal((await kDoneP).status, 'completed');

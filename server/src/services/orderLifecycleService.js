@@ -13,10 +13,23 @@ import {
   releaseTableIfOrderClosed,
 } from './orderService.js';
 import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './paymentService.js';
+import {
+  assertNoUpiClaim,
+  markCounterRefundDue,
+  needsPaymentAtCounter,
+  parseCounterMethod,
+  recordCounterPayment,
+} from './counterPaymentService.js';
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { assertTableInScope, getWaiterTableIds } from './waiterService.js';
-import { closeOpenSessionForTable, lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
+import {
+  closeOpenSessionForTable,
+  findOpenSession,
+  findUnpaidSessionOrders,
+  lockBillingParties,
+  syncBillingPartyPaymentState,
+} from './tableSessionService.js';
 
 const CLOSED_STATUSES = ['completed', 'cancelled', 'rejected'];
 const HOUR_MS = 60 * 60 * 1000;
@@ -27,7 +40,11 @@ function createLifecycleError(message, statusCode) {
   return err;
 }
 
-async function closeOrder({ orderId, match, nextStatus, reason = '', markPaid = false }) {
+/**
+ * Closes an order. `collect` ({ method, user }) also records the counter payment if one is still
+ * due. Returns null when someone else changed the order first.
+ */
+async function closeOrder({ orderId, match, nextStatus, reason = '', collect = null }) {
   const id = String(orderId);
   const result = await withTransaction(async (tx) => {
     const bill = await tx.order.findUnique({ where: { id }, select: { billingPartyId: true } });
@@ -36,16 +53,24 @@ async function closeOrder({ orderId, match, nextStatus, reason = '', markPaid = 
     if (!order) return null;
 
     const previousStatus = order.status;
-    const updateData = buildOrderStatusUpdateData(order, nextStatus, { reason });
-    if (markPaid && order.paymentStatus !== 'Paid') {
+    // Already completed without a payment: only the money is still missing
+    const updateData =
+      previousStatus === nextStatus ? {} : buildOrderStatusUpdateData(order, nextStatus, { reason });
+    const collecting = Boolean(collect) && needsPaymentAtCounter(order);
+    if (collecting) {
+      assertNoUpiClaim([order]);
       updateData.paymentStatus = 'Paid';
       updateData.paidAt = new Date();
     }
 
-    const updatedOrder = await tx.order.update({
-      where: { id: order.id },
+    const claimed = await tx.order.updateMany({
+      where: { id: order.id, status: previousStatus, paymentStatus: order.paymentStatus },
       data: updateData,
     });
+    if (claimed.count !== 1) return null;
+    let updatedOrder = await tx.order.findUnique({ where: { id: order.id } });
+    if (collecting) await recordCounterPayment(tx, { order: updatedOrder, ...collect });
+    updatedOrder = await markCounterRefundDue(tx, updatedOrder);
     if (updatedOrder.billingPartyId) {
       await syncBillingPartyPaymentState(updatedOrder.billingPartyId, tx);
     }
@@ -57,7 +82,7 @@ async function closeOrder({ orderId, match, nextStatus, reason = '', markPaid = 
     const { order, previousStatus, table } = result;
     emitOrderStatusUpdated({ cafeId: order.cafeId, order, previousStatus });
     if (table) emitTableStatusUpdated({ cafeId: order.cafeId, table });
-    await afterOrderStatusChange({ order });
+    if (previousStatus !== order.status) await afterOrderStatusChange({ order });
   }
   return result;
 }
@@ -143,10 +168,6 @@ export async function cancelCustomerOrder({ gatewayOptions = {}, ...auth }) {
   return { order: formatPublicOrderSummary(refunded || closed.order, cafe) };
 }
 
-function needsPaymentAtCounter(order) {
-  return order.paymentMethod === 'pay_at_counter' && order.paymentStatus !== 'Paid';
-}
-
 async function auditWaiter({ cafeId, cafeName, user, ...event }) {
   await prisma.securityEvent.create({
     data: {
@@ -178,12 +199,13 @@ export async function completeServedOrder({ cafeId, cafeName, user, orderNumber,
   if (needsPaymentAtCounter(order) && body?.paymentCollected !== true) {
     throw createLifecycleError('Confirm that the payment was collected first.', 409);
   }
+  const method = parseCounterMethod(body?.paymentMethod);
 
   const closed = await closeOrder({
     orderId: order.id,
     match: { status: 'served' },
     nextStatus: 'completed',
-    markPaid: needsPaymentAtCounter(order),
+    collect: { method, user },
   });
   if (!closed) throw createLifecycleError('This order was just updated. Please refresh.', 409);
 
@@ -215,8 +237,11 @@ export async function clearTable({
   }
   const cid = String(cafeId);
   const tid = String(tableId).trim();
+  const method = parseCounterMethod(body?.paymentMethod);
 
-  const table = await prisma.table.findFirst({ where: { id: tid, cafeId: cid } });
+  const table = await prisma.table.findFirst({
+    where: { id: tid, cafeId: cid, retiredAt: null },
+  });
   if (!table) throw createLifecycleError('Table not found.', 404);
   assertTableInScope(await getWaiterTableIds({ cafeId: cid, user }), table.id);
 
@@ -258,18 +283,35 @@ export async function clearTable({
     throw createLifecycleError(`Not served yet: ${numbers}. Serve or cancel first.`, 409);
   }
 
-  const toCollect = served.filter(needsPaymentAtCounter);
+  // Orders completed without a payment are no longer open, but their money is still owed
+  const session = await findOpenSession({ cafeId: cid, tableId: table.id });
+  const completedUnpaid = session
+    ? (await findUnpaidSessionOrders(session)).filter((o) => o.status === 'completed')
+    : [];
+
+  const toCollect = [...served.filter(needsPaymentAtCounter), ...completedUnpaid];
   if (toCollect.length > 0 && body?.paymentCollected !== true) {
     throw createLifecycleError('Confirm that the payment was collected first.', 409);
   }
 
-  for (const order of served) {
-    await closeOrder({
+  assertNoUpiClaim(toCollect);
+
+  for (const order of [...served, ...completedUnpaid]) {
+    const closed = await closeOrder({
       orderId: order.id,
-      match: { status: 'served' },
+      match: { status: order.status },
       nextStatus: 'completed',
-      markPaid: needsPaymentAtCounter(order),
+      collect: body?.paymentCollected === true ? { method, user } : null,
     });
+    // Null means someone else got there first, which is fine if they finished it
+    const current =
+      closed?.order || (await prisma.order.findUnique({ where: { id: order.id } }));
+    if (current.status !== 'completed' || needsPaymentAtCounter(current)) {
+      throw createLifecycleError(
+        `Order #${order.orderNumber} was just updated. Please check the table and try again.`,
+        409
+      );
+    }
   }
   for (const order of unpaidOnline) {
     await closeOrder({

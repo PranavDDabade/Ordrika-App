@@ -204,6 +204,7 @@ export async function listWaiterTables({ cafeId, user, query = {} }) {
 
   const where = {
     cafeId: cid,
+    retiredAt: null,
     ...(scopedToWaiter ? { OR: [{ assignedWaiterId: uid }, { assignedWaiterId: null }] } : {}),
   };
 
@@ -601,9 +602,9 @@ export async function getWaiterStats({ cafeId, user, now = new Date() }) {
     ordersServedTodayCount,
     pendingAssistanceCount,
   ] = await Promise.all([
-    prisma.table.count({ where: { cafeId: cid, ...tablesFilter } }),
-    prisma.table.count({ where: { cafeId: cid, status: 'Occupied', ...tablesFilter } }),
-    prisma.table.count({ where: { cafeId: cid, status: 'Available', ...tablesFilter } }),
+    prisma.table.count({ where: { cafeId: cid, retiredAt: null, ...tablesFilter } }),
+    prisma.table.count({ where: { cafeId: cid, retiredAt: null, status: 'Occupied', ...tablesFilter } }),
+    prisma.table.count({ where: { cafeId: cid, retiredAt: null, status: 'Available', ...tablesFilter } }),
     prisma.order.count({
       where: {
         cafeId: cid,

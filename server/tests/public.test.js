@@ -1027,12 +1027,14 @@ test('16d. A freed table starts a new visit: next guests never see the previous 
   // The bill is still unpaid, so the table waits for staff to clear it
   const waiting = await prisma.table.findUnique({ where: { id: visitTable.id } });
   assert.equal(waiting.status, 'Occupied');
-  await clearTable({
+  const clearDetails = {
     cafeId: testCafe.id,
     cafeName: testCafe.name,
     user: { name: 'Owner', role: 'owner' },
     tableId: visitTable.id,
-  });
+  };
+  await assert.rejects(clearTable(clearDetails), /payment was collected/);
+  await clearTable({ ...clearDetails, body: { paymentCollected: true, paymentMethod: 'cash' } });
   const freed = await prisma.table.findUnique({ where: { id: visitTable.id } });
   assert.equal(freed.status, 'Available');
   assert.ok(freed.sittingStartedAt instanceof Date);

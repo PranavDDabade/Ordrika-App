@@ -6,22 +6,15 @@ import { formatRejection } from '../../utils/formatRejection.js';
 export const ADMIN_ROLES = Object.freeze(['owner', 'manager']);
 export const ACTIVE_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready', 'served']);
 
+/** Only money the cafe has received counts as sales. A completed order can still be unpaid. */
 export const ELIGIBLE_REVENUE_WHERE = Object.freeze({
   status: { notIn: ['cancelled', 'rejected'] },
-  OR: [
-    { paymentMethod: 'razorpay', paymentStatus: 'Paid' },
-    { paymentMethod: 'pay_at_counter', paymentStatus: 'Paid' },
-    { paymentMethod: 'pay_at_counter', status: 'completed' },
-  ],
+  paymentStatus: 'Paid',
 });
 
 export function isEligibleOrderRevenue(order) {
   if (!order || order.status === 'cancelled' || order.status === 'rejected') return false;
-  if (order.paymentMethod === 'razorpay' && order.paymentStatus === 'Paid') return true;
-  if (order.paymentMethod === 'pay_at_counter' && (order.paymentStatus === 'Paid' || order.status === 'completed')) {
-    return true;
-  }
-  return false;
+  return order.paymentStatus === 'Paid';
 }
 
 export function createAdminError(message, statusCode) {
@@ -150,6 +143,17 @@ export function formatAdminOrder(order) {
     paymentStatus: order.paymentStatus,
     paidAt: order.paidAt || null,
     refundStatus: order.refundStatus || 'none',
+    // Paid online as part of a whole bill, so its refund is made from the Razorpay dashboard
+    paidOnGroupBill: Boolean(order.billPaymentId),
+    // Only filled in where the caller loaded them (order details)
+    counterPayments: (order.counterPayments || []).map((entry) => ({
+      kind: entry.kind,
+      method: entry.method,
+      amountPaise: entry.amountPaise,
+      note: entry.note,
+      recordedByName: entry.recordedByName,
+      createdAt: entry.createdAt,
+    })),
     status: order.status,
     statusReason: order.statusReason || '',
     noteTag: order.noteTag || null,

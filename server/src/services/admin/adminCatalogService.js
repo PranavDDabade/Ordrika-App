@@ -19,7 +19,12 @@ import {
 } from '../../socket/socketEvents.js';
 import { decryptQrToken, encryptQrToken } from '../../utils/tokenCrypto.js';
 import { getCafeBasics } from '../../utils/cafeBasics.js';
-import { closeOpenSessionForTable, findOpenSessionsByTable } from '../tableSessionService.js';
+import {
+  closeOpenSessionForTable,
+  findOpenSession,
+  findOpenSessionsByTable,
+  findUnpaidSessionOrders,
+} from '../tableSessionService.js';
 
 const ITEM_AVAILABILITIES = ['Available', 'Sold out'];
 const CATEGORY_VISIBILITIES = ['Published', 'Hidden'];
@@ -704,7 +709,7 @@ async function resolveAssignedWaiter(cafeUuid, waiterId) {
 export async function listAdminTables({ cafeId, query = {} }) {
   const cafeUuid = toObjectId(cafeId, 'cafeId');
   const { page, limit, skip } = parsePagination(query, 50, 100);
-  const where = { cafeId: cafeUuid };
+  const where = { cafeId: cafeUuid, retiredAt: null };
 
   if (query.area) {
     if (!TABLE_AREAS.includes(query.area)) {
@@ -845,7 +850,7 @@ export async function getAdminTable({ cafeId, tableId }) {
   const tableUuid = toObjectId(tableId, 'tableId');
 
   const table = await prisma.table.findFirst({
-    where: { id: tableUuid, cafeId: cafeUuid },
+    where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null },
     include: { assignedWaiter: { select: { id: true, name: true, status: true } } },
   });
 
@@ -863,11 +868,21 @@ export async function getAdminTable({ cafeId, tableId }) {
   return { table: formatAdminTable(table, activeOrder) };
 }
 
+/** The table's guests still owe money: closing their session would hide the bill. */
+async function assertNothingOwed({ cafeId, tableId, action }, tx = null) {
+  const session = await findOpenSession({ cafeId, tableId }, tx);
+  const unpaid = session ? await findUnpaidSessionOrders(session, tx) : [];
+  if (unpaid.length > 0) {
+    const numbers = unpaid.map((o) => `#${o.orderNumber}`).join(', ');
+    throw createAdminError(`Cannot ${action}: ${numbers} not paid yet. Settle the bill first.`, 409);
+  }
+}
+
 export async function updateAdminTable({ cafeId, workspaceName, user, tableId, body = {} }) {
   const cafeUuid = toObjectId(cafeId, 'cafeId');
   const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
@@ -906,6 +921,7 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
       );
     }
     if (body.status === 'Available' && table.status !== 'Available') {
+      await assertNothingOwed({ cafeId: cafeUuid, tableId: table.id, action: 'free this table' });
       data.sittingStartedAt = new Date();
       freedByHand = true;
     }
@@ -954,11 +970,15 @@ export async function updateAdminTable({ cafeId, workspaceName, user, tableId, b
   return { table: formatAdminTable(updated, activeOrder) };
 }
 
+/**
+ * Takes a table off the floor. The row stays, so its orders, bills and payments keep their history;
+ * its number becomes free for a new table and its QR code stops working.
+ */
 export async function deleteAdminTable({ cafeId, workspaceName, user, tableId }) {
   const cafeUuid = toObjectId(cafeId, 'cafeId');
   const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
@@ -979,8 +999,27 @@ export async function deleteAdminTable({ cafeId, workspaceName, user, tableId })
     throw createAdminError('Cannot delete a table with active orders.', 409);
   }
 
-  await closeOpenSessionForTable({ cafeId: cafeUuid, tableId: table.id, reason: 'table_deleted', user });
-  await prisma.table.delete({ where: { id: table.id } });
+  await withTransaction(async (tx) => {
+    await assertNothingOwed({ cafeId: cafeUuid, tableId: table.id, action: 'delete this table' }, tx);
+    // A new order sets activeOrderId on this row, so an order placed meanwhile stops the removal
+    const retired = await tx.table.updateMany({
+      where: { id: table.id, retiredAt: null, activeOrderId: null },
+      data: {
+        ...buildRevokedQrFields(table.qrConfig || {}),
+        retiredAt: new Date(),
+        number: `${table.number} (removed ${table.id})`,
+        status: 'Available',
+        assignedWaiterId: null,
+      },
+    });
+    if (retired.count !== 1) {
+      throw createAdminError('Cannot delete a table with an active order.', 409);
+    }
+    await closeOpenSessionForTable(
+      { cafeId: cafeUuid, tableId: table.id, reason: 'table_deleted', user },
+      tx
+    );
+  });
 
   await recordAdminAudit({
     cafeId: cafeUuid,
@@ -998,7 +1037,7 @@ export async function assignWaiterToTable({ cafeId, workspaceName, user, tableId
   const cafeUuid = toObjectId(cafeId, 'cafeId');
   const tableUuid = toObjectId(tableId, 'tableId');
 
-  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } });
+  const table = await prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } });
   if (!table) {
     throw createAdminError('Table not found.', 404);
   }
@@ -1063,7 +1102,7 @@ export async function listAdminQrCodes({ cafeId }) {
   const [cafe, tables] = await Promise.all([
     getCafeBasics(cafeUuid),
     prisma.table.findMany({
-      where: { cafeId: cafeUuid },
+      where: { cafeId: cafeUuid, retiredAt: null },
       orderBy: { number: 'asc' },
     }),
   ]);
@@ -1079,7 +1118,7 @@ export async function getTableQrCode({ cafeId, tableId }) {
 
   const [cafe, table] = await Promise.all([
     getCafeBasics(cafeUuid),
-    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } }),
   ]);
 
   if (!table) {
@@ -1115,7 +1154,7 @@ export async function regenerateTableQrCode({ cafeId, workspaceName, user, table
 
   const [cafe, table] = await Promise.all([
     getCafeBasics(cafeUuid),
-    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } }),
   ]);
 
   if (!table) {
@@ -1160,7 +1199,7 @@ export async function revokeTableQrCode({ cafeId, workspaceName, user, tableId }
 
   const [cafe, table] = await Promise.all([
     getCafeBasics(cafeUuid),
-    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid } }),
+    prisma.table.findFirst({ where: { id: tableUuid, cafeId: cafeUuid, retiredAt: null } }),
   ]);
 
   if (!table) {

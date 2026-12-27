@@ -164,6 +164,7 @@ export async function resolveTableByQrToken(
     where: {
       cafeId: cafe.id,
       qrTokenHash,
+      retiredAt: null,
     },
   });
 

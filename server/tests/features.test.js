@@ -410,7 +410,7 @@ test('6. Loyalty + messages: earn on serve, OTP to redeem, points discount, refu
   assert.equal(account.name, 'Asha');
   assert.equal((await prisma.order.findFirst({ where: { cafeId: cafe.id, orderNumber: num } })).loyaltyPointsEarned, 42);
   // Serving can't credit twice
-  await api(`/api/admin/orders/${num}/status`, { method: 'PATCH', token: ownerToken, body: { status: 'completed' } });
+  await api(`/api/admin/orders/${num}/status`, { method: 'PATCH', token: ownerToken, body: { status: 'completed', paymentCollected: true, paymentMethod: 'cash' } });
   account = await prisma.loyaltyAccount.findUnique({ where: { cafeId_phone: { cafeId: cafe.id, phone: '919876543210' } } });
   assert.equal(account.pointsBalance, 42);
 

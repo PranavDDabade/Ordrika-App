@@ -1,6 +1,7 @@
 import { prisma } from '../config/db.js';
 import { getRazorpayGateway } from './razorpayClient.js';
 import { emitRefundUpdated } from '../socket/socketEvents.js';
+import { isCounterRefundDue } from './counterPaymentService.js';
 
 const MAX_REFUND_ATTEMPTS = 5;
 const RETRY_BACKOFF_MS = 5 * 60 * 1000;
@@ -14,6 +15,10 @@ function describeGatewayError(err) {
 }
 
 async function updateOrderRefund(payment, refundStatus) {
+  const current = await prisma.order.findUnique({ where: { id: payment.orderId } });
+  // This online payment was an extra one. The counter money is still owed, so keep showing that.
+  if (current && isCounterRefundDue(current)) return current;
+
   let order = await prisma.order.update({
     where: { id: payment.orderId },
     data: { refundStatus },
@@ -127,7 +132,12 @@ export async function refundCancelledOrder({ orderId, reason, razorpayGateway, r
   const payment = await prisma.payment.findFirst({
     where: { orderId: oid, provider: 'razorpay', status: 'captured' },
   });
-  if (!payment) return null;
+  if (!payment) {
+    // Paid at the counter, by direct UPI or on a group bill: staff give this money back themselves
+    if (!isCounterRefundDue(order)) return null;
+    emitRefundUpdated({ cafeId: order.cafeId, order });
+    return order;
+  }
 
   return (
     (await refundPayment({ paymentId: payment.id, reason, razorpayGateway, razorpayConfig })) ||

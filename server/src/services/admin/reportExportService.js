@@ -57,7 +57,17 @@ const PAYMENT_METHOD_LABELS = Object.freeze({
   razorpay: 'Online (Razorpay)',
   pay_at_counter: 'Pay at Counter',
   upi: 'Direct UPI',
+  cash: 'Cash',
+  card: 'Card at Counter',
 });
+
+/** How the money really came in, where staff recorded it; otherwise how the guest chose to pay. */
+function paymentMethodKey(order) {
+  if (order.paymentMethod === 'razorpay' || order.billPaymentId) return 'razorpay';
+  const recorded = (order.counterPayments || []).find((entry) => entry.kind === 'payment')?.method;
+  if (recorded && PAYMENT_METHOD_LABELS[recorded]) return recorded;
+  return order.upi?.chosen ? 'upi' : 'pay_at_counter';
+}
 
 function toInr(paise) {
   return Math.round(Number(paise || 0)) / 100;
@@ -246,7 +256,7 @@ export async function buildOverviewExcelBuffer({
     totalTaxPaise += tax;
     totalRefundedPaise += refunded;
 
-    const methodKey = ord.upi?.chosen ? 'upi' : ord.paymentMethod || 'pay_at_counter';
+    const methodKey = paymentMethodKey(ord);
     const pmCur = paymentMethodAgg.get(methodKey) || { count: 0, netPaise: 0 };
     pmCur.count += 1;
     pmCur.netPaise += net;
@@ -334,7 +344,7 @@ export async function buildOverviewExcelBuffer({
     ['Tax Collected (INR)', toInr(totalTaxPaise), 'Tax across eligible orders', CURRENCY_FORMAT],
     ['Refunded Amount (INR)', toInr(totalRefundedPaise), 'Verified Razorpay refunds on eligible orders', CURRENCY_FORMAT],
     ['Average Order Value (INR)', toInr(overview.summary.averageOrderValuePaise), 'Net sales / eligible orders', CURRENCY_FORMAT],
-    ['Eligible Settled Orders', overview.summary.ordersCount, 'Paid online or completed/paid counter orders', INTEGER_FORMAT],
+    ['Eligible Settled Orders', overview.summary.ordersCount, 'Orders paid online or at the counter', INTEGER_FORMAT],
     ['Total Placed Orders', allOrders.length, 'Includes active, completed, cancelled & rejected', INTEGER_FORMAT],
     ['Cancelled / Rejected Orders', cancelledOrRejectedCount, 'Excluded from net sales', INTEGER_FORMAT],
     [
@@ -582,7 +592,7 @@ export async function buildOverviewExcelBuffer({
     const itemsSummary = lineItems
       .map((l) => `${Number(l.quantity || 0)}x ${l.nameSnapshot || 'Item'}`)
       .join(', ');
-    const methodKey = ord.upi?.chosen ? 'upi' : ord.paymentMethod || 'pay_at_counter';
+    const methodKey = paymentMethodKey(ord);
     const discount = Number(ord.discountPaise || 0) + Number(ord.loyaltyDiscountPaise || 0);
     const refunded = refundByOrderId.get(String(ord.id)) || 0;
     const isEligible = isEligibleOrderRevenue(ord);

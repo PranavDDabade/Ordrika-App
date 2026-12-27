@@ -13,6 +13,7 @@ import {
 } from '../socket/socketEvents.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { formatRejection } from '../utils/formatRejection.js';
+import { markCounterRefundDue } from './counterPaymentService.js';
 import { refundCancelledOrder } from './refundService.js';
 import { lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
@@ -457,7 +458,10 @@ export async function rejectKitchenOrder({
     if (claimed.count !== 1) {
       throw createKitchenError('Order was updated by someone else. Please refresh and retry.', 409);
     }
-    updated = await tx.order.findUnique({ where: { id: existing.id } });
+    updated = await markCounterRefundDue(
+      tx,
+      await tx.order.findUnique({ where: { id: existing.id } })
+    );
     if (updated?.billingPartyId) {
       await syncBillingPartyPaymentState(updated.billingPartyId, tx);
     }

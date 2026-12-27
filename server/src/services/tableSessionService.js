@@ -11,6 +11,12 @@ import {
   normalizeJoinCode,
 } from '../models/TableSession.js';
 import {
+  NOT_COLLECTED,
+  assertNoUpiClaim,
+  parseCounterMethod,
+  recordCounterPayment,
+} from './counterPaymentService.js';
+import {
   emitTableParticipantJoined,
   emitTableSessionClosed,
   emitTableSessionUpdated,
@@ -22,6 +28,10 @@ export const MAX_SESSION_PARTICIPANTS = 30;
 const OPEN_STATUSES = ['active', 'closing'];
 const TERMINAL_ORDER_STATUSES = ['completed', 'cancelled', 'rejected'];
 const SETTLED_PAYMENT_STATUSES = ['Paid', 'Refunded', 'Partially refunded'];
+
+/** Orders that belong on a bill: not cancelled, and not closed by a manager as never paid. */
+const isOnBill = (o) =>
+  !['cancelled', 'rejected'].includes(o.status) && o.paymentStatus !== NOT_COLLECTED;
 
 function sessionError(message, statusCode, code, details) {
   const err = new Error(message);
@@ -230,7 +240,9 @@ export async function syncBillingPartyPaymentState(
   });
 
   const billable = orders.filter(
-    (o) => o.paymentMethod === 'pay_at_counter' || SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus)
+    (o) =>
+      isOnBill(o) &&
+      (o.paymentMethod === 'pay_at_counter' || SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus))
   );
   const totalPaise = billable.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
   const paidPaise = billable
@@ -362,7 +374,7 @@ async function moveUnpaidOrders({ sessionId, participantId, fromPartyId, toParty
       tableSessionId: String(sessionId),
       participantId,
       billingPartyId: String(fromPartyId),
-      paymentStatus: { notIn: SETTLED_PAYMENT_STATUSES },
+      paymentStatus: { notIn: [...SETTLED_PAYMENT_STATUSES, NOT_COLLECTED] },
       status: { notIn: ['cancelled', 'rejected'] },
     },
     select: { id: true, upi: true },
@@ -735,6 +747,20 @@ export async function closeOpenSessionForTable({ cafeId, tableId, reason, user =
   return closeSessionRecord(session, { reason, user }, tx);
 }
 
+/** Finished counter orders in this session that nobody has paid for yet. */
+export function findUnpaidSessionOrders(session, tx = null) {
+  return (tx || prisma).order.findMany({
+    where: {
+      cafeId: session.cafeId,
+      tableSessionId: String(session.id),
+      paymentMethod: 'pay_at_counter',
+      paymentStatus: 'Pending',
+      status: { in: ['served', 'completed'] },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+}
+
 export async function findCloseBlockers(session) {
   const sessionId = String(session.id || session._id);
   const [orders, parties] = await Promise.all([
@@ -781,8 +807,7 @@ export async function findCloseBlockers(session) {
       });
       continue;
     }
-    const needsPayment = !['cancelled', 'rejected'].includes(order.status);
-    if (needsPayment && !SETTLED_PAYMENT_STATUSES.includes(order.paymentStatus)) {
+    if (isOnBill(order) && !SETTLED_PAYMENT_STATUSES.includes(order.paymentStatus)) {
       blockers.push({
         type: 'payment_pending',
         orderNumber: order.orderNumber,
@@ -839,7 +864,7 @@ async function loadStaffTable({ cafeId, user, tableId }) {
     throw sessionError('Invalid table ID.', 400);
   }
   const table = await prisma.table.findFirst({
-    where: { id: String(tableId).trim(), cafeId: String(cafeId) },
+    where: { id: String(tableId).trim(), cafeId: String(cafeId), retiredAt: null },
   });
   if (!table) throw sessionError('Table not found.', 404);
   const { assertTableInScope, getWaiterTableIds } = await import('./waiterService.js');
@@ -916,7 +941,7 @@ function buildStaffBillingParties(session, visibleOrders) {
       }));
     const partyOrders = visibleOrders.filter((o) => String(o.billingPartyId) === pid);
     const summary = summarizeSessionOrders(partyOrders);
-    const activeCounted = partyOrders.filter((o) => !['cancelled', 'rejected'].includes(o.status));
+    const activeCounted = partyOrders.filter(isOnBill);
     const sumField = (f) => activeCounted.reduce((sum, o) => sum + (o[f] || 0), 0);
 
     return {
@@ -1043,6 +1068,7 @@ export async function getStaffBillingPartyBill({ cafeId, user, tableId, partyId 
         tableSessionId: session.id,
         billingPartyId: party.id,
         status: { notIn: ['cancelled', 'rejected'] },
+        paymentStatus: { not: NOT_COLLECTED },
         OR: [
           { paymentMethod: 'pay_at_counter' },
           { paymentStatus: { in: SETTLED_PAYMENT_STATUSES } },
@@ -1078,7 +1104,8 @@ export async function getStaffBillingPartyBill({ cafeId, user, tableId, partyId 
   };
 }
 
-export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, partyId }) {
+export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, partyId, body = {} }) {
+  const method = parseCounterMethod(body?.paymentMethod);
   const table = await loadStaffTable({ cafeId, user, tableId });
   const session = await findOpenSession({ cafeId, tableId: table.id });
   if (!session) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
@@ -1110,13 +1137,7 @@ export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, pa
     if (unpaid.length === 0) {
       throw sessionError('There is nothing left to collect on this bill.', 409, 'NOTHING_TO_COLLECT');
     }
-    if (unpaid.some((o) => o.upi?.status === 'claimed')) {
-      throw sessionError(
-        'This guest says they paid by UPI. Confirm or reject that payment first.',
-        409,
-        'UPI_CHECK_PENDING'
-      );
-    }
+    assertNoUpiClaim(unpaid);
     for (const ord of unpaid) {
       const nextStatus = ord.status === 'served' ? 'completed' : ord.status;
       const updated = await tx.order.update({
@@ -1133,6 +1154,7 @@ export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, pa
             : {}),
         },
       });
+      await recordCounterPayment(tx, { order: updated, method, user });
       updatedOrders.push(updated);
     }
     await syncBillingPartyPaymentState(party.id, tx, { settledAsBill: true });
@@ -1163,14 +1185,14 @@ export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, pa
     table,
     action: 'table.party.paid',
     newStatus: 'paid',
-    reason: `Settled ${partyDisplayName(party)} (${updatedOrders.length} orders)`,
+    reason: `Settled ${partyDisplayName(party)} (${updatedOrders.length} orders, ${method})`,
   });
 
   return getStaffTableSession({ cafeId: cid, user, tableId: table.id });
 }
 
 export function summarizeSessionOrders(orders = []) {
-  const counted = orders.filter((o) => !['cancelled', 'rejected'].includes(o.status));
+  const counted = orders.filter(isOnBill);
   const totalPaise = counted.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
   const paidPaise = counted
     .filter((o) => SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus))
@@ -1222,6 +1244,23 @@ async function freeTableIfIdle({ cafeId, table }) {
   return freed;
 }
 
+/**
+ * A manager closes the session although finished orders were never paid. They are marked as not
+ * collected, because nobody can settle them from the table once its session is closed.
+ */
+async function writeOffUnpaidOrders(session, tx) {
+  const unpaid = (await findUnpaidSessionOrders(session, tx)).filter((o) => o.status === 'completed');
+  if (unpaid.length === 0) return;
+  assertNoUpiClaim(unpaid);
+  await tx.order.updateMany({
+    where: { id: { in: unpaid.map((o) => o.id) }, paymentStatus: 'Pending' },
+    data: { paymentStatus: NOT_COLLECTED },
+  });
+  for (const partyId of new Set(unpaid.map((o) => o.billingPartyId).filter(Boolean))) {
+    await syncBillingPartyPaymentState(partyId, tx);
+  }
+}
+
 export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, body = {} }) {
   const table = await loadStaffTable({ cafeId, user, tableId });
   const session = await findOpenSession({ cafeId, tableId: table.id });
@@ -1245,12 +1284,22 @@ export async function staffCloseTableSession({ cafeId, cafeName, user, tableId, 
     }
   }
 
-  const closed = await closeSessionRecord(session, {
-    reason: override && blockers.length > 0 ? 'override' : 'staff',
-    user,
-    overrideReason: override ? overrideReason : '',
+  const closed = await withTransaction(async (tx) => {
+    if (override) await writeOffUnpaidOrders(session, tx);
+    const record = await closeSessionRecord(
+      session,
+      {
+        reason: override && blockers.length > 0 ? 'override' : 'staff',
+        user,
+        overrideReason: override ? overrideReason : '',
+      },
+      tx
+    );
+    if (!record) {
+      throw sessionError('This table session was already closed.', 409, 'NO_OPEN_SESSION');
+    }
+    return record;
   });
-  if (!closed) throw sessionError('This table session was already closed.', 409, 'NO_OPEN_SESSION');
 
   if (override) {
     await prisma.assistanceRequest.updateMany({

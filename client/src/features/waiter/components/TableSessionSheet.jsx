@@ -3,6 +3,7 @@ import { Check, PauseCircle, PlayCircle, Receipt, Users } from 'lucide-react';
 import Modal from '../../../components/ui/Modal.jsx';
 import * as waiterService from '../../../services/waiterService.js';
 import * as adminService from '../../../services/adminService.js';
+import PaymentMethodButtons from '../../../components/staff/PaymentMethodButtons.jsx';
 
 const APIS = {
   waiter: {
@@ -38,6 +39,7 @@ function paymentLabel(order) {
   if (order.paymentStatus === 'Refunded' || order.paymentStatus === 'Partially refunded') {
     return order.paymentStatus;
   }
+  if (order.paymentStatus === 'Not collected') return 'Not collected';
   if (order.upiStatus === 'claimed') return 'UPI to check';
   return order.paymentMethod === 'razorpay' ? 'Online, unpaid' : 'Pay at counter';
 }
@@ -58,6 +60,7 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const [busy, setBusy] = useState('');
   const [activePartyBill, setActivePartyBill] = useState(null);
   const [billLoadingId, setBillLoadingId] = useState('');
+  const [payingPartyId, setPayingPartyId] = useState('');
 
   const load = useCallback(async () => {
     try {
@@ -246,14 +249,8 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                             <button
                               type="button"
                               disabled={Boolean(busy)}
-                              onClick={() =>
-                                run(`pay-${party.id}`, async () => {
-                                  await api.markPartyPaid(table.id, party.id);
-                                  if (activePartyBill?.billingPartyId === party.id) {
-                                    setActivePartyBill(null);
-                                  }
-                                })
-                              }
+                              aria-expanded={payingPartyId === party.id}
+                              onClick={() => setPayingPartyId((id) => (id === party.id ? '' : party.id))}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-primary text-surface font-sans font-semibold text-[11px] disabled:opacity-50"
                             >
                               <Check className="w-3.5 h-3.5" aria-hidden="true" />
@@ -261,6 +258,21 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                                 ? 'Settling…'
                                 : `Mark ${formatPaise(party.totals.outstandingPaise)} paid`}
                             </button>
+                          )}
+                          {canMarkPaid && payingPartyId === party.id && (
+                            <PaymentMethodButtons
+                              label={`How did ${party.name} pay ${formatPaise(party.totals.outstandingPaise)}?`}
+                              disabled={Boolean(busy)}
+                              onPick={(method) =>
+                                run(`pay-${party.id}`, async () => {
+                                  await api.markPartyPaid(table.id, party.id, method);
+                                  setPayingPartyId('');
+                                  if (activePartyBill?.billingPartyId === party.id) {
+                                    setActivePartyBill(null);
+                                  }
+                                })
+                              }
+                            />
                           )}
                         </div>
                       )}

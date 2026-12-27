@@ -46,6 +46,15 @@ export const patchOrderStatus = asyncHandler((req) =>
     ...req.app.locals.gatewayOptions,
   })
 );
+export const postCounterRefund = asyncHandler((req) =>
+  adminService.recordAdminCounterRefund({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    orderNumber: req.params.orderNumber,
+    body: req.body,
+  })
+);
 export const postOrderRefund = asyncHandler((req) =>
   adminService.retryAdminOrderRefund({
     cafeId: req.cafeId,

@@ -7,6 +7,7 @@ import { isMessagingConfigured } from '../notificationService.js';
 import { isValidIanaTimezone, resolveIanaTimezone } from '../../utils/timezone.js';
 import {
   createAdminError,
+  isEligibleOrderRevenue,
   parseDateRangeInTimezone,
   recordAdminAudit,
   toObjectId,
@@ -400,6 +401,8 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
           paymentMethod: true,
           paymentStatus: true,
           upi: true,
+          billPaymentId: true,
+          counterPayments: { select: { kind: true, method: true } },
           subtotalPaise: true,
           discountPaise: true,
           loyaltyDiscountPaise: true,
@@ -409,15 +412,15 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
           createdAt: true,
         },
       }),
-      prisma.table.count({ where: { cafeId: cafeUuid } }),
-      prisma.table.count({ where: { cafeId: cafeUuid, status: 'Occupied' } }),
+      prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null } }),
+      prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null, status: 'Occupied' } }),
     ]);
 
     const { buffer, filename } = await buildOverviewExcelBuffer({
       cafe,
       overview: payload,
       allOrders,
-      eligibleOrders: revSummary.orders,
+      eligibleOrders: allOrders.filter(isEligibleOrderRevenue),
       refundByOrderId: revSummary.refundByOrderId,
       categoryByItemId: catByItemId,
       categoryNameById: catNameMap,
@@ -493,8 +496,8 @@ export async function getAdminOrdersReport({ cafeId, query = {} }) {
       where: dateWhere,
       _count: { _all: true },
     }),
-    prisma.table.count({ where: { cafeId: cafeUuid } }),
-    prisma.table.count({ where: { cafeId: cafeUuid, status: 'Occupied' } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null } }),
+    prisma.table.count({ where: { cafeId: cafeUuid, retiredAt: null, status: 'Occupied' } }),
   ]);
 
   const byStatus = {};
