@@ -35,6 +35,7 @@
     "test:safety": "node tests/safetyNet.test.js",
     "test:staff-orders": "node tests/staffOrders.test.js",
     "test:counter-orders": "node tests/counterOrders.test.js",
+    "test:privacy": "node tests/privacy.test.js",
     "test:upi": "node tests/upi.test.js",
     "test:session": "node tests/tableSession.test.js",
     "test:groups": "node tests/multiGroupSession.test.js",

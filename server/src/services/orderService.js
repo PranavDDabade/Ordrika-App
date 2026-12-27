@@ -11,6 +11,7 @@ import { assertCanTakeGuestOrders } from './subscription/subscriptionAccessServi
 import { consumeCouponUse, resolveApplicableCoupon } from './couponService.js';
 import { getLoyaltyConfig, maxRedeemablePoints, verifyLoyaltyToken } from './loyaltyService.js';
 import { normalizePhone } from './notificationService.js';
+import { recordOfferConsent } from './privacyService.js';
 import { notifyOrderReceived } from './orderSideEffectsService.js';
 import { mentionsAllergy } from '../utils/allergy.js';
 import { emitMenuUpdated, emitOrderCreated, emitTableStatusUpdated } from '../socket/socketEvents.js';
@@ -348,17 +349,9 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   const requireDetails =
     Boolean(cafe.preferences?.requireCustomerDetails) || cafe.preferences?.guestCheckout === false;
   const rawName = typeof payload.customerName === 'string' ? payload.customerName.trim() : '';
-  const rawEmail = typeof payload.customerEmail === 'string' ? payload.customerEmail.trim().toLowerCase() : '';
 
-  if (requireDetails) {
-    if (!rawName) {
-      throw createOrderError('Customer name is required by this cafe.', 400);
-    }
-    if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
-      throw createOrderError('A valid customer email is required by this cafe.', 400);
-    }
-  } else if (rawEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
-    throw createOrderError('Customer email format is invalid.', 400);
+  if (requireDetails && !rawName) {
+    throw createOrderError('Customer name is required by this cafe.', 400);
   }
 
   const rawPhone = payload.customerPhone;
@@ -392,10 +385,14 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
     upiChosen: requestedMethod === 'upi',
     customerDetails: {
       name: (rawName || 'Guest').slice(0, 120),
-      email: rawEmail.slice(0, 160),
+      // Nothing uses an email address, so it is not kept, even if an older page still sends one
+      email: '',
       phone: customerPhone,
     },
     notifyChannel,
+    // Only a ticked box counts, and only with a number to send offers to
+    offerConsentLanguage:
+      payload.offerConsent === true && customerPhone ? String(payload.offerConsentLanguage || 'en') : null,
     loyaltyPoints,
     loyaltyToken: typeof payload.loyaltyToken === 'string' ? payload.loyaltyToken : '',
   };
@@ -888,6 +885,15 @@ async function placeNewOrder({
         idempotencyKey: input.idempotencyKey,
       },
     });
+
+    if (input.offerConsentLanguage) {
+      await recordOfferConsent(tx, {
+        cafeId,
+        phone: input.customerDetails.phone,
+        language: input.offerConsentLanguage,
+        orderNumber: nextOrderNumber,
+      });
+    }
 
     if (settlement) {
       await recordCounterPayment(tx, { order: inserted, method: settlement.method, user: placedBy });

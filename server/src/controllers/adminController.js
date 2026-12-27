@@ -7,6 +7,12 @@ import {
 } from '../services/counterOrderService.js';
 import { getAdminFeedback } from '../services/feedbackService.js';
 import { getStaffMenu } from '../services/menuService.js';
+import {
+  deleteGuestDetails,
+  deleteOrderGuestDetails,
+  findGuestDetails,
+  stopGuestOffers,
+} from '../services/privacyService.js';
 import { createStaffOrder } from '../services/staffOrderService.js';
 import {
   confirmUpiPayment,
@@ -425,6 +431,21 @@ export const patchNotificationSettings = asyncHandler((req) =>
 export const getLoyaltyMembers = asyncHandler((req) =>
   adminService.listAdminLoyaltyMembers({ cafeId: req.cafeId, query: req.query })
 );
+
+// Guest privacy (owner only). The mobile number is always in the body, never in the address.
+const privacyContext = (req) => ({
+  cafeId: req.cafeId,
+  workspaceName: req.cafe?.name,
+  user: req.user,
+  body: req.body,
+});
+export const postFindGuest = asyncHandler((req) => findGuestDetails(privacyContext(req)));
+export const postStopGuestOffers = asyncHandler((req) => stopGuestOffers(privacyContext(req)));
+export const postDeleteGuest = asyncHandler((req) => deleteGuestDetails(privacyContext(req)));
+export const deleteOrderGuest = asyncHandler((req) =>
+  deleteOrderGuestDetails({ ...privacyContext(req), orderNumber: req.params.orderNumber })
+);
+
 export const getCoupons = asyncHandler((req) => adminService.listAdminCoupons({ cafeId: req.cafeId }));
 export const postCoupon = asyncHandler(
   (req) =>

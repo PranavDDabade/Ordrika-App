@@ -21,6 +21,7 @@ const loadCheckout = () => import('./features/customer/pages/CustomerCheckoutPag
 const loadConfirmation = () => import('./features/customer/pages/CustomerConfirmationPage');
 const loadTracking = () => import('./features/customer/pages/CustomerLiveTrackingPage');
 const loadBill = () => import('./features/customer/pages/CustomerBillPage');
+const CustomerPrivacyPage = lazy(() => import('./features/customer/pages/CustomerPrivacyPage'));
 const CustomerFoodDetailsPage = lazy(loadFoodDetails);
 const CustomerCartPage = lazy(loadCart);
 const CustomerCheckoutPage = lazy(loadCheckout);
@@ -116,6 +117,7 @@ export default function App() {
               <Route path="/customer/order-confirmation" element={<CustomerConfirmationPage />} />
               <Route path="/customer/order-tracking" element={<CustomerLiveTrackingPage />} />
               <Route path="/customer/bill" element={<CustomerBillPage />} />
+              <Route path="/customer/privacy" element={<CustomerPrivacyPage />} />
 
               {/* Legacy short customer redirects */}
               <Route path="/welcome" element={<Navigate to="/customer/welcome" replace />} />

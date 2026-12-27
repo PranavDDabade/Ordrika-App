@@ -193,6 +193,26 @@ The page uses these server addresses:
 
 Cancelling and refunds work as for any other order. Owners and managers can also order for a table with `POST /api/admin/tables/:tableId/orders`.
 
+### Guest Privacy
+Guests can read how their details are used from **Privacy** on the welcome page and at checkout. Checkout asks for a name and, for order updates or loyalty points, a mobile number. It never asks for an email address.
+
+**Offers:** once a guest types a mobile number they can tick **Send me offers from this cafe**. It starts unticked and is never needed to order. The date and the exact words are saved with the number. The words are in `client/src/i18n/strings.js` and `server/src/services/privacyService.js`; change both together (a test compares them). CafeFlow does not send offers yet, and numbers typed at checkout are not verified.
+
+**Deleting details (owner only):** open **Settings → Privacy**, find the guest by mobile number, check what is saved and press **Delete guest details**. For an order without a mobile number, open it in **Live orders**. Orders still being prepared must be finished or cancelled first.
+
+- Deleted for good: name, number, email, nickname, order and allergy notes, feedback comment, loyalty points and offer consent.
+- Kept: order number, dishes, amounts, tax, payments and star rating, so bills and reports still add up.
+- Not reached: bill names chosen for a whole group, copies held by the payment or message provider, and old database backups.
+
+| Action | Address |
+|---|---|
+| Find a guest | `POST /api/admin/privacy/guests/find` with `phone` |
+| Stop offers | `POST /api/admin/privacy/guests/stop-offers` with `phone` |
+| Delete a guest | `POST /api/admin/privacy/guests/delete` with `phone` |
+| Clear one order | `DELETE /api/admin/privacy/orders/:orderNumber` |
+
+This needs the database update `20261230000000_add_offer_consents`.
+
 ### Isolated E2E Fixture Accounts (Port `5174` against Test Backend `5050`)
 Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
 

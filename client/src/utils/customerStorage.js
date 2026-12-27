@@ -96,29 +96,28 @@ export function writeCheckoutDraft(draft) {
 const GUEST_DETAILS_KEY = 'cafeflow_guest_details';
 
 /**
- * The guest's name and email from their last order, so repeat orders do not ask again.
+ * The guest's name from their last order, so repeat orders do not ask again.
  * Kept in localStorage on this phone only; never sent anywhere except with an order.
  */
 export function readGuestDetails() {
   try {
     const stored = JSON.parse(window.localStorage.getItem(GUEST_DETAILS_KEY) || 'null');
-    if (!stored || typeof stored !== 'object') return { name: '', email: '' };
-    return {
-      name: typeof stored.name === 'string' ? stored.name.slice(0, 80) : '',
-      email: typeof stored.email === 'string' ? stored.email.slice(0, 160) : '',
-    };
+    const name = typeof stored?.name === 'string' ? stored.name.slice(0, 80) : '';
+    // Earlier versions also kept an email address, which nothing uses
+    if (stored?.email !== undefined) writeGuestDetails({ name });
+    return { name };
   } catch {
-    return { name: '', email: '' };
+    return { name: '' };
   }
 }
 
-export function writeGuestDetails({ name = '', email = '' } = {}) {
+export function writeGuestDetails({ name = '' } = {}) {
   try {
-    if (!name && !email) {
+    if (!name) {
       window.localStorage.removeItem(GUEST_DETAILS_KEY);
       return;
     }
-    window.localStorage.setItem(GUEST_DETAILS_KEY, JSON.stringify({ name, email }));
+    window.localStorage.setItem(GUEST_DETAILS_KEY, JSON.stringify({ name }));
   } catch {
     // Storage can be blocked in private browsing; the guest simply types them again
   }

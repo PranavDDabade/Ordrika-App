@@ -135,4 +135,10 @@ router.delete('/coupons/:couponId', adminController.deleteCoupon);
 // Loyalty members
 router.get('/loyalty/members', adminController.getLoyaltyMembers);
 
+// Guest privacy: finding and deleting one guest's details
+router.post('/privacy/guests/find', requireRole('owner'), adminController.postFindGuest);
+router.post('/privacy/guests/stop-offers', requireRole('owner'), adminController.postStopGuestOffers);
+router.post('/privacy/guests/delete', requireRole('owner'), adminController.postDeleteGuest);
+router.delete('/privacy/orders/:orderNumber', requireRole('owner'), adminController.deleteOrderGuest);
+
 export default router;

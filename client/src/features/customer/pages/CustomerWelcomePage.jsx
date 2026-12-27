@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Check, Clock, Wifi } from 'lucide-react';
 import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
@@ -130,9 +130,17 @@ function WelcomeContent() {
             <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
           </motion.button>
 
-          <motion.p variants={listItem} className="text-center font-sans text-[12px] text-secondary/70 pb-2">
+          <motion.p variants={listItem} className="text-center font-sans text-[12px] text-secondary/70">
             {t('welcome.tagline')}
           </motion.p>
+          <motion.div variants={listItem} className="text-center pb-2">
+            <Link
+              to="/customer/privacy"
+              className="inline-block px-2 py-1.5 rounded-sm font-sans text-[12px] text-secondary underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+            >
+              {t('privacy.link')}
+            </Link>
+          </motion.div>
         </motion.div>
       </div>
     </div>

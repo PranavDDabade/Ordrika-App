@@ -15,6 +15,7 @@ import { useAuth } from '../../../context/AuthContext';
 import PaymentOptionsCard from './PaymentOptionsCard';
 import UpiSettingsCard from './UpiSettingsCard';
 import { BrandingPanel, GuestMessagesPanel, LoyaltyPanel } from './AdminBrandingPanels';
+import PrivacyPanel from './PrivacyPanel';
 import { publishBrandingUpdate } from '../../../theme/useCafeTheme.js';
 
 const SETTINGS_TABS = [
@@ -24,6 +25,7 @@ const SETTINGS_TABS = [
   { id: 'loyalty', label: 'Loyalty' },
   { id: 'payments', label: 'Payments & tax' },
   { id: 'notifications', label: 'Notifications' },
+  { id: 'privacy', label: 'Privacy', ownerOnly: true },
   { id: 'billing', label: 'Billing' },
 ];
 
@@ -284,7 +286,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         aria-label="Settings sections"
         className="w-full flex flex-wrap items-center gap-3 sm:gap-4"
       >
-        {SETTINGS_TABS.map((tab) => {
+        {SETTINGS_TABS.filter((tab) => isOwner || !tab.ownerOnly).map((tab) => {
           const isActive = tab.id === activeTab;
           return (
             <button
@@ -554,6 +556,8 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
         />
       ) : activeTab === 'loyalty' ? (
         <LoyaltyPanel loyalty={loyalty} isOwner={isOwner} onSaved={applySettingsPayload} onError={setActionError} />
+      ) : activeTab === 'privacy' ? (
+        <PrivacyPanel />
       ) : activeTab === 'payments' ? (
         <div className="w-full flex flex-col gap-4">
         <PaymentOptionsCard

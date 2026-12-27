@@ -540,6 +540,28 @@ export async function getAdminLoyaltyMembers({ limit } = {}) {
   return res?.data || { total: 0, members: [] };
 }
 
+// ─── GUEST PRIVACY (OWNER ONLY) ───────────────────────────────────────────────
+
+export async function findAdminGuest(phone) {
+  const res = await apiClient.post('/admin/privacy/guests/find', { phone });
+  return res?.data?.guest || null;
+}
+
+export async function stopAdminGuestOffers(phone) {
+  const res = await apiClient.post('/admin/privacy/guests/stop-offers', { phone });
+  return res?.data?.guest || null;
+}
+
+export async function deleteAdminGuest(phone) {
+  const res = await apiClient.post('/admin/privacy/guests/delete', { phone });
+  return res?.data || {};
+}
+
+export async function deleteAdminOrderGuest(orderNumber) {
+  const res = await apiClient.delete(`/admin/privacy/orders/${encodeURIComponent(orderNumber)}`);
+  return res?.data || {};
+}
+
 // ─── COUPONS ──────────────────────────────────────────────────────────────────
 
 export async function getAdminCoupons() {

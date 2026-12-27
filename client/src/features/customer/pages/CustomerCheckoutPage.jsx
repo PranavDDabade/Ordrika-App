@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -28,10 +28,12 @@ import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import BottomSheet from '../components/BottomSheet.jsx';
 import OrderActions from '../components/OrderActions.jsx';
+import { PrivacyNotice } from './CustomerPrivacyPage.jsx';
 import { CouponBox, LoyaltyBox, isValidMobile } from '../components/CheckoutExtras.jsx';
 import { allowedPaymentMethods, paymentMethodsSetting } from '../utils/paymentOptions.js';
-import { useT } from '../../../i18n/I18nProvider.jsx';
+import { useI18n } from '../../../i18n/I18nProvider.jsx';
 
 function generateIdempotencyKey() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -70,7 +72,10 @@ function CheckoutContent() {
   } = useCustomerSession();
   const [billLockedError, setBillLockedError] = useState(false);
   const [startingNewBill, setStartingNewBill] = useState(false);
-  const t = useT();
+  const { t, lang } = useI18n();
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+
+  const closePrivacy = useCallback(() => setPrivacyOpen(false), []);
 
   // Payment options come from the owner's settings, which may have changed since the QR scan
   useEffect(() => {
@@ -97,8 +102,7 @@ function CheckoutContent() {
   // Returning guests: reuse the details from their last order instead of asking again
   const [savedGuest] = useState(() => readGuestDetails());
   const [name, setName] = useState(savedGuest.name);
-  const [email, setEmail] = useState(savedGuest.email);
-  const hasSavedDetails = Boolean(savedGuest.name || savedGuest.email);
+  const hasSavedDetails = Boolean(savedGuest.name);
   const [isEditingDetails, setIsEditingDetails] = useState(!hasSavedDetails);
   const [chosenPaymentMethod, setPaymentMethod] = useState(null);
   // Pay-after-meal cafes: every order goes on the table's bill, settled once at the end
@@ -114,6 +118,7 @@ function CheckoutContent() {
   const [hasAllergy, setHasAllergy] = useState(false);
   const [phone, setPhone] = useState('');
   const [notifyChannel, setNotifyChannel] = useState('');
+  const [wantsOffers, setWantsOffers] = useState(false);
   const [coupon, setCoupon] = useState(null);
   const [redemption, setRedemption] = useState(null);
 
@@ -217,7 +222,6 @@ function CheckoutContent() {
         ...checkoutPayload,
         prefill: {
           name: name.trim() || undefined,
-          email: email.trim() || undefined,
         },
       });
     } catch (modalErr) {
@@ -296,25 +300,10 @@ function CheckoutContent() {
     }
 
     const trimmedName = name.trim();
-    const trimmedEmail = email.trim();
 
-    // Problems with the details reopen the form, even when it was collapsed to saved details
-    const rejectDetails = (message) => {
+    if (requireCustomerDetails && !trimmedName) {
       setIsEditingDetails(true);
-      setErrorMessage(message);
-    };
-
-    if (requireCustomerDetails) {
-      if (!trimmedName) {
-        rejectDetails(t('checkout.errName'));
-        return;
-      }
-      if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        rejectDetails(t('checkout.errEmail'));
-        return;
-      }
-    } else if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-      rejectDetails(t('checkout.errEmailOptional'));
+      setErrorMessage(t('checkout.errName'));
       return;
     }
 
@@ -349,11 +338,11 @@ function CheckoutContent() {
         idempotencyKey: getIdempotencyKey(cartFingerprint),
         paymentMethod,
         customerName: trimmedName || undefined,
-        customerEmail: trimmedEmail || undefined,
         hasAllergy,
         noteText: noteText.trim() || undefined,
         customerPhone: trimmedPhone || undefined,
         notifyChannel: trimmedPhone && notifyChannel ? notifyChannel : undefined,
+        offerConsentLanguage: trimmedPhone && wantsOffers ? lang : undefined,
         couponCode: coupon?.code || undefined,
         loyaltyPoints: redeemPoints || undefined,
         loyaltyToken: redeemPoints ? redemption.token : undefined,
@@ -392,7 +381,7 @@ function CheckoutContent() {
       setPendingOrderNumber(createdSession.orderNumber);
       clearCart();
       writeCheckoutDraft(null);
-      writeGuestDetails({ name: trimmedName, email: trimmedEmail });
+      writeGuestDetails({ name: trimmedName });
 
       // A retry can return an earlier order that was saved with the other payment method
       const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
@@ -506,7 +495,14 @@ function CheckoutContent() {
         )}
       </motion.button>
       <p className="text-center font-sans text-[11px] text-muted">
-        {t('checkout.terms')}
+        {t('checkout.terms')}{' '}
+        <button
+          type="button"
+          onClick={() => setPrivacyOpen(true)}
+          className="underline underline-offset-2 text-primary rounded-sm focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        >
+          {t('privacy.link')}
+        </button>
       </p>
     </div>
   );
@@ -521,6 +517,10 @@ function CheckoutContent() {
       }
       footer={footer}
     >
+      {/* Over the page, so nothing typed so far is lost */}
+      <BottomSheet open={privacyOpen} onClose={closePrivacy} title={t('privacy.title')} labelId="privacy-title">
+        <PrivacyNotice cafe={cafe} />
+      </BottomSheet>
       <form id="checkout-form" onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
         <div className="flex flex-col gap-0.5">
           <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">
@@ -664,17 +664,12 @@ function CheckoutContent() {
                     aria-hidden="true"
                     className="w-10 h-10 shrink-0 rounded-full bg-secondary text-primary flex items-center justify-center font-sans font-semibold text-[15px]"
                   >
-                    {(name.trim() || email.trim() || '?').charAt(0).toUpperCase()}
+                    {(name.trim() || '?').charAt(0).toUpperCase()}
                   </span>
                   <span className="flex-1 min-w-0 flex flex-col">
                     <span className="font-sans font-semibold text-[14px] leading-[20px] text-text truncate">
                       {name.trim() || 'Guest'}
                     </span>
-                    {email.trim() && (
-                      <span className="font-sans text-[12px] leading-[17px] text-muted truncate">
-                        {email.trim()}
-                      </span>
-                    )}
                   </span>
                   <button
                     type="button"
@@ -696,22 +691,6 @@ function CheckoutContent() {
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('checkout.guest')}
-                  disabled={isSubmitting}
-                  className={inputClass}
-                />
-              </label>
-              <label className={fieldClass}>
-                <span className="font-sans text-[12px] text-muted">
-                  {t('checkout.email')}{requireCustomerDetails ? ' *' : ''}
-                </span>
-                <input
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  required={requireCustomerDetails}
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
                   disabled={isSubmitting}
                   className={inputClass}
                 />
@@ -770,6 +749,23 @@ function CheckoutContent() {
                     })}
                   </div>
                 </div>
+              )}
+              {(loyalty || messagingChannels.length > 0) && isValidMobile(phone) && (
+                <label className="w-full bg-surface rounded-lg p-4 flex items-start gap-3 cursor-pointer shadow-card">
+                  <input
+                    type="checkbox"
+                    checked={wantsOffers}
+                    onChange={(e) => setWantsOffers(e.target.checked)}
+                    disabled={isSubmitting}
+                    className="w-5 h-5 mt-0.5 accent-primary shrink-0"
+                  />
+                  <span className="flex flex-col gap-0.5">
+                    <span className="font-sans font-semibold text-[14px] leading-[20px] text-text">
+                      {t('checkout.offers')}
+                    </span>
+                    <span className="font-sans text-[12px] leading-[18px] text-muted">{t('checkout.offersHint')}</span>
+                  </span>
+                </label>
               )}
               <motion.label
                 whileTap={{ scale: 0.99 }}

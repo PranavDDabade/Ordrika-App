@@ -19,6 +19,8 @@ import PaymentMethodButtons, {
 import OrderNote from '../../../shared/components/OrderNote.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
+import { DeleteOrderGuest } from './PrivacyPanel';
+import { useAuth } from '../../../context/AuthContext';
 import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import { describeOrderPlace } from '../../../utils/orderDisplay.js';
 
@@ -85,6 +87,7 @@ const STATUS_TABS = [
 ];
 
 export default function LiveOrdersSection({ realtimeTick = 0 }) {
+  const { user } = useAuth();
   const [orders, setOrders] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, limit: 15, total: 0, totalPages: 1 });
   const [stats, setStats] = useState({ byStatus: {}, byPaymentStatus: {} });
@@ -755,6 +758,17 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 order={selectedOrder}
                 className="w-full rounded-md border border-border bg-surface text-text px-4 py-2.5 font-sans font-semibold text-[13px] hover:bg-background disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
               />
+
+              {user?.role === 'owner' && !['new', 'accepted', 'preparing', 'ready'].includes(selectedOrder.status) && (
+                <DeleteOrderGuest
+                  key={`privacy-${selectedOrder.orderNumber}`}
+                  orderNumber={selectedOrder.orderNumber}
+                  onDeleted={() => {
+                    handleOpenDetails(selectedOrder.orderNumber);
+                    loadData({ silent: true });
+                  }}
+                />
+              )}
 
               {(selectedOrder.status === 'served' ||
                 ['new', 'accepted', 'preparing'].includes(selectedOrder.status)) && (

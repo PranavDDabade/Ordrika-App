@@ -97,12 +97,12 @@ export async function createPublicOrder({
   idempotencyKey,
   paymentMethod,
   customerName,
-  customerEmail,
   hasAllergy = false,
   noteText,
   items,
   customerPhone,
   notifyChannel,
+  offerConsentLanguage,
   couponCode,
   loyaltyPoints,
   loyaltyToken,
@@ -122,9 +122,6 @@ export async function createPublicOrder({
   if (typeof customerName === 'string' && customerName.trim()) {
     payload.customerName = customerName.trim();
   }
-  if (typeof customerEmail === 'string' && customerEmail.trim()) {
-    payload.customerEmail = customerEmail.trim();
-  }
   if (typeof noteText === 'string' && noteText.trim()) {
     payload.noteText = noteText.trim();
   }
@@ -134,6 +131,11 @@ export async function createPublicOrder({
 
   if (customerPhone && String(customerPhone).trim()) payload.customerPhone = String(customerPhone).trim();
   if (notifyChannel === 'whatsapp' || notifyChannel === 'sms') payload.notifyChannel = notifyChannel;
+  // Sent only when the guest ticked the offers box, with the language they read it in
+  if (offerConsentLanguage) {
+    payload.offerConsent = true;
+    payload.offerConsentLanguage = offerConsentLanguage;
+  }
   if (couponCode && String(couponCode).trim()) payload.couponCode = String(couponCode).trim();
   if (Number.isInteger(loyaltyPoints) && loyaltyPoints > 0 && loyaltyToken) {
     payload.loyaltyPoints = loyaltyPoints;
