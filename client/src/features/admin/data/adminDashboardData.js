@@ -17,6 +17,7 @@ export const ADMIN_CAFE = {
 
 export const ADMIN_NAV_ITEMS = [
   { id: 'overview', label: 'Overview', path: '/admin/dashboard', icon: 'overview' },
+  { id: 'counter', label: 'Counter', path: '/admin/counter', icon: 'counter' },
   { id: 'live-orders', label: 'Live orders', path: '/admin/orders', icon: 'orders' },
   { id: 'menu', label: 'Menu', path: '/admin/menu', icon: 'menu' },
   { id: 'categories', label: 'Categories', path: '/admin/categories', icon: 'menu' },

@@ -1,7 +1,8 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { BellRing, CheckCircle2, ChefHat, Clock3, UtensilsCrossed } from 'lucide-react';
+import { BellRing, CheckCircle2, ChefHat, Clock3, ShoppingBag, UtensilsCrossed } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
 import { formatOrderStatusLabel } from '../../../services/adminService.js';
+import { ORDER_TYPE_NAMES, describeOrderPlace } from '../../../utils/orderDisplay.js';
 
 // The most urgent status at a table decides how its card is highlighted
 const URGENCY = ['ready', 'new', 'accepted', 'preparing', 'served'];
@@ -42,23 +43,25 @@ function minutesAgo(iso) {
 const tableSort = (a, b) =>
   String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 
-/** Groups open orders into one card per table. */
+/** Groups open orders into one card per table, and one each for takeaway and counter orders. */
 export function groupOrdersByTable(orders) {
   const groups = new Map();
   for (const order of orders) {
-    const key = order.tableNumber || '—';
+    const key = describeOrderPlace(order);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(order);
   }
   return [...groups.entries()]
-    .map(([tableNumber, list]) => {
+    .map(([place, list]) => {
       const sorted = [...list].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       const top = URGENCY.find((status) => sorted.some((o) => o.status === status)) || 'served';
       const unpaidPaise = sorted
         .filter((o) => o.paymentStatus !== 'Paid')
         .reduce((sum, o) => sum + (o.totalPaise || 0), 0);
       return {
-        tableNumber,
+        place,
+        // Empty for orders without a table
+        tableNumber: ORDER_TYPE_NAMES[sorted[0].orderType] ? '' : sorted[0].tableNumber || '—',
         orders: sorted,
         top,
         totalPaise: sorted.reduce((sum, o) => sum + (o.totalPaise || 0), 0),
@@ -66,7 +69,7 @@ export function groupOrdersByTable(orders) {
         since: sorted[0]?.createdAt,
       };
     })
-    .sort((a, b) => URGENCY.indexOf(a.top) - URGENCY.indexOf(b.top) || tableSort(a.tableNumber, b.tableNumber));
+    .sort((a, b) => URGENCY.indexOf(a.top) - URGENCY.indexOf(b.top) || tableSort(a.place, b.place));
 }
 
 export default function TableOrderCards({ orders, busyOrderNumber, onComplete, onView, isLoading }) {
@@ -98,27 +101,29 @@ export default function TableOrderCards({ orders, busyOrderNumber, onComplete, o
           const { Icon, text } = HEADLINE[table.top];
           return (
             <motion.article
-              key={table.tableNumber}
+              key={table.place}
               layout
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.97 }}
               transition={{ duration: 0.2 }}
-              aria-label={`Table ${table.tableNumber}, ${table.orders.length} active orders`}
+              aria-label={`${table.place}, ${table.orders.length} active orders`}
               className={`bg-background rounded-lg p-4 flex flex-col gap-3 ${CARD_RING[table.top] || ''}`}
             >
               <header className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
                   <span className="w-11 h-11 rounded-md bg-primary text-surface flex items-center justify-center font-heading font-bold text-[16px] tabular">
-                    {table.tableNumber}
+                    {table.tableNumber || <ShoppingBag className="w-5 h-5" aria-hidden="true" />}
                   </span>
                   <div className="flex flex-col">
                     <span className="font-heading font-semibold text-[15px] text-text">
-                      Table {table.tableNumber}
+                      {table.place}
                     </span>
                     <span className="font-sans text-[12px] text-muted flex items-center gap-1">
                       <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                      {text} · seated {minutesAgo(table.since)}
+                      {table.tableNumber
+                        ? `${text} · seated ${minutesAgo(table.since)}`
+                        : `${table.top === 'ready' ? 'Ready to hand over' : table.top === 'served' ? 'Served' : text} · oldest ${minutesAgo(table.since)}`}
                     </span>
                   </div>
                 </div>

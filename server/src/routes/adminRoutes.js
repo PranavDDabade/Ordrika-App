@@ -44,6 +44,7 @@ router.post('/upi-payments/:paymentId/reject', requireFeature('order_management'
 
 // Takeaway and counter orders, which have no table. Cancelling and refunds use the routes above.
 router.get('/counter/menu', adminController.getCounterMenu);
+router.post('/counter/total', adminController.postCounterOrderTotal);
 router.post('/counter/orders', adminController.postCounterOrder);
 router.post('/counter/orders/:orderNumber/pay', adminController.postCounterOrderPayment);
 router.post('/counter/orders/:orderNumber/hand-over', adminController.postCounterOrderHandOver);

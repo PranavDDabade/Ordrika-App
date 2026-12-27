@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { formatPaise } from '../../../utils/currency.js';
-import BottomSheet from '../../customer/components/BottomSheet.jsx';
-import QuantityStepper from '../../customer/components/QuantityStepper.jsx';
+import BottomSheet from '../../../features/customer/components/BottomSheet.jsx';
+import QuantityStepper from '../../../features/customer/components/QuantityStepper.jsx';
 
 /** Add-ons, a note for the kitchen and the quantity of one dish. Open while `item` is set. */
 export default function OrderDishSheet({ item, quantityInCart, onClose, onAdd }) {

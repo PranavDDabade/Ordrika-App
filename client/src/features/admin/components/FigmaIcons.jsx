@@ -11,7 +11,7 @@ import personLeftSvg from '../../../assets/icons/person-left.svg';
 import personRightSvg from '../../../assets/icons/person-right.svg';
 import settingsGearSvg from '../../../assets/icons/settings-gear.svg';
 
-import { CreditCard, TicketPercent } from 'lucide-react';
+import { CreditCard, TicketPercent, ShoppingBag } from 'lucide-react';
 
 const ACTIVE_TINT_STYLE = {
   filter:
@@ -33,6 +33,14 @@ export function SidebarNavIcon({ name, active = false }) {
     case 'subscription':
       return (
         <CreditCard
+          aria-hidden="true"
+          className={`shrink-0 size-[20px] ${active ? 'text-primary' : 'text-surface'}`}
+          strokeWidth={1.8}
+        />
+      );
+    case 'counter':
+      return (
+        <ShoppingBag
           aria-hidden="true"
           className={`shrink-0 size-[20px] ${active ? 'text-primary' : 'text-surface'}`}
           strokeWidth={1.8}

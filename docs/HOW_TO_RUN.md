@@ -166,12 +166,21 @@ Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
 
 If the connection drops while sending, press **Send again**: the same order is never placed twice. The waiter's phone shows a red alert when the kitchen rejects an order that staff took.
 
-### Takeaway and Counter Orders (server only for now)
-Owners and managers can place orders that have no table. The screen for this comes later; these are the server addresses it will use:
+### Takeaway and Counter Orders
+Owners and managers open **Counter** in the menu.
+
+1. Add dishes and choose **Takeaway** or **Counter sale**.
+2. Press **Take payment**, check the total, and tap how the customer paid. Tick **Hand over now** first for something given at once, such as a cookie: it skips the kitchen. Or press **Pay later**.
+3. **Open orders** shows what is cooking or ready. Take the payment there if it is still due, then press **Hand over**.
+
+If the connection drops while sending, press **Send again**: the same order is never placed or charged twice, so don't take the money again. A red alert appears when the kitchen rejects one of these orders.
+
+The page uses these server addresses:
 
 | Action | Address |
 |---|---|
 | Menu | `GET /api/admin/counter/menu` |
+| Check the total | `POST /api/admin/counter/total` with `items` and `couponCode`; saves nothing |
 | Place an order | `POST /api/admin/counter/orders` with `orderType` (`takeaway` or `counter`), `items` and `idempotencyKey` |
 | Pay while ordering | add `paymentCollected: true`, `paymentMethod` (`cash`, `card` or `upi`) and `amountPaise`, which must match the order's total |
 | Hand over at once | also add `handedOver: true`; the order is completed and skips the kitchen |

@@ -276,6 +276,16 @@ export function normalizeOrderBasics(payload = {}) {
     throw createOrderError('A valid idempotencyKey (8–128 characters) is required.', 400);
   }
 
+  return {
+    idempotencyKey: rawKey.trim(),
+    ...normalizeOrderItems(payload),
+    hasAllergy: payload.hasAllergy === true || payload.noteTag === 'ALLERGY',
+    noteText: typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '',
+  };
+}
+
+/** The part of an order that decides its price. */
+function normalizeOrderItems(payload) {
   if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > 50) {
     throw createOrderError('Order must include between 1 and 50 items.', 400);
   }
@@ -309,11 +319,8 @@ export function normalizeOrderBasics(payload = {}) {
   });
 
   return {
-    idempotencyKey: rawKey.trim(),
     items,
     couponCode: typeof payload.couponCode === 'string' ? payload.couponCode.trim().toUpperCase() : '',
-    hasAllergy: payload.hasAllergy === true || payload.noteTag === 'ALLERGY',
-    noteText: typeof payload.noteText === 'string' ? payload.noteText.trim().slice(0, 250) : '',
   };
 }
 
@@ -590,19 +597,12 @@ export async function placeOrder(options) {
   }
 }
 
-async function placeNewOrder({
-  cafe,
-  table = null,
-  orderType = 'dine_in',
-  input,
-  placedBy = null,
-  findSession = async () => null,
-  claimBill = async () => ({}),
-  settlement = null,
-}) {
+/**
+ * What an order costs right now: checks that every dish can be ordered, then applies the coupon,
+ * points and tax. Saves nothing.
+ */
+async function priceOrder({ cafe, input }) {
   const cafeId = String(cafe.id || cafe._id);
-  const tableId = table ? String(table.id || table._id) : null;
-  const source = placedBy ? 'staff' : 'guest';
 
   const uniqueIds = [...new Set(input.items.map((i) => i.menuItemId))];
   const menuItems = await prisma.menuItem.findMany({
@@ -699,15 +699,6 @@ async function placeNewOrder({
   const taxRateBps = Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0;
   const taxPaise = Math.round((taxablePaise * taxRateBps) / 10000);
   const totalPaise = taxablePaise + taxPaise;
-  if (settlement && settlement.amountPaise !== totalPaise) {
-    // For example, a price changed after the staff member's screen loaded
-    const err = createOrderError(
-      'The total has changed, so the order was not placed. Check the new total and try again.',
-      409
-    );
-    err.code = 'TOTAL_CHANGED';
-    throw err;
-  }
 
   const qtyByItemId = new Map();
   for (const snap of itemSnapshots) {
@@ -724,6 +715,65 @@ async function placeNewOrder({
         409
       );
     }
+  }
+
+  return {
+    itemMap,
+    itemSnapshots,
+    qtyByItemId,
+    coupon,
+    loyaltyPhone,
+    loyaltyPointsRedeemed,
+    subtotalPaise,
+    discountPaise,
+    loyaltyDiscountPaise,
+    taxPaise,
+    totalPaise,
+  };
+}
+
+/** The exact total for these dishes and coupon, so staff can take payment before sending the order. */
+export async function quoteOrder({ cafe, payload }) {
+  const input = { ...normalizeOrderItems(payload || {}), loyaltyPoints: 0 };
+  const { coupon, subtotalPaise, discountPaise, taxPaise, totalPaise } = await priceOrder({ cafe, input });
+  return { couponCode: coupon?.code || '', subtotalPaise, discountPaise, taxPaise, totalPaise };
+}
+
+async function placeNewOrder({
+  cafe,
+  table = null,
+  orderType = 'dine_in',
+  input,
+  placedBy = null,
+  findSession = async () => null,
+  claimBill = async () => ({}),
+  settlement = null,
+}) {
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = table ? String(table.id || table._id) : null;
+  const source = placedBy ? 'staff' : 'guest';
+
+  const {
+    itemMap,
+    itemSnapshots,
+    qtyByItemId,
+    coupon,
+    loyaltyPhone,
+    loyaltyPointsRedeemed,
+    subtotalPaise,
+    discountPaise,
+    loyaltyDiscountPaise,
+    taxPaise,
+    totalPaise,
+  } = await priceOrder({ cafe, input });
+  if (settlement && settlement.amountPaise !== totalPaise) {
+    // For example, a price changed after the staff member's screen loaded
+    const err = createOrderError(
+      'The total has changed, so the order was not placed. Check the new total and try again.',
+      409
+    );
+    err.code = 'TOTAL_CHANGED';
+    throw err;
   }
 
   const { noteTag: derivedNoteTag, noteText: derivedNoteText } = deriveKitchenNote(

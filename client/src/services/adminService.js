@@ -48,6 +48,7 @@ export async function getAdminDashboard() {
 
 export async function getAdminOrders({
   status,
+  orderType,
   paymentStatus,
   paymentMethod,
   tableNumber,
@@ -60,6 +61,7 @@ export async function getAdminOrders({
 } = {}) {
   const qs = buildQuery({
     status,
+    orderType,
     paymentStatus,
     paymentMethod,
     tableNumber,
@@ -120,6 +122,55 @@ export async function recordAdminCounterRefund(orderNumber, paymentMethod) {
     { paymentMethod }
   );
   return res?.data?.order || null;
+}
+
+// ─── COUNTER (orders without a table) ─────────────────────────────────────────
+
+// Give up waiting after this; the screen then says the outcome is unknown
+const COUNTER_TIMEOUT_MS = 20000;
+const counterTimeout = () => ({ signal: globalThis.AbortSignal?.timeout?.(COUNTER_TIMEOUT_MS) });
+
+export async function getCounterMenu() {
+  const res = await apiClient.get('/admin/counter/menu');
+  return {
+    items: res?.data?.items || [],
+    categories: res?.data?.categories || [],
+    taxRateBps: res?.data?.taxRateBps || 0,
+  };
+}
+
+/** The exact total for { items, couponCode } right now. Places nothing. */
+export async function getCounterTotal(basket) {
+  const res = await apiClient.post('/admin/counter/total', basket, counterTimeout());
+  return res.data.total;
+}
+
+/** Sending the same `idempotencyKey` again returns the first order instead of placing another. */
+export async function placeCounterOrder({ idempotencyKey, body }) {
+  const res = await apiClient.post('/admin/counter/orders', { ...body, idempotencyKey }, counterTimeout());
+  return res.data.order;
+}
+
+export async function payCounterOrder(orderNumber, paymentMethod) {
+  const res = await apiClient.post(
+    `/admin/counter/orders/${encodeURIComponent(String(orderNumber))}/pay`,
+    { paymentMethod },
+    counterTimeout()
+  );
+  return res.data.order;
+}
+
+/**
+ * Closes a ready order. An unpaid one also needs { paymentCollected: true, paymentMethod } or
+ * { notCollected: true, reason }.
+ */
+export async function handOverCounterOrder(orderNumber, settlement = {}) {
+  const res = await apiClient.post(
+    `/admin/counter/orders/${encodeURIComponent(String(orderNumber))}/hand-over`,
+    settlement,
+    counterTimeout()
+  );
+  return res.data.order;
 }
 
 export async function getAdminFeedback() {

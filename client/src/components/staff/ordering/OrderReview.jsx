@@ -1,5 +1,5 @@
 import { formatPaise, formatTaxRateLabel } from '../../../utils/currency.js';
-import QuantityStepper from '../../customer/components/QuantityStepper.jsx';
+import QuantityStepper from '../../../features/customer/components/QuantityStepper.jsx';
 
 const INPUT =
   'w-full rounded-md bg-background px-3 py-3 font-sans text-[14px] text-text placeholder:text-muted disabled:opacity-60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary';
@@ -31,7 +31,15 @@ function BillOption({ value, checked, disabled, onPick, title, detail }) {
 }
 
 /** Everything about the order before it goes to the kitchen: dishes, notes, bill and total. */
-export default function OrderReview({ cart, taxRateBps, bills, billChoice, onPickBill, locked }) {
+export default function OrderReview({
+  cart,
+  taxRateBps,
+  bills = [],
+  billChoice,
+  onPickBill,
+  locked,
+  couponHint = 'The coupon is checked and taken off when you send the order.',
+}) {
   return (
     <div className="w-full flex flex-col gap-4">
       <section aria-label="Dishes" className={CARD}>
@@ -173,7 +181,7 @@ export default function OrderReview({ cart, taxRateBps, bills, billChoice, onPic
           <dd>{formatPaise(cart.totals.totalPaise)}</dd>
         </div>
         {cart.couponCode.trim() && (
-          <p className="text-[12px]">The coupon is checked and taken off when you send the order.</p>
+          <p className="text-[12px]">{couponHint}</p>
         )}
       </dl>
     </div>

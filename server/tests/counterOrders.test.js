@@ -266,6 +266,44 @@ test('2. Paying while ordering saves the order and its payment together, or neit
   ok(await order({ ...body, ...paidNow('cash', 12600) }), 201);
 });
 
+test('2b. The total shown before paying is the total of the order, and saves nothing', async () => {
+  const total = (body, token = tokens.owner) => post('/api/admin/counter/total', body, token);
+  const stocked = await makeItem('Quoted', { stockQuantity: 2 });
+  const before = await orderCount();
+  const coupon = () => prisma.coupon.findFirst({ where: { cafeId: cafe.id, code: 'COUNTER10' } });
+  const usedBefore = (await coupon()).usedCount;
+  const baskets = [
+    { items: [line(tea)] },
+    { items: [line(cake, 3, { selectedAddOns: ['cream'] }), line(tea, 2)], couponCode: 'counter10' },
+    { items: [line(cake, 7), line(stocked, 2)], couponCode: 'COUNTER10' },
+  ];
+  const quotes = [];
+  for (const basket of baskets) {
+    const res = await total(basket);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    quotes.push(res.body.data.total);
+  }
+  assert.equal(quotes[1].totalPaise, 65385 + Math.round(65385 * 0.05));
+  assert.equal(quotes[1].couponCode, 'COUNTER10');
+  assert.equal(await orderCount(), before);
+  assert.equal(await stockOf(stocked), 2);
+  assert.equal((await coupon()).usedCount, usedBefore);
+
+  // The quoted amount is accepted as the payment for each basket
+  for (const [i, basket] of baskets.entries()) {
+    const paid = await placed({ ...basket, ...paidNow('cash', quotes[i].totalPaise) });
+    for (const field of ['subtotalPaise', 'discountPaise', 'taxPaise', 'totalPaise']) {
+      assert.equal(paid[field], quotes[i][field], field);
+    }
+  }
+
+  assert.equal((await total({ items: [] })).status, 400);
+  assert.equal((await total({ items: [line(stocked)] })).status, 400); // now sold out
+  assert.equal((await total({ items: [line(tea)], couponCode: 'NOPE' })).status, 404);
+  assert.equal((await total({ items: [line(tea)] }, tokens.waiter)).status, 403);
+  assert.equal((await total({ items: [line(tea)] }, tokens.otherOwner)).status, 400);
+});
+
 test('3. Sending an order twice, even at the same moment, places and charges it once', async () => {
   for (let round = 0; round < 4; round += 1) {
     // Also when the first of them takes the last one in stock

@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowRight, Search, X } from 'lucide-react';
 import { formatOrderStatusLabel } from '../../../services/adminService.js';
 import { formatPaise } from '../../../utils/currency.js';
+import { describeOrderPlace } from '../../../utils/orderDisplay.js';
 import { ADMIN_NAV_ITEMS } from '../data/adminDashboardData';
 
 export default function CommandPaletteModal({
@@ -32,7 +33,7 @@ export default function CommandPaletteModal({
       return {
         id: `order-${order.orderNumber}`,
         group: 'Recent orders',
-        title: `Order #${order.orderNumber} · Table ${order.tableNumber}`,
+        title: `Order #${order.orderNumber} · ${describeOrderPlace(order)}`,
         subtitle: `${itemCount} items · ${formatPaise(order.totalPaise)} · ${formatOrderStatusLabel(order.status)}`,
         action: () => navigate('/admin/orders'),
       };

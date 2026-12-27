@@ -1,10 +1,10 @@
 import { Plus } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
-import DietMark from '../../customer/components/DietMark.jsx';
-import QuantityStepper from '../../customer/components/QuantityStepper.jsx';
+import DietMark from '../../../features/customer/components/DietMark.jsx';
+import QuantityStepper from '../../../features/customer/components/QuantityStepper.jsx';
 
 /**
- * One dish on the waiter's order screen. "Add" puts a plain dish straight in the order; a dish
+ * One dish on a staff order screen. "Add" puts a plain dish straight in the order; a dish
  * with add-ons, or a tap on its name, opens the choices.
  */
 export default function OrderMenuRow({ item, plainQuantity, totalQuantity, onAdd, onRemove, onOpen }) {

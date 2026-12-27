@@ -36,3 +36,9 @@ export function describeWait(order, t) {
   if (!['new', 'accepted', 'preparing'].includes(order.status)) return '';
   return t('wait.usual', { n: minutes });
 }
+
+export const ORDER_TYPE_NAMES = Object.freeze({ takeaway: 'Takeaway', counter: 'Counter sale' });
+
+/** Where an order belongs, for staff: "Table 05", "Takeaway" or "Counter sale". */
+export const describeOrderPlace = (order) =>
+  ORDER_TYPE_NAMES[order?.orderType] || `Table ${order?.tableNumber || '—'}`;

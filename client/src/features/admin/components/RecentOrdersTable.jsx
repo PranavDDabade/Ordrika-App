@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { formatOrderStatusLabel } from '../../../services/adminService.js';
 import { formatPaise } from '../../../utils/currency.js';
+import { ORDER_TYPE_NAMES } from '../../../utils/orderDisplay.js';
 
 export default function RecentOrdersTable({ orders = [], showViewAll = true }) {
   return (
@@ -33,7 +34,7 @@ export default function RecentOrdersTable({ orders = [], showViewAll = true }) {
               Order
             </span>
             <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-              Table
+              Table / type
             </span>
             <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
               Items
@@ -62,7 +63,7 @@ export default function RecentOrdersTable({ orders = [], showViewAll = true }) {
                   className="p-4 grid grid-cols-5 gap-4 border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors"
                 >
                   <span>#{order.orderNumber}</span>
-                  <span>{order.tableNumber}</span>
+                  <span>{ORDER_TYPE_NAMES[order.orderType] || order.tableNumber}</span>
                   <span>
                     {itemCount} {itemCount === 1 ? 'item' : 'items'}
                   </span>

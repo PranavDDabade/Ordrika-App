@@ -14,7 +14,12 @@ import {
   resolveCompletionPayment,
 } from './counterPaymentService.js';
 import { closeOrder } from './orderLifecycleService.js';
-import { findRepeatedOrder, normalizeOrderBasics, placeOrder } from './orderService.js';
+import {
+  findRepeatedOrder,
+  normalizeOrderBasics,
+  placeOrder,
+  quoteOrder,
+} from './orderService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 
 const COUNTER_ORDER_TYPES = Object.freeze(['takeaway', 'counter']);
@@ -66,6 +71,12 @@ function parseSettlement(body) {
     throw counterOrderError('amountPaise must be the amount collected, in paise.', 400);
   }
   return { method, amountPaise: body.amountPaise, handedOver };
+}
+
+/** What the order would cost. Shown before the money is taken; places nothing. */
+export async function getCounterOrderTotal({ cafeId, body }) {
+  const cafe = await prisma.cafe.findUnique({ where: { id: String(cafeId) } });
+  return { total: await quoteOrder({ cafe, payload: body }) };
 }
 
 /**

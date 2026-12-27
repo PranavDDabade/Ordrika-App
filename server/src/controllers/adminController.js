@@ -1,6 +1,7 @@
 import * as adminService from '../services/adminService.js';
 import {
   createCounterOrder,
+  getCounterOrderTotal,
   handOverCounterOrder,
   payCounterOrder,
 } from '../services/counterOrderService.js';
@@ -92,6 +93,10 @@ export const postTableOrder = placeOrderHandler((req) =>
   })
 );
 export const getCounterMenu = asyncHandler((req) => getStaffMenu({ cafeId: req.cafeId }));
+
+export const postCounterOrderTotal = asyncHandler((req) =>
+  getCounterOrderTotal({ cafeId: req.cafeId, body: req.body })
+);
 
 const counterOrderAction = (action) =>
   asyncHandler((req) =>

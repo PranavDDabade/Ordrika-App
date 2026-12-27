@@ -19,6 +19,7 @@ import PaymentMethodButtons, {
 import OrderNote from '../../../shared/components/OrderNote.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
+import { describeOrderPlace } from '../../../utils/orderDisplay.js';
 
 const REFUND_LABELS = {
   pending: 'Refund in progress',
@@ -70,7 +71,7 @@ const ORDER_ACTION_REASONS = Object.freeze([
 const CUSTOM_REASON_VALUE = '__custom__';
 
 const STATUS_TABS = [
-  { id: 'tables', label: 'Active · by table' },
+  { id: 'tables', label: 'Active orders' },
   { id: 'all', label: 'All orders' },
   { id: 'new', label: 'New' },
   { id: 'accepted', label: 'Accepted' },
@@ -468,7 +469,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 Order / time
               </span>
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Table
+                Table / type
               </span>
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
                 Items
@@ -507,7 +508,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                     <span>
                       #{order.orderNumber} · {formatShortTime(order.createdAt)}
                     </span>
-                    <span>Table {order.tableNumber}</span>
+                    <span>{describeOrderPlace(order)}</span>
                     <span>
                       {itemCount} {itemCount === 1 ? 'item' : 'items'}
                     </span>
@@ -610,7 +611,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-sans text-[12px] leading-[18px] text-primary">
-                    Table {selectedOrder.tableNumber} · {formatOrderStatusLabel(selectedOrder.status)} ·{' '}
+                    {describeOrderPlace(selectedOrder)} · {formatOrderStatusLabel(selectedOrder.status)} ·{' '}
                     {selectedOrder.customerDetails?.name || 'Guest'}
                   </p>
                   <h3 className="font-heading font-bold text-[20px] leading-[28px] text-text">
@@ -799,7 +800,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                       }
                       className="px-4 py-2 rounded-md bg-primary text-surface font-sans font-semibold text-[13px] disabled:opacity-50"
                     >
-                      Complete order &amp; release table
+                      {selectedOrder.tableNumber ? 'Complete order & release table' : 'Complete order'}
                     </button>
                   )}
                 </div>
@@ -848,8 +849,13 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
 
               <p className="font-sans text-[13px] text-muted">
                 {confirmState.nextStatus === 'completed'
-                  ? 'This finalizes the served order and releases the table if no other active order occupies it.'
-                  : 'This action cannot be undone and releases the table if this order currently occupies it.'}
+                  ? 'This finalizes the served order'
+                  : 'This action cannot be undone'}
+                {confirmOrder && !confirmOrder.tableNumber
+                  ? '.'
+                  : confirmState.nextStatus === 'completed'
+                    ? ' and releases the table if no other active order occupies it.'
+                    : ' and releases the table if this order currently occupies it.'}
                 {willRefund && (
                   <strong className="block pt-2 text-text">
                     {formatPaise(confirmOrder.totalPaise)} will be refunded to the customer through

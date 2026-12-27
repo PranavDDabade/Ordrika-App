@@ -167,6 +167,14 @@ export default function App() {
                 }
               />
               <Route
+                path="/admin/counter"
+                element={
+                  <CafeRoute allowedRoles={['owner', 'manager']}>
+                    <AdminDashboardPage section="counter" />
+                  </CafeRoute>
+                }
+              />
+              <Route
                 path="/admin/orders"
                 element={
                   <CafeRoute allowedRoles={['owner', 'manager']}>

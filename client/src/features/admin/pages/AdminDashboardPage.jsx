@@ -11,6 +11,7 @@ import MetricCard from '../components/MetricCard';
 import RevenueOverviewCard from '../components/RevenueOverviewCard';
 import TopMenuItemsCard from '../components/TopMenuItemsCard';
 import RecentOrdersTable from '../components/RecentOrdersTable';
+import AdminCounterSection from '../components/AdminCounterSection';
 import LiveOrdersSection from '../components/LiveOrdersSection';
 import AdminMenuSection from '../components/AdminMenuSection';
 import AdminCategoriesSection from '../components/AdminCategoriesSection';
@@ -45,6 +46,8 @@ const ADMIN_SOCKET_EVENTS = [
   'cafe:settings_updated',
 ];
 
+const MENU_SOCKET_EVENTS = ['menu:updated', 'categories:updated', 'cafe:settings_updated'];
+
 function getTimeOfDayGreeting() {
   const hour = new Date().getHours();
   if (hour < 12) return 'Good morning';
@@ -58,6 +61,8 @@ export default function AdminDashboardPage({ section = 'overview' }) {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
 
   const [realtimeTick, setRealtimeTick] = useState(0);
+  // Bumped when the menu may have changed, for the counter
+  const [menuTick, setMenuTick] = useState(0);
 
   const [dashboard, setDashboard] = useState(null);
   const [overviewLoading, setOverviewLoading] = useState(section === 'overview');
@@ -70,11 +75,13 @@ export default function AdminDashboardPage({ section = 'overview' }) {
 
   const { connectionState } = useStaffSocket({
     events: ADMIN_SOCKET_EVENTS,
-    onEvent: () => {
+    onEvent: (batch) => {
       setRealtimeTick((t) => t + 1);
+      if (batch.some((e) => MENU_SOCKET_EVENTS.includes(e.event))) setMenuTick((t) => t + 1);
     },
     onReconnect: () => {
       setRealtimeTick((t) => t + 1);
+      setMenuTick((t) => t + 1);
     },
   });
 
@@ -171,7 +178,12 @@ export default function AdminDashboardPage({ section = 'overview' }) {
     : [];
 
   return (
-    <div className="min-h-screen w-full bg-background flex overflow-x-hidden">
+    <div
+      className={`min-h-screen w-full bg-background flex overflow-x-hidden ${
+        // Hidden overflow would stop the counter's order panel from staying in view
+        section === 'counter' ? 'supports-[overflow:clip]:overflow-x-clip' : ''
+      }`}
+    >
       <Sidebar
         isMobileOpen={isMobileMenuOpen}
         onCloseMobile={() => setIsMobileMenuOpen(false)}
@@ -260,6 +272,8 @@ export default function AdminDashboardPage({ section = 'overview' }) {
                 </>
               )}
             </>
+          ) : section === 'counter' ? (
+            <AdminCounterSection realtimeTick={realtimeTick} menuTick={menuTick} />
           ) : section === 'live-orders' ? (
             <LiveOrdersSection realtimeTick={realtimeTick} />
           ) : section === 'menu' ? (
