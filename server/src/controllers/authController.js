@@ -5,6 +5,7 @@ import { isUniqueViolation } from '../utils/prismaErrors.js';
 import {
   appendUserSession,
   comparePassword,
+  compareWithNobody,
   hashPassword,
   hashToken,
   isLoginAllowed,
@@ -17,6 +18,12 @@ import { isValidIanaTimezone } from '../utils/timezone.js';
 import { formatBranding } from '../services/brandingService.js';
 import { createSignupSubscription } from '../services/subscription/subscriptionAccessService.js';
 import { disconnectStaffSockets } from '../socket/socketEvents.js';
+import {
+  acceptPolicies,
+  pendingPolicies,
+  recordAcceptance,
+  requireAcceptance,
+} from '../services/policyService.js';
 import { logError } from '../utils/logger.js';
 import { appUrl, sendEmail } from '../services/emailService.js';
 import { welcomeEmail } from '../services/emailTemplates.js';
@@ -25,6 +32,7 @@ import {
   normalizeEmail,
   requestPasswordReset,
   resetPassword,
+  validateNewPassword,
   verifyPasswordResetToken,
 } from '../services/passwordResetService.js';
 
@@ -97,6 +105,7 @@ export async function login(req, res, next) {
         select: { id: true },
       });
       if (!targetCafe) {
+        await compareWithNobody(password);
         return next(createHttpError('Invalid email or password.', 401));
       }
       where.cafeId = targetCafe.id;
@@ -112,6 +121,7 @@ export async function login(req, res, next) {
     });
 
     if (candidates.length === 0) {
+      await compareWithNobody(password);
       return next(createHttpError('Invalid email or password.', 401));
     }
 
@@ -276,9 +286,7 @@ export async function acceptInvite(req, res, next) {
       return next(createHttpError('Invitation token is required.', 400));
     }
 
-    if (!password || typeof password !== 'string' || password.length < 8) {
-      return next(createHttpError('Password must be at least 8 characters long.', 400));
-    }
+    validateNewPassword(password);
 
     const inviteTokenHash = hashToken(token.trim());
     const user = await prisma.user.findFirst({
@@ -297,6 +305,7 @@ export async function acceptInvite(req, res, next) {
       return next(createHttpError('Invitation token has expired.', 400));
     }
 
+    validateNewPassword(password, { email: user.email, personal: [user.name] });
     const newPasswordHash = await hashPassword(password);
     const updatedUser = await prisma.user.update({
       where: { id: user.id },
@@ -358,9 +367,7 @@ export async function registerCafeOwner(req, res, next) {
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return next(createHttpError('A valid email address is required.', 400));
     }
-    if (!password || password.length < 8) {
-      return next(createHttpError('Password must be at least 8 characters long.', 400));
-    }
+    validateNewPassword(password, { email, personal: [ownerName, cafeName] });
     if (!cafeName || cafeName.length > 120) {
       return next(createHttpError('Cafe name is required (1–120 characters).', 400));
     }
@@ -375,6 +382,8 @@ export async function registerCafeOwner(req, res, next) {
     if (!isValidIanaTimezone(timezone)) {
       return next(createHttpError(`Invalid timezone "${timezone}".`, 400));
     }
+
+    requireAcceptance(body.acceptedPolicies);
 
     const passwordHash = await hashPassword(password);
     const sessionId = crypto.randomBytes(24).toString('hex');
@@ -434,6 +443,7 @@ export async function registerCafeOwner(req, res, next) {
           },
         });
         createdOwner = ownerDoc;
+        await recordAcceptance({ userId: ownerDoc.id, cafeId: cafeDoc.id, context: 'signup' }, tx);
 
         createdSubscription = await createSignupSubscription({
           cafe: cafeDoc,
@@ -501,6 +511,29 @@ export async function registerCafeOwner(req, res, next) {
         user: serializeAuthUser(createdOwner, createdCafe),
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** GET /api/auth/policies: what the signed-in owner still has to read and accept. */
+export async function getPendingPolicies(req, res, next) {
+  try {
+    const pending = req.user.role === 'owner' ? await pendingPolicies(req.user.id) : [];
+    return res.status(200).json({ ok: true, data: { pending } });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** POST /api/auth/policies */
+export async function postAcceptedPolicies(req, res, next) {
+  try {
+    if (req.user.role !== 'owner') {
+      return next(createHttpError('Only the cafe owner can accept these policies.', 403));
+    }
+    await acceptPolicies({ user: req.user, accepted: req.body?.acceptedPolicies });
+    return res.status(200).json({ ok: true, data: { pending: [] } });
   } catch (err) {
     return next(err);
   }

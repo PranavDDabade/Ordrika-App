@@ -66,7 +66,7 @@ export default function FeedbackCard({ session }) {
       layout
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      aria-label="Rate your order"
+      aria-label={t('aria.rate')}
       className="w-full bg-surface rounded-lg p-5 shadow-card"
     >
       <AnimatePresence mode="wait" initial={false}>
@@ -98,7 +98,7 @@ export default function FeedbackCard({ session }) {
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <div className="flex items-center gap-1" role="radiogroup" aria-label="Rating">
+              <div className="flex items-center gap-1" role="radiogroup" aria-label={t('aria.rating')}>
                 {[1, 2, 3, 4, 5].map((n) => (
                   <motion.button
                     key={n}

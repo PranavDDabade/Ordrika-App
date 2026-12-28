@@ -97,7 +97,7 @@ function FoodDetailsContent() {
   if (loading) {
     return (
       <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[440px] flex flex-col" aria-label="Loading dish">
+        <div className="w-full max-w-[440px] flex flex-col" aria-label={t('aria.loading')}>
           <div className="w-full aspect-[4/3] skeleton" />
           <div className="px-5 py-6 flex flex-col gap-3">
             <div className="h-7 w-2/3 rounded-sm skeleton" />

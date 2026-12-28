@@ -1,3 +1,4 @@
+import SubscriptionBanner from '../../subscription/components/SubscriptionBanner';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertCircle, ClipboardList, PackageCheck, Printer, X } from 'lucide-react';
@@ -55,6 +56,8 @@ export default function KitchenDashboardPage() {
     }
   });
   const [orders, setOrders] = useState([]);
+  // Open orders beyond the most this screen loads
+  const [hiddenCount, setHiddenCount] = useState(0);
   // False until the server has answered once: an empty board says nothing about earlier orders
   const [hasOrders, setHasOrders] = useState(false);
   // Order numbers that arrived while this page was closed; staff decide whether they still need a ticket
@@ -95,11 +98,12 @@ export default function KitchenDashboardPage() {
 
     try {
       const [ordersResult, statsResult] = await Promise.all([
-        kitchenService.getKitchenOrders({ limit: 100 }),
+        kitchenService.getAllKitchenOrders(),
         kitchenService.getKitchenStats(),
       ]);
 
       setOrders(ordersResult.orders);
+      setHiddenCount(ordersResult.hiddenCount);
       setHasOrders(true);
       setStats(statsResult);
       setErrorMessage('');
@@ -326,6 +330,7 @@ export default function KitchenDashboardPage() {
       />
 
       <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-5 lg:py-6 flex flex-col gap-5">
+        <SubscriptionBanner />
         <KitchenSubHeader
           activeOrderCount={stats.totalActiveOrders ?? orders.length}
           completedTodayCount={stats.completedTodayCount ?? 0}
@@ -438,6 +443,16 @@ export default function KitchenDashboardPage() {
               Retry
             </button>
           </div>
+        )}
+
+        {view === 'orders' && hiddenCount > 0 && (
+          <p
+            role="status"
+            className="w-full rounded-md bg-warning px-4 py-3 font-sans text-[13px] leading-[19px] text-text"
+          >
+            Showing the {orders.length} oldest open orders. {hiddenCount} newer{' '}
+            {hiddenCount === 1 ? 'one appears' : 'ones appear'} as you finish these.
+          </p>
         )}
 
         {view === 'stock' ? (

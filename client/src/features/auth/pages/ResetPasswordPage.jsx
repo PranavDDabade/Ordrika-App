@@ -1,3 +1,4 @@
+import { PASSWORD_MIN_LENGTH, passwordProblem } from '../../../utils/passwordPolicy';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -5,7 +6,7 @@ import { AlertCircle, Eye, EyeOff, Lock } from 'lucide-react';
 import { resetPassword, verifyPasswordResetToken } from '../../../services/authService';
 import { formatRoleLabel } from '../../../utils/roleRouting';
 
-const MIN_PASSWORD_LENGTH = 8;
+
 const MAX_PASSWORD_LENGTH = 128;
 
 function PasswordField({ id, label, value, onChange, placeholder, disabled }) {
@@ -79,12 +80,9 @@ export default function ResetPasswordPage() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     setErrorMessage('');
-    if (password.length < MIN_PASSWORD_LENGTH) {
-      setErrorMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
-      return;
-    }
-    if (!password.trim()) {
-      setErrorMessage('Password cannot be only spaces.');
+    const problem = passwordProblem(password, { email: account?.email });
+    if (problem) {
+      setErrorMessage(problem);
       return;
     }
     if (password !== confirmPassword) {
@@ -199,7 +197,7 @@ export default function ResetPasswordPage() {
                   setPassword(e.target.value);
                   if (errorMessage) setErrorMessage('');
                 }}
-                placeholder="At least 8 characters"
+                placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
                 disabled={isSubmitting}
               />
               <PasswordField

@@ -1,3 +1,4 @@
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma, withTransaction } from '../config/db.js';
 import { isValidId } from '../utils/id.js';
 import {
@@ -38,8 +39,8 @@ function createKitchenError(message, statusCode) {
 }
 
 function parseOrderNumber(rawOrderNumber) {
-  const num = Number(String(rawOrderNumber || '').trim());
-  if (!Number.isInteger(num) || num < 1) {
+  const num = toOrderNumber(rawOrderNumber);
+  if (!num) {
     throw createKitchenError('Invalid order number.', 400);
   }
   return num;

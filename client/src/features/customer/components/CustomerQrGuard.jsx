@@ -11,7 +11,6 @@ import { useT } from '../../../i18n/I18nProvider.jsx';
 export default function CustomerQrGuard({ children }) {
   const {
     qrStatus,
-    qrError,
     revalidateQrSession,
     orderSessions,
     guestCheck,
@@ -85,10 +84,18 @@ export default function CustomerQrGuard({ children }) {
               ? t('qr.mismatch')
               : t('qr.invalid');
 
-  const message =
+  // Why exactly a code was refused is for the server's log, not for whoever holds the phone
+  const message = t(
     qrStatus === 'missing'
-      ? t('qr.scanBody')
-      : qrError || t('qr.fallback');
+      ? 'qr.scanBody'
+      : isOffline
+        ? 'qr.offlineBody'
+        : qrStatus === 'suspended'
+          ? 'qr.suspendedBody'
+          : qrStatus === 'revoked'
+            ? 'qr.revokedBody'
+            : 'qr.invalidBody'
+  );
 
   const Icon = isOffline ? RefreshCw : isSuspendedOrRevoked ? ShieldAlert : QrCode;
 

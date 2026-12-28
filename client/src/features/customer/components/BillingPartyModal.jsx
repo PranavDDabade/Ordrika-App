@@ -1,3 +1,4 @@
+import { guestError, guestLabel } from '../../../i18n/guestText.js';
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import QRCode from 'qrcode';
@@ -125,7 +126,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Table billing groups"
+          aria-label={t('party.dialog')}
         >
           <motion.div
             initial={{ opacity: 0 }}
@@ -143,16 +144,16 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-display font-semibold text-[22px] leading-[28px] text-text">
-                  Table {table?.number || qrCredentials?.tableNumber} · Bills &amp; Groups
+                  {t('party.title', { n: table?.number || qrCredentials?.tableNumber || '' })}
                 </h2>
                 <p className="font-sans text-[12px] text-muted">
-                  Share one bill with friends or keep separate bills at {cafe?.name || 'your table'}.
+                  {t('party.subtitle', { cafe: cafe?.name || t('common.yourTable') })}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close"
+                aria-label={t('common.close')}
                 className="w-8 h-8 rounded-full bg-background text-text flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
@@ -161,9 +162,9 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
 
             <div role="tablist" className="grid grid-cols-3 gap-1.5 bg-background p-1 rounded-lg">
               {[
-                { id: 'current', label: 'Your bill' },
-                { id: 'join', label: 'Join group' },
-                { id: 'new', label: 'New bill' },
+                { id: 'current', label: t('party.tabCurrent') },
+                { id: 'join', label: t('party.tabJoin') },
+                { id: 'new', label: t('party.tabNew') },
               ].map((item) => (
                 <button
                   key={item.id}
@@ -185,7 +186,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
 
             {error && (
               <p role="alert" className="rounded-md bg-warning px-3 py-2 font-sans text-[13px] text-danger">
-                {error}
+                {guestError(error, t)}
               </p>
             )}
 
@@ -194,7 +195,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                 <div className="rounded-lg bg-background p-4 flex flex-col gap-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-sans font-semibold text-[15px] text-text">
-                      {party?.name || 'Your Bill'}
+                      {guestLabel(party?.name, t) || t('party.tabCurrent')}
                     </span>
                     <span
                       className={`px-2.5 py-0.5 rounded-full font-sans text-[11px] font-semibold ${
@@ -203,14 +204,20 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                           : 'bg-secondary text-primary'
                       }`}
                     >
-                      {party?.isPaidLocked ? 'Paid' : party?.kind === 'individual' ? 'Individual' : 'Group bill'}
+                      {party?.isPaidLocked
+                        ? t('party.paid')
+                        : party?.kind === 'individual'
+                          ? t('party.individual')
+                          : t('party.groupBill')}
                     </span>
                   </div>
                   {party?.participants?.length > 0 && (
                     <p className="font-sans text-[12px] text-muted flex items-center gap-1.5">
                       <Users className="w-3.5 h-3.5 shrink-0" />
                       <span>
-                        In this bill: {party.participants.map((p) => p.label).join(', ')}
+                        {t('party.members', {
+                          names: party.participants.map((p) => guestLabel(p.label, t)).join(', '),
+                        })}
                       </span>
                     </p>
                   )}
@@ -246,7 +253,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                     {qrDataUrl && shareUrl ? (
                       <img
                         src={qrDataUrl}
-                        alt={`QR code to join ${party?.name || 'this bill'}`}
+                        alt={t('party.qrAlt', { name: guestLabel(party?.name, t) || t('party.groupBill') })}
                         className="w-[152px] h-[152px] rounded-md border border-border bg-surface p-1.5"
                       />
                     ) : (
@@ -293,7 +300,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                     className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[13px] inline-flex items-center justify-center gap-2"
                   >
                     <PlusCircle className="w-4 h-4" />
-                    Start a new bill to order more
+                    {t('party.startNewToOrder')}
                   </button>
                 )}
               </div>
@@ -308,18 +315,18 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                     required
                     value={joinCode}
                     onChange={(e) => setJoinCode(cleanGroupCode(e.target.value))}
-                    placeholder="e.g. K7M9P2WX"
+                    placeholder={t('party.codeExample')}
                     className="h-11 rounded-md bg-background border border-border px-3 font-mono text-[15px] tracking-wider uppercase text-text focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Your name (optional)</span>
+                  <span className="font-sans text-[12px] text-muted">{t('party.yourName')}</span>
                   <input
                     type="text"
                     maxLength={40}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Priya"
+                    placeholder={t('party.nameExample')}
                     className="h-11 rounded-md bg-background border border-border px-3 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </label>
@@ -328,17 +335,17 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                   disabled={busy}
                   className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] disabled:opacity-50"
                 >
-                  {busy ? 'Joining…' : 'Join existing group'}
+                  {busy ? t('party.joining') : t('party.join')}
                 </button>
               </form>
             )}
 
             {tab === 'new' && (
               <form onSubmit={handleCreateParty} className="flex flex-col gap-3">
-                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Bill type">
+                <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('party.type')}>
                   {[
-                    { id: 'group', label: 'Group bill', desc: 'Get a code for friends' },
-                    { id: 'individual', label: 'Individual bill', desc: 'Just for you' },
+                    { id: 'group', label: t('party.groupBill'), desc: t('party.groupDesc') },
+                    { id: 'individual', label: t('party.individualBill'), desc: t('party.individualDesc') },
                   ].map((opt) => (
                     <button
                       key={opt.id}
@@ -356,24 +363,24 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                   ))}
                 </div>
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Bill or group label (optional)</span>
+                  <span className="font-sans text-[12px] text-muted">{t('party.label')}</span>
                   <input
                     type="text"
                     maxLength={40}
                     value={partyName}
                     onChange={(e) => setPartyName(e.target.value)}
-                    placeholder={partyKind === 'individual' ? 'e.g. Alex' : 'e.g. Office Team'}
+                    placeholder={partyKind === 'individual' ? t('party.nameExample') : t('party.labelExample')}
                     className="h-11 rounded-md bg-background border border-border px-3 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </label>
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Your name (optional)</span>
+                  <span className="font-sans text-[12px] text-muted">{t('party.yourName')}</span>
                   <input
                     type="text"
                     maxLength={40}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="e.g. Alex"
+                    placeholder={t('party.nameExample')}
                     className="h-11 rounded-md bg-background border border-border px-3 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                 </label>
@@ -382,7 +389,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                   disabled={busy}
                   className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[14px] disabled:opacity-50"
                 >
-                  {busy ? 'Creating…' : 'Start new bill'}
+                  {busy ? t('party.creating') : t('party.start')}
                 </button>
               </form>
             )}

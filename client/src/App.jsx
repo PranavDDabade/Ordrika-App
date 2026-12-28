@@ -47,6 +47,7 @@ if (isGuestVisit) {
 // Staff, owner and platform areas load on demand so guests scanning a table QR
 // only download the customer ordering experience.
 const HomePage = lazy(() => import('./features/home/pages/HomePage'));
+const PolicyPage = lazy(() => import('./features/legal/pages/PolicyPage'));
 const LoginPage = lazy(() => import('./features/auth/pages/LoginPage'));
 const SignupPage = lazy(() => import('./features/auth/pages/SignupPage'));
 const AcceptInvitePage = lazy(() => import('./features/auth/pages/AcceptInvitePage'));
@@ -109,6 +110,9 @@ export default function App() {
               <Route path="/accept-invite" element={<AcceptInvitePage />} />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
+
+              <Route path="/legal" element={<Navigate to="/legal/terms" replace />} />
+              <Route path="/legal/:policyId" element={<PolicyPage />} />
 
               {/* Customer routes (guest accessible) */}
               <Route path="/customer" element={<Navigate to="/customer/menu" replace />} />

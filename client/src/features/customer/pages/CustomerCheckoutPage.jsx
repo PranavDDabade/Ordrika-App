@@ -1,3 +1,4 @@
+import { guestError } from '../../../i18n/guestText.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -183,7 +184,7 @@ function CheckoutContent() {
   const isOrderingClosed = cafe?.openState?.canOrder === false;
 
   const tableLabel =
-    table?.label || (table?.number ? t('common.table', { n: table.number }) : t('checkout.yourTable'));
+    table?.number ? t('common.table', { n: table.number }) : table?.label || t('checkout.yourTable');
 
   /** Asks the server what really happened when the browser did not get a clear answer. */
   const settleUnclearPayment = async (orderCtx, fallbackMessage) => {
@@ -378,7 +379,7 @@ function CheckoutContent() {
 
   const showOrderError = (err) => {
     setBillLockedError(err?.data?.error?.code === 'BILLING_PARTY_PAID');
-    setErrorMessage(err?.message || t('checkout.submitFailed'));
+    setErrorMessage(guestError(err, t, t('checkout.submitFailed')));
     // A refused payment method usually means the owner changed the options: show the new ones
     if (err?.status === 409) refreshCafeSettings?.();
   };
@@ -769,7 +770,7 @@ function CheckoutContent() {
                   </span>
                   <span className="flex-1 min-w-0 flex flex-col">
                     <span className="font-sans font-semibold text-[14px] leading-[20px] text-text truncate">
-                      {name.trim() || 'Guest'}
+                      {name.trim() || t('checkout.guest')}
                     </span>
                   </span>
                   <button
@@ -778,7 +779,7 @@ function CheckoutContent() {
                     disabled={isSubmitting}
                     className="shrink-0 px-3 py-1.5 rounded-full font-sans font-semibold text-[13px] text-primary hover:bg-secondary focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
-                    Change
+                    {t('checkout.change')}
                   </button>
                 </motion.div>
               ) : (

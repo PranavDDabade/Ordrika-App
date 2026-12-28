@@ -18,7 +18,7 @@ import {
 } from '../../../context/CustomerSessionContext.jsx';
 import { formatPaise } from '../../../utils/currency.js';
 import { describeRefund, describeWait } from '../../../utils/orderDisplay.js';
-import { computeGstSplit, downloadReceipt } from '../../../utils/receipt.js';
+import { computeGstSplit, documentKind, downloadReceipt } from '../../../utils/receipt.js';
 import OrderActions from '../components/OrderActions.jsx';
 import OrderUpiPayment from '../components/OrderUpiPayment.jsx';
 import BillLink from '../components/BillLink.jsx';
@@ -210,7 +210,7 @@ export default function CustomerLiveTrackingPage() {
           className="flex flex-col gap-4"
         >
           <section
-            aria-label="Current order status"
+            aria-label={t('aria.orderStatus')}
             aria-live="polite"
             className={`relative overflow-hidden rounded-xl p-5 flex flex-col gap-4 print:hidden ${
               isDeclined ? 'bg-warning ring-1 ring-danger/25' : 'bg-primary'
@@ -344,7 +344,8 @@ export default function CustomerLiveTrackingPage() {
                     </span>
                   )}
                   <span className="font-sans text-[12px] text-muted mt-1">
-                    {cafeGstin ? 'TAX INVOICE' : 'RECEIPT'} · Invoice #{order.orderNumber} · {t('common.table', { n: order.tableNumber })}
+                    {t(`doc.${documentKind(order)}`, { n: order.invoiceNumber })} · {t('common.order', { n: order.orderNumber })} ·{' '}
+                    {t('common.table', { n: order.tableNumber })}
                     {order.createdAt ? ` · ${new Date(order.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` : ''}
                   </span>
                 </div>
@@ -382,10 +383,10 @@ export default function CustomerLiveTrackingPage() {
                 <table className="w-full border-collapse font-sans text-[13px]">
                   <thead>
                     <tr className="border-b border-dashed border-border text-muted text-[11px] uppercase tracking-wider">
-                      <th className="py-1.5 text-left font-semibold">Item</th>
-                      <th className="py-1.5 text-right font-semibold">Price</th>
-                      <th className="py-1.5 text-center font-semibold w-10">Qty</th>
-                      <th className="py-1.5 text-right font-semibold">Total</th>
+                      <th className="py-1.5 text-left font-semibold">{t('doc.item')}</th>
+                      <th className="py-1.5 text-right font-semibold">{t('doc.price')}</th>
+                      <th className="py-1.5 text-center font-semibold w-10">{t('doc.qty')}</th>
+                      <th className="py-1.5 text-right font-semibold">{t('bill.total')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -422,7 +423,7 @@ export default function CustomerLiveTrackingPage() {
               </div>
               <div className="pt-3 border-t border-dashed border-border flex flex-col gap-1.5 font-sans text-[13px]">
                 <div className="flex justify-between text-muted">
-                  <span>Sub-Total</span>
+                  <span>{t('doc.subtotal')}</span>
                   <span className="tabular text-text">{formatPaise(order.subtotalPaise)}</span>
                 </div>
                 {order.discountPaise > 0 && (
@@ -447,9 +448,12 @@ export default function CustomerLiveTrackingPage() {
                 </div>
                 <div className="flex justify-between items-baseline font-semibold text-[15px] text-text pt-2 border-t border-dashed border-border">
                   <span className="font-normal text-[12px] text-muted">
-                    Mode: {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? 'Cash / Counter' : 'Online'} · {order.paymentStatus}
+                    {order.upi?.chosen
+                      ? 'UPI'
+                      : t(order.paymentMethod === 'pay_at_counter' ? 'pay.methodCounter' : 'pay.methodOnline')}{' '}
+                    · {t(`pay.status.${order.paymentStatus}`)}
                   </span>
-                  <span className="tabular">Total: {formatPaise(order.totalPaise)}</span>
+                  <span className="tabular">{t('bill.total')}: {formatPaise(order.totalPaise)}</span>
                 </div>
                 {order.loyaltyPointsEarned > 0 && (
                   <p className="mt-1 self-start inline-flex items-center gap-1.5 rounded-full bg-secondary px-3 py-1 text-[12px] font-semibold text-primary">

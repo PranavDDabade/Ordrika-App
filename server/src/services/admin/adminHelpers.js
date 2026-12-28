@@ -1,20 +1,26 @@
+import { toOrderNumber } from '../../utils/orderNumber.js';
 import { prisma } from '../../config/db.js';
 import { normalizeId } from '../../utils/id.js';
 import { getDayBoundsInTimezone } from '../../utils/timezone.js';
 import { formatRejection } from '../../utils/formatRejection.js';
+import { formatRefund, refundablePaise, refundMethods } from '../orderRefundService.js';
 
 export const ADMIN_ROLES = Object.freeze(['owner', 'manager']);
 export const ACTIVE_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready', 'served']);
 
-/** Only money the cafe has received counts as sales. A completed order can still be unpaid. */
+/**
+ * Only money the cafe has received counts as sales. A completed order can still be unpaid. A
+ * refunded order stays a sale: its refund is subtracted, so the report shows both.
+ */
+const SOLD_PAYMENT_STATUSES = ['Paid', 'Partially refunded', 'Refunded'];
 export const ELIGIBLE_REVENUE_WHERE = Object.freeze({
   status: { notIn: ['cancelled', 'rejected'] },
-  paymentStatus: 'Paid',
+  paymentStatus: { in: SOLD_PAYMENT_STATUSES },
 });
 
 export function isEligibleOrderRevenue(order) {
   if (!order || order.status === 'cancelled' || order.status === 'rejected') return false;
-  return order.paymentStatus === 'Paid';
+  return SOLD_PAYMENT_STATUSES.includes(order.paymentStatus);
 }
 
 export function createAdminError(message, statusCode) {
@@ -28,8 +34,8 @@ export function toObjectId(id, label = 'ID') {
 }
 
 export function parseOrderNumber(rawOrderNumber) {
-  const num = Number(String(rawOrderNumber || '').trim());
-  if (!Number.isInteger(num) || num < 1) {
+  const num = toOrderNumber(rawOrderNumber);
+  if (!num) {
     throw createAdminError('Invalid order number.', 400);
   }
   return num;
@@ -160,6 +166,15 @@ export function formatAdminOrder(order) {
       recordedByName: entry.recordedByName,
       createdAt: entry.createdAt,
     })),
+    // Also only filled in with the order details
+    ...(order.refunds
+      ? {
+          refunds: order.refunds.map(formatRefund),
+          refundablePaise: refundablePaise(order),
+          refundMethods: refundMethods(order),
+        }
+      : {}),
+    invoiceNumber: order.invoiceNumber || '',
     status: order.status,
     statusReason: order.statusReason || '',
     noteTag: order.noteTag || null,

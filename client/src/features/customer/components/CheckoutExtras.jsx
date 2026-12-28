@@ -1,3 +1,4 @@
+import { guestError } from '../../../i18n/guestText.js';
 import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BadgeCheck, Gift, RefreshCw, TicketPercent, X } from 'lucide-react';
@@ -34,7 +35,7 @@ export function CouponBox({ cafeSlug, subtotalPaise, applied, onApply, onRemove,
       onApply(res);
       setCode('');
     } catch (err) {
-      setError(err?.message || 'This coupon code is not valid.');
+      setError(guestError(err, t, t('error.couponInvalid')));
     } finally {
       setStatus('idle');
     }

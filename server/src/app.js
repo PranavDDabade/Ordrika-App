@@ -12,6 +12,7 @@ import adminRoutes from './routes/adminRoutes.js';
 import platformRoutes from './routes/platformRoutes.js';
 import { createSubscriptionRoutes } from './routes/subscriptionRoutes.js';
 import { createErrorReference, logError } from './utils/logger.js';
+import { rejectNullCharacters } from './middleware/cleanInput.js';
 import { serveAsset } from './controllers/publicController.js';
 
 const HEALTH_DB_TIMEOUT_MS = 3000;
@@ -50,7 +51,16 @@ export function createApp({
   // Admin and waiter routes need the same gateway as the public ones to refund or check payments
   app.locals.gatewayOptions = { razorpayGateway, razorpayConfig };
 
-  app.use(helmet());
+  // The API only answers with data, so nothing it sends may run scripts or be put in a frame
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        useDefaults: false,
+        directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'none'"], formAction: ["'none'"] },
+      },
+      frameguard: { action: 'deny' },
+    })
+  );
   // gzip JSON responses: order lists and menus shrink to a fraction, which matters most on
   // phones with slow mobile data. Small responses are left as they are.
   app.use(compression({ threshold: 1024 }));
@@ -73,6 +83,10 @@ export function createApp({
   app.use('/api/webhooks/razorpay', createRazorpayWebhookRoutes({ razorpayGateway, razorpayConfig }));
 
   app.use(express.json({ limit: '1mb' }));
+  app.use(rejectNullCharacters);
+
+  // Only says that the server itself runs, so a monitor can tell the two apart
+  app.get('/api/health/live', (_req, res) => res.json({ ok: true, service: 'cafeflow-server' }));
 
   // The host reads the status code: without the database no order can be taken, so that is a 503
   app.get('/api/health', async (_req, res) => {

@@ -23,7 +23,7 @@ function describe(access) {
   return {
     heading: 'Your Subscription Has Expired',
     endedAt: access.endsAt,
-    body: 'Your dashboards are paused and guests can’t place new orders. Your menu, orders, staff and reports are safe. Everything opens again as soon as you subscribe.',
+    body: 'New orders are off. You can still finish, bill and refund the orders you already have, and look at your reports. Your menu, staff and records are safe, and everything works again as soon as you subscribe.',
   };
 }
 
@@ -62,6 +62,11 @@ export default function SubscriptionExpiredPage() {
         )}
         <p className="font-sans text-[15px] leading-[24px] text-muted">{body}</p>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-1 font-sans font-semibold text-[14px] leading-[20px] text-primary">
+          {access.accessLevel === 'finish_only' && (
+            <Link to="/admin/live-orders" className="underline">
+              {access.openOrders > 0 ? `Finish open orders (${access.openOrders})` : 'Go to my workspace'}
+            </Link>
+          )}
           <Link to="/subscription#payments" className="underline">
             View payment history
           </Link>

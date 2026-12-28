@@ -30,9 +30,9 @@ export async function socketAuthMiddleware(socket, next) {
         role: verified.auth.role,
         cafeId: verified.cafeId,
         sessionId: verified.auth.sessionId,
-        // Live orders are only sent while the subscription is running
+        // Live orders are also sent while a cafe finishes its last ones
         hasAccess: verified.cafeId
-          ? (await getCafeAccess(verified.cafeId, new Date(), verified.subscription)).hasAccess
+          ? (await getCafeAccess(verified.cafeId, new Date(), verified.subscription)).accessLevel !== 'none'
           : true,
       };
       return next();

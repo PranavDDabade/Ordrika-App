@@ -1,3 +1,4 @@
+import { guestLabel } from '../../../i18n/guestText.js';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -35,7 +36,7 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
   const party = tableSession?.billingParty;
   const sessionText = sessionActive
     ? [
-        party?.name || t('session.you', { label: tableSession.participant.label }),
+        guestLabel(party?.name, t) || t('session.you', { label: guestLabel(tableSession.participant.label, t) }),
         party?.joinCode ? `${t('group.code')}: ${party.joinCode}` : null,
         tableSession.participantCount > 1
           ? t('session.people', { n: tableSession.participantCount })

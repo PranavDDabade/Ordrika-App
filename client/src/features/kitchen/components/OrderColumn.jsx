@@ -46,7 +46,7 @@ export default function OrderColumn({
   return (
     <section
       aria-label={`${column.title} orders (${orders.length})`}
-      className={`${bgClass} rounded-lg p-4 flex flex-col gap-3 min-w-0`}
+      className={`${bgClass} rounded-lg p-3 xl:p-4 flex flex-col gap-3 min-w-0`}
     >
       <header className="w-full flex items-center justify-between gap-2 px-1">
         <h2 className="font-heading font-semibold text-[16px] leading-[24px] text-text">
@@ -76,7 +76,7 @@ export default function OrderColumn({
               className="flex flex-col gap-2"
             >
               <div className="flex items-baseline justify-between gap-2 px-1">
-                <h3 className="font-heading font-bold text-[13px] leading-[18px] tracking-[0.06em] uppercase text-text">
+                <h3 className="font-heading font-bold text-[13px] leading-[18px] tracking-[0.06em] uppercase text-text min-w-0 [overflow-wrap:anywhere]">
                   {group.place}
                 </h3>
                 {group.table && (

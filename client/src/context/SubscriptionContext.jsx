@@ -75,10 +75,11 @@ export function SubscriptionProvider({ children }) {
   const access = state.key === sessionKey ? state.access : null;
   const error = state.key === sessionKey ? state.error : '';
 
-  // Ask again when the period ends, measured on the server's clock
+  // Ask again when the period or its extra days end, measured on the server's clock
   useEffect(() => {
-    if (!access?.hasAccess || !access.endsAt) return undefined;
-    const left = new Date(access.endsAt).getTime() - new Date(access.serverTime).getTime();
+    const nextChange = access?.graceEndsAt || access?.endsAt;
+    if (!access?.hasAccess || !nextChange) return undefined;
+    const left = new Date(nextChange).getTime() - new Date(access.serverTime).getTime();
     const timer = window.setTimeout(refresh, Math.min(Math.max(left, 0) + 1500, MAX_TIMER_MS));
     return () => window.clearTimeout(timer);
   }, [access, refresh]);

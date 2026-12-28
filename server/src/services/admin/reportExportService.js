@@ -81,7 +81,8 @@ function toInr(paise) {
 
 function csvCell(rawValue) {
   let str = rawValue === null || rawValue === undefined ? '' : String(rawValue);
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // Text that a spreadsheet would run as a formula. Negative amounts are numbers and stay as they are.
+  if (typeof rawValue !== 'number' && /^[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {
@@ -90,11 +91,11 @@ function csvCell(rawValue) {
   return str;
 }
 
-function csvRow(cells) {
+export function csvRow(cells) {
   return cells.map(csvCell).join(',');
 }
 
-function formatLocalDate(dateValue, timeZone) {
+export function formatLocalDate(dateValue, timeZone) {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',
@@ -190,6 +191,9 @@ export function formatOverviewCsv(overview) {
     csvRow(['period', `${startLocal} to ${endLocal}`]),
     csvRow(['startDate', overview.startDate]),
     csvRow(['endDate', overview.endDate]),
+    csvRow(['grossSalesInr', toInr(overview.summary.grossSalesPaise).toFixed(2)]),
+    csvRow(['refundedInr', toInr(overview.summary.refundedPaise).toFixed(2)]),
+    csvRow(['refundedOrdersCount', overview.summary.refundedOrdersCount]),
     csvRow(['netSalesPaise', overview.summary.netSalesPaise]),
     csvRow(['netSalesInr', toInr(overview.summary.netSalesPaise).toFixed(2)]),
     csvRow(['ordersCount', overview.summary.ordersCount]),
@@ -358,7 +362,7 @@ export async function buildOverviewExcelBuffer({
     ['Gross Subtotal (INR)', toInr(grossSubtotalPaise), 'Item totals before discounts & tax', CURRENCY_FORMAT],
     ['Discounts & Loyalty (INR)', toInr(totalDiscountPaise), 'Coupons + redeemed loyalty points', CURRENCY_FORMAT],
     ['Tax Collected (INR)', toInr(totalTaxPaise), 'Tax across eligible orders', CURRENCY_FORMAT],
-    ['Refunded Amount (INR)', toInr(totalRefundedPaise), 'Verified Razorpay refunds on eligible orders', CURRENCY_FORMAT],
+    ['Refunded Amount (INR)', toInr(totalRefundedPaise), 'Given back on orders that were already served', CURRENCY_FORMAT],
     ['Average Order Value (INR)', toInr(overview.summary.averageOrderValuePaise), 'Net sales / eligible orders', CURRENCY_FORMAT],
     ['Eligible Settled Orders', overview.summary.ordersCount, 'Orders paid online or at the counter', INTEGER_FORMAT],
     ['Total Placed Orders', allOrders.length, 'Includes active, completed, cancelled & rejected', INTEGER_FORMAT],

@@ -57,6 +57,24 @@ function formatBillTime(dateInput) {
   });
 }
 
+const PRINTED_TITLES = {
+  taxInvoice: 'TAX INVOICE',
+  receipt: 'PAYMENT RECEIPT',
+  bill: 'BILL (NOT PAID YET)',
+  cancelled: 'CANCELLED ORDER',
+};
+const SETTLED_STATUSES = ['Paid', 'Partially refunded', 'Refunded'];
+
+/**
+ * What a printed or shown document really is. Only an order the cafe issued a numbered invoice for
+ * is a tax invoice; having a GSTIN is not enough.
+ */
+export function documentKind({ invoiceNumber, paymentStatus, status } = {}) {
+  if (invoiceNumber) return 'taxInvoice';
+  if (['cancelled', 'rejected'].includes(status)) return 'cancelled';
+  return SETTLED_STATUSES.includes(paymentStatus) ? 'receipt' : 'bill';
+}
+
 const COUNTER_METHOD_LABELS = { cash: 'Cash', card: 'Card', upi: 'UPI' };
 const GROUP_BILL_STATUS_LABELS = { paid: 'Paid', partial: 'Partly paid', unpaid: 'Pending' };
 
@@ -75,6 +93,7 @@ function resolvePaymentModeLabel(entity) {
 
 function renderFormattedBillHtml({
   title,
+  kind,
   cafeName,
   cafeAddress,
   cafePhone,
@@ -82,7 +101,7 @@ function renderFormattedBillHtml({
   customerName,
   orderType,
   tableNumber,
-  invoiceNo,
+  references,
   dateValue,
   items,
   subtotalPaise,
@@ -95,7 +114,7 @@ function renderFormattedBillHtml({
 }) {
   const taxablePaise = Math.max(0, Number(subtotalPaise || 0) - Number(discountPaise || 0));
   const gst = computeGstSplit({ taxPaise, taxRateBps, taxablePaise });
-  const headingLabel = cafeGstin ? 'TAX INVOICE' : 'RECEIPT';
+  const headingLabel = PRINTED_TITLES[kind];
 
   const rowsHtml = (items || [])
     .map((item) => {
@@ -195,6 +214,7 @@ function renderFormattedBillHtml({
     }
     .meta-right {
       text-align: right;
+      overflow-wrap: anywhere;
     }
     table.items {
       width: 100%;
@@ -311,7 +331,7 @@ function renderFormattedBillHtml({
         }</div>
       </div>
       <div class="meta-right">
-        <div>Invoice No: ${escapeHtml(invoiceNo)}</div>
+        ${references.map(([label, value]) => `<div>${label}: ${escapeHtml(value)}</div>`).join('\n        ')}
         <div>Date: ${escapeHtml(formatBillDate(dateValue))}</div>
       </div>
     </div>
@@ -394,6 +414,7 @@ export function buildReceiptHtml(order, cafe = null) {
 
   return renderFormattedBillHtml({
     title: `Bill #${order.orderNumber} – ${cafeName}`,
+    kind: documentKind(order),
     cafeName,
     cafeAddress,
     cafePhone,
@@ -401,8 +422,12 @@ export function buildReceiptHtml(order, cafe = null) {
     customerName: order?.customerName || order?.customerDetails?.name || 'Guest',
     orderType: order?.orderType,
     tableNumber: order?.tableNumber || '-',
-    invoiceNo: `${order.orderNumber}`,
-    dateValue: order?.createdAt || new Date(),
+    references: [
+      ...(order.invoiceNumber ? [['Invoice No', order.invoiceNumber]] : []),
+      ['Order No', order.orderNumber],
+    ],
+    // An invoice carries the date it was issued
+    dateValue: order?.invoicedAt || order?.createdAt || new Date(),
     items: order?.items || [],
     subtotalPaise: order?.subtotalPaise || 0,
     discountPaise,
@@ -445,25 +470,28 @@ export function buildTableBillHtml(bill, cafe = null) {
         : 0;
   const orders = bill?.orders || [];
   const allItems = bill?.items || orders.flatMap((o) => o.items || []);
-  const invoiceNo =
-    orders.length === 1
-      ? String(orders[0].orderNumber)
-      : orders.length > 1
-        ? `${orders[0].orderNumber}-${orders[orders.length - 1].orderNumber}`
-        : `T-${bill?.tableNumber || ''}`;
+  // A combined bill only sums up its orders. Each order keeps its own invoice, so no sale is
+  // invoiced twice.
+  const invoiceNumbers = orders.map((o) => o.invoiceNumber).filter(Boolean);
+  const paymentStatus =
+    bill?.paymentStatusLabel || (bill?.upiPayment?.status === 'confirmed' ? 'Paid' : 'Pending');
   const latestOrder = orders[orders.length - 1];
   const customerName =
     orders.find((o) => o.customerName && o.customerName !== 'Guest')?.customerName || 'Guest';
 
   return renderFormattedBillHtml({
     title: `Table #${bill?.tableNumber || ''} Bill – ${cafeName}`,
+    kind: documentKind({ paymentStatus }),
     cafeName,
     cafeAddress,
     cafePhone,
     cafeGstin,
     customerName,
     tableNumber: bill?.tableNumber || '-',
-    invoiceNo,
+    references: [
+      [orders.length === 1 ? 'Order No' : 'Orders', orders.map((o) => o.orderNumber).join(', ') || '-'],
+      ...(invoiceNumbers.length > 0 ? [['Tax invoices', invoiceNumbers.join(', ')]] : []),
+    ],
     dateValue: latestOrder?.createdAt || new Date(),
     items: allItems,
     subtotalPaise: bill?.subtotalPaise || 0,
@@ -472,8 +500,7 @@ export function buildTableBillHtml(bill, cafe = null) {
     taxRateBps,
     totalPaise: bill?.totalPaise || 0,
     paymentMode: bill?.paymentMode || (bill?.upiPayment?.status === 'confirmed' ? 'UPI' : 'Pay at Counter'),
-    paymentStatus:
-      bill?.paymentStatusLabel || (bill?.upiPayment?.status === 'confirmed' ? 'Paid' : 'Pending'),
+    paymentStatus,
   });
 }
 
@@ -511,9 +538,10 @@ export function downloadReceipt(order, cafe = null) {
 
 /**
  * Staff print bills for single takeaway and counter orders. A table order can be one part of a
- * shared bill, so it has none of its own.
+ * shared bill, so it has none of its own unless the cafe issued a tax invoice for it.
  */
 export const canPrintOrderBill = (order) =>
+  Boolean(order?.invoiceNumber) ||
   Boolean(
     ORDER_TYPE_NAMES[order?.orderType] &&
       !['cancelled', 'rejected'].includes(order.status) &&

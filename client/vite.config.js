@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { previewHeaders } from './securityHeaders.js';
 
 // Libraries change far less often than the app, so each group gets its own file. After a
 // deploy, returning visitors' browsers keep these cached and download only the app code.
@@ -20,6 +21,7 @@ function vendorChunk(id) {
 
 export default defineConfig({
   plugins: [react()],
+  preview: { headers: previewHeaders() },
   build: {
     rollupOptions: {
       output: { manualChunks: vendorChunk },

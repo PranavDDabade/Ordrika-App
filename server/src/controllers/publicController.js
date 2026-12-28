@@ -39,6 +39,7 @@ import {
 } from '../services/orderLifecycleService.js';
 import { formatMenuItem, getPublishedMenu } from '../services/menuService.js';
 import { hasRatedOrder, submitOrderFeedback } from '../services/feedbackService.js';
+import { getOrderDocuments, sellerFields } from '../services/taxInvoiceService.js';
 import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
 import { formatBranding, getPublicAsset } from '../services/brandingService.js';
@@ -430,9 +431,10 @@ export async function trackPublicOrder(req, res, next) {
       rawTrackingToken,
     });
 
-    const [estimatedWaitMinutes, feedbackSubmitted] = await Promise.all([
+    const [estimatedWaitMinutes, feedbackSubmitted, documents] = await Promise.all([
       getEstimatedWaitMinutes(cafe.id),
       hasRatedOrder(order, extractParticipantToken(req)),
+      getOrderDocuments(order),
     ]);
 
     return res.status(200).json({
@@ -440,6 +442,9 @@ export async function trackPublicOrder(req, res, next) {
       data: {
         order: {
           ...formatPublicOrderSummary(order, cafe),
+          ...sellerFields(documents.invoice),
+          invoiceNumber: documents.invoiceNumber,
+          invoicedAt: documents.invoice?.issuedAt || null,
           estimatedWaitMinutes,
           feedbackSubmitted,
         },

@@ -6,6 +6,8 @@
 //
 // The address of the database comes from server/.env.backup (never saved to Git):
 //   BACKUP_DATABASE_URL=...    RESTORE_DATABASE_URL=... (only for --restore)
+//   BACKUP_PASSPHRASE=...      encrypts the copies; without it they can't be opened, so keep it safe
+//   BACKUP_KEEP_DAYS=30        optional: deletes older copies, but never the newest seven
 // Needs Docker. A backup only reads from the live database.
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -15,6 +17,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { isLocalAddress } from '../src/config/env.js';
+import { decryptFile, encryptFile, isEncrypted, outdatedCopies } from './backupCrypto.mjs';
 
 const SERVER_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const IMAGE = 'postgres:16-alpine';
@@ -125,8 +128,49 @@ async function backup() {
       `The copy does not match the database (${describe(restored)} instead of ${describe(before)}). It is kept as ${unchecked}.`
     );
   }
-  fs.renameSync(unchecked, file);
-  console.log(`Backup saved and tested: ${file}\nIt holds ${describe(restored)}.`);
+  const saved = await protect(unchecked, file);
+  console.log(`Backup saved and tested: ${saved}\nIt holds ${describe(restored)}.`);
+
+  const files = fs.readdirSync(FOLDER).map((name) => ({ name }));
+  for (const name of outdatedCopies(files, Number(process.env.BACKUP_KEEP_DAYS))) {
+    fs.rmSync(path.join(FOLDER, name));
+    console.log(`Deleted the old copy ${name}.`);
+  }
+}
+
+const sha256 = async (file) => {
+  const hash = crypto.createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+};
+
+/** Encrypts a tested copy when a passphrase is set, and opens it once to prove that works. */
+async function protect(plain, file) {
+  const passphrase = process.env.BACKUP_PASSPHRASE;
+  if (!passphrase) {
+    fs.renameSync(plain, file);
+    console.warn('This copy is NOT encrypted. Set BACKUP_PASSPHRASE in server/.env.backup.');
+    return file;
+  }
+  const encrypted = `${file}.enc`;
+  await encryptFile(plain, encrypted, passphrase);
+  await withPlainCopy(encrypted, async (opened) => {
+    if ((await sha256(opened)) !== (await sha256(plain))) throw new Error('The encrypted copy is damaged.');
+  });
+  fs.rmSync(plain);
+  return encrypted;
+}
+
+/** Runs `use` with a readable copy of the file, which is removed again if it had to be decrypted. */
+async function withPlainCopy(file, use) {
+  if (!isEncrypted(file)) return use(file);
+  const plain = path.join(os.tmpdir(), `cafeflow-${crypto.randomBytes(8).toString('hex')}.dump`);
+  try {
+    await decryptFile(file, plain, process.env.BACKUP_PASSPHRASE);
+    return await use(plain);
+  } finally {
+    fs.rmSync(plain, { force: true });
+  }
 }
 
 async function restore(file) {
@@ -152,8 +196,10 @@ async function main() {
     throw new Error('Use: npm run backup, or npm run backup -- --check <file>, or -- --restore <file>');
   }
   if (!fs.existsSync(file)) throw new Error(`There is no file ${file}.`);
-  if (mode === '--restore') return restore(file);
-  return console.log(`This copy can be restored. It holds ${describe(await checkCopy(file))}.`);
+  return withPlainCopy(file, async (plain) => {
+    if (mode === '--restore') return restore(plain);
+    return console.log(`This copy can be restored. It holds ${describe(await checkCopy(plain))}.`);
+  });
 }
 
 main().catch((err) => {

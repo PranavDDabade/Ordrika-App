@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useT } from '../../../i18n/I18nProvider.jsx';
 import { motion } from 'framer-motion';
 
 /**
@@ -6,6 +7,7 @@ import { motion } from 'framer-motion';
  * (shared layout animation) and the selected chip is scrolled into view.
  */
 export default function CategoryBadges({ categories, activeCategory, onSelect, layoutGroup = 'menu-cats' }) {
+  const t = useT();
   const refs = useRef({});
 
   useEffect(() => {
@@ -16,7 +18,7 @@ export default function CategoryBadges({ categories, activeCategory, onSelect, l
   }, [activeCategory]);
 
   return (
-    <nav aria-label="Menu categories" className="-mx-5 px-5 overflow-x-auto scrollbar-none">
+    <nav aria-label={t('aria.categories')} className="-mx-5 px-5 overflow-x-auto scrollbar-none">
       <div className="flex items-center gap-2 w-max py-1">
         {categories.map((category) => {
           const isActive = category.id === activeCategory;

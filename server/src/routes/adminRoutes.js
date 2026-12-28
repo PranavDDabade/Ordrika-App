@@ -39,6 +39,7 @@ router.get('/orders/:orderNumber', adminController.getOrder);
 router.patch('/orders/:orderNumber/status', adminController.patchOrderStatus);
 router.post('/orders/:orderNumber/refund', adminController.postOrderRefund);
 router.post('/orders/:orderNumber/counter-refund', adminController.postCounterRefund);
+router.post('/orders/:orderNumber/refunds', requireRole('owner'), adminController.postOrderRefunds);
 router.get('/bills/:partyId', requireFeature('order_management'), getGroupBill);
 router.get('/upi-payments', requireFeature('order_management'), adminController.getUpiPayments);
 router.post('/upi-payments/:paymentId/confirm', requireFeature('order_management'), adminController.postConfirmUpiPayment);
@@ -117,6 +118,9 @@ router.patch('/settings/profile', requireRole('owner'), adminController.patchPro
 router.patch('/settings/business-hours', adminController.patchBusinessHours);
 router.patch('/settings/preferences', adminController.patchPreferences);
 router.patch('/settings/tax', requireRole('owner'), adminController.patchTaxSettings);
+router.patch('/settings/invoices', requireRole('owner'), adminController.patchInvoiceSettings);
+// Records a cafe has to keep, so not tied to the paid reports
+router.get('/invoices', adminController.getTaxInvoices);
 router.patch('/settings/branding', requireRole('owner'), adminController.patchBrandingSettings);
 router.patch('/settings/loyalty', requireRole('owner'), adminController.patchLoyaltySettings);
 router.patch('/settings/notifications', requireRole('owner'), adminController.patchNotificationSettings);

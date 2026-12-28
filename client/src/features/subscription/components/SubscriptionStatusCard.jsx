@@ -12,7 +12,8 @@ export default function SubscriptionStatusCard({ subscription, canManage, onRene
   const { hasAccess, isTrial } = subscription;
   const facts = [
     ['Started', formatDate(subscription.startDate)],
-    [hasAccess ? 'Access until' : 'Ended', formatDate(subscription.expiryDate)],
+    [hasAccess && !subscription.graceEndsAt ? 'Access until' : 'Ended', formatDate(subscription.expiryDate)],
+    ...(subscription.graceEndsAt ? [['New orders stop', formatDate(subscription.graceEndsAt)]] : []),
     ['Next payment due', subscription.nextBillingDate ? formatDate(subscription.nextBillingDate) : 'None'],
     ['Billing cycle', formatCycle(subscription.billingCycle)],
     ['Last amount paid', subscription.amountPaidPaise ? formatPaise(subscription.amountPaidPaise) : '—'],

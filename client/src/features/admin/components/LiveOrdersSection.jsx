@@ -21,6 +21,7 @@ import GroupBillModal from './GroupBillModal.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
 import { DeleteOrderGuest } from './PrivacyPanel';
+import OrderRefundPanel from './OrderRefundPanel';
 import { useAuth } from '../../../context/AuthContext';
 import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import { describeOrderBill } from '../../../utils/orderDisplay.js';
@@ -305,27 +306,31 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
 
       <section
         aria-label="Live order summary"
-        className="w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"
+        className="w-full grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4"
       >
         <MetricCard
+          compact
           label="Active orders"
           value={padTwo(activeCount)}
           trend={`${byStatus.served || 0} served awaiting completion`}
           index={0}
         />
         <MetricCard
+          compact
           label="New"
           value={padTwo(byStatus.new || 0)}
           trend="Awaiting kitchen acceptance"
           index={1}
         />
         <MetricCard
+          compact
           label="In kitchen"
           value={padTwo((byStatus.accepted || 0) + (byStatus.preparing || 0))}
           trend={`${byStatus.accepted || 0} accepted · ${byStatus.preparing || 0} preparing`}
           index={2}
         />
         <MetricCard
+          compact
           label="Ready to serve"
           value={padTwo(byStatus.ready || 0)}
           trend="Waiter pickup queue"
@@ -840,6 +845,35 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                   </span>
                 </div>
               </div>
+
+              {selectedOrder.invoiceNumber && (
+                <dl className="w-full rounded-md bg-background p-4 flex flex-col gap-1.5 font-sans text-[13px] leading-[19px]">
+                  {[
+                    ['Tax invoice', selectedOrder.invoiceNumber],
+                    ...(selectedOrder.creditNotes || []).map((note) => [
+                      `Credit note ${note.number}`,
+                      `−${formatPaise(note.amountPaise)}`,
+                    ]),
+                  ].map(([label, value]) => (
+                    <div key={label} className="flex flex-wrap items-center justify-between gap-x-3">
+                      <dt className="text-muted">{label}</dt>
+                      <dd className="font-semibold text-text">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+
+              {!['cancelled', 'rejected'].includes(selectedOrder.status) && (
+                <OrderRefundPanel
+                  key={`refunds-${selectedOrder.orderNumber}`}
+                  order={selectedOrder}
+                  isOwner={user?.role === 'owner'}
+                  onRefunded={(updated) => {
+                    if (updated) setSelectedOrder(updated);
+                    loadData({ silent: true });
+                  }}
+                />
+              )}
 
               {selectedOrder.billingPartyId && (
                 <button

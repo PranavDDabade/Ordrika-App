@@ -23,7 +23,7 @@ export default function KitchenStatusBar({ connectionState = 'connecting', syncT
         <span>{statusCopy}</span>
       </p>
 
-      <p className="font-sans font-normal text-[12px] leading-[18px] text-muted whitespace-pre">
+      <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
         {syncText || 'All stations'}
       </p>
     </footer>

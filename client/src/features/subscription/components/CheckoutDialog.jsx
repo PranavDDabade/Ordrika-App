@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import PolicyLinks from '../../legal/components/PolicyLinks';
 import Alert from '../../../components/ui/Alert';
 import Modal from '../../../components/ui/Modal';
 import { useSubscription } from '../../../context/SubscriptionContext';
@@ -110,6 +111,7 @@ export default function CheckoutDialog({ plan, billingCycle, onClose, onPayingCh
               `The new plan starts now. The unused value of your current plan adds ${pluralDays(quote.creditDays)}. `}
             This is a one-time payment. CafeFlow never charges you automatically.
           </p>
+          <PolicyLinks className="" />
         </>
       )}
       <div className="flex flex-wrap items-center justify-end gap-2 pt-1">

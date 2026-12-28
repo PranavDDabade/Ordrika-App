@@ -40,6 +40,8 @@ export function formatSubscription(sub, { owner = null, lastPayment = null } = {
     status: access.status,
     statusCode: access.statusCode,
     hasAccess: access.hasAccess,
+    accessLevel: access.accessLevel,
+    graceEndsAt: access.graceEndsAt,
     daysRemaining: access.daysRemaining,
     paymentStatus:
       sub.source === 'complimentary' ? 'complimentary' : lastPayment?.status || null,
@@ -482,7 +484,7 @@ export function extendSubscription({ body = {}, ...args }) {
       sub.renewalDate = new Date(
         Math.max(now.getTime(), new Date(sub.renewalDate).getTime()) + days * DAY_MS
       );
-      if (!access.hasAccess && !['Suspended', 'Cancelled'].includes(sub.status)) {
+      if (!access.inPeriod && !['Suspended', 'Cancelled'].includes(sub.status)) {
         sub.status = sub.planId ? 'Active' : 'Trial';
       }
       if (sub.status === 'Trial') {
@@ -526,7 +528,7 @@ export function changeSubscriptionPlan({ body = {}, ...args }) {
     body,
     action: 'plan_changed',
     async change({ sub, access, session }) {
-      if (!access.hasAccess || access.isTrial) {
+      if (!access.inPeriod || access.isTrial) {
         throw createPlatformError('Only a running paid subscription can change plan. Activate it instead.', 409);
       }
       const plan = await findActivePlan(body.planId, session);
@@ -546,7 +548,7 @@ export function cancelSubscription({ body = {}, actor, ...args }) {
     action: 'cancelled',
     change({ sub, access, now, reason }) {
       const immediate = body.immediate === true;
-      if (!access.hasAccess || (sub.status === 'Cancelled' && !immediate)) {
+      if (!access.inPeriod || (sub.status === 'Cancelled' && !immediate)) {
         throw createPlatformError('This subscription is not running.', 409);
       }
       sub.status = 'Cancelled';
@@ -609,13 +611,13 @@ export function grantComplimentary({ body = {}, ...args }) {
       assertNotSuspended(sub);
       const days = readDays(body.days);
       const plan = await findActivePlan(body.planId, session);
-      const base = access.hasAccess ? new Date(sub.renewalDate).getTime() : now.getTime();
+      const base = access.inPeriod ? new Date(sub.renewalDate).getTime() : now.getTime();
       sub.planId = plan.id;
       sub.status = 'Active';
       sub.source = 'complimentary';
       sub.billingCycle = null;
       sub.planSnapshot = snapshotOf(plan, 0);
-      if (!access.hasAccess) sub.startDate = now;
+      if (!access.inPeriod) sub.startDate = now;
       sub.renewalDate = new Date(base + days * DAY_MS);
       clearEndMarks(sub);
       return `Granted ${days} complimentary day${days === 1 ? '' : 's'} of ${plan.name}`;

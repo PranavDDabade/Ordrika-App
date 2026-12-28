@@ -12,7 +12,8 @@ function buildQuery(params = {}) {
 }
 
 export function rupeesToPaise(rawRupees) {
-  const num = Number(rawRupees);
+  // An empty field is not a price of zero
+  const num = String(rawRupees ?? '').trim() === '' ? NaN : Number(rawRupees);
   if (!Number.isFinite(num) || num < 0) return null;
   return Math.round(num * 100);
 }
@@ -111,6 +112,15 @@ export async function refundAdminOrder(orderNumber) {
   const res = await apiClient.post(
     `/admin/orders/${encodeURIComponent(String(orderNumber))}/refund`,
     {}
+  );
+  return res?.data?.order || null;
+}
+
+/** Refunds or corrects a served or completed order. Owners only. */
+export async function createOrderRefund(orderNumber, details) {
+  const res = await apiClient.post(
+    `/admin/orders/${encodeURIComponent(String(orderNumber))}/refunds`,
+    details
   );
   return res?.data?.order || null;
 }
@@ -466,6 +476,24 @@ export async function downloadAdminOverviewExcel({ token, startDate, endDate } =
 /**
  * Downloads the authoritative CSV report from GET /api/admin/reports/overview?format=csv.
  */
+/** Every tax invoice and credit note issued between two days, for the accountant. */
+export async function downloadTaxInvoicesCsv({ token, startDate, endDate }) {
+  const response = await fetch(
+    `${API_BASE_URL}/admin/invoices${buildQuery({ startDate, endDate, format: 'csv' })}`,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+  );
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new ApiError(body?.error?.message || body?.message || 'Unable to export tax invoices.', {
+      status: response.status,
+    });
+  }
+  triggerBrowserDownload(
+    new Blob([await response.text()], { type: 'text/csv;charset=utf-8;' }),
+    `tax-invoices-${startDate}_to_${endDate}.csv`
+  );
+}
+
 export async function downloadAdminOverviewCsv({ token, startDate, endDate } = {}) {
   const qs = buildQuery({ startDate, endDate, format: 'csv' });
   const response = await fetch(`${API_BASE_URL}/admin/reports/overview${qs}`, {
@@ -514,6 +542,11 @@ export async function updateAdminPreferences(payload) {
 
 export async function updateAdminTaxSettings(taxRateBps) {
   const res = await apiClient.patch('/admin/settings/tax', { taxRateBps });
+  return res?.data?.settings || null;
+}
+
+export async function updateAdminInvoiceSettings({ mode, accountantConfirmed }) {
+  const res = await apiClient.patch('/admin/settings/invoices', { mode, accountantConfirmed });
   return res?.data?.settings || null;
 }
 

@@ -88,6 +88,16 @@ export async function acceptInvite({ token, password }) {
   };
 }
 
+/** The policies the signed-in owner has not accepted in their current version. */
+export async function getPendingPolicies() {
+  const response = await apiClient.get('/auth/policies');
+  return response?.data?.pending || [];
+}
+
+export async function acceptPolicies(acceptedPolicies) {
+  await apiClient.post('/auth/policies', { acceptedPolicies });
+}
+
 /**
  * Registers a brand-new Cafe workspace and its Owner admin account via POST /api/auth/register.
  */
@@ -100,6 +110,7 @@ export async function registerCafeOwner({
   location,
   address,
   timezone,
+  acceptedPolicies,
 }) {
   const response = await apiClient.post(
     '/auth/register',
@@ -112,6 +123,7 @@ export async function registerCafeOwner({
       location: location ? String(location).trim() : '',
       address: address ? String(address).trim() : '',
       timezone: timezone ? String(timezone).trim() : 'Asia/Kolkata',
+      acceptedPolicies,
     },
     {
       auth: false,

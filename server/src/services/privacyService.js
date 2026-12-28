@@ -1,3 +1,4 @@
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma, withTransaction } from '../config/db.js';
 import { normalizePhone } from './notificationService.js';
 import { createAdminError, recordAdminAudit, toObjectId } from './admin/adminHelpers.js';
@@ -209,8 +210,8 @@ export async function deleteGuestDetails({ cafeId, workspaceName, user, body = {
 /** Deletes the guest details of one order, for guests who gave no mobile number. */
 export async function deleteOrderGuestDetails({ cafeId, workspaceName, user, orderNumber }) {
   const cafeUuid = toObjectId(cafeId, 'cafeId');
-  const number = Number(orderNumber);
-  if (!Number.isInteger(number) || number < 1) throw createAdminError('Invalid order number.', 400);
+  const number = toOrderNumber(orderNumber);
+  if (!number) throw createAdminError('Invalid order number.', 400);
 
   await withTransaction(async (tx) => {
     const order = await tx.order.findFirst({ where: { cafeId: cafeUuid, orderNumber: number } });

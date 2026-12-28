@@ -96,6 +96,25 @@ export async function getKitchenOrders({ status, date, page, limit } = {}) {
   };
 }
 
+const PAGE_SIZE = 100;
+const MAX_PAGES = 5;
+
+/** Every open order, oldest first. Beyond 500 it says how many are left out. */
+export async function getAllKitchenOrders() {
+  const first = await getKitchenOrders({ limit: PAGE_SIZE });
+  const total = first.pagination?.total || first.orders.length;
+  const pages = Math.min(MAX_PAGES, Math.ceil(total / PAGE_SIZE));
+  const rest = await Promise.all(
+    Array.from({ length: Math.max(0, pages - 1) }, (_, i) =>
+      getKitchenOrders({ limit: PAGE_SIZE, page: i + 2 })
+    )
+  );
+  // An order can move to another page between two requests, so each number counts once
+  const byId = new Map([first, ...rest].flatMap((page) => page.orders).map((o) => [o.id, o]));
+  const orders = [...byId.values()];
+  return { orders, hiddenCount: Math.max(0, total - pages * PAGE_SIZE) };
+}
+
 export async function getKitchenOrderHistory({ status, date, page, limit } = {}) {
   const qs = buildQuery({ status, date, page, limit });
   const res = await apiClient.get(`/kitchen/orders/history${qs}`);

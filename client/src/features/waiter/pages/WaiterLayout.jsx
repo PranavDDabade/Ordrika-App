@@ -1,3 +1,4 @@
+import SubscriptionBanner from '../../subscription/components/SubscriptionBanner';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useMatch } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
@@ -225,6 +226,7 @@ export default function WaiterLayout() {
   return (
     <div className="min-h-dvh w-full bg-background flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-background flex flex-col">
+        <SubscriptionBanner className="mx-6 my-3 w-auto" />
         {errorMessage && (
           <div
             role="alert"

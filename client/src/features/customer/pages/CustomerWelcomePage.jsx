@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowRight, Check, Clock, Wifi } from 'lucide-react';
+import { guestLabel } from '../../../i18n/guestText.js';
 import welcomeCafeImg from '../../../assets/images/welcome-cafe.webp';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
@@ -19,7 +20,7 @@ function WelcomeContent() {
   const tableLabel = table?.number ? t('common.table', { n: table.number }) : t('common.yourTable');
   const openState = cafe?.openState || {};
   const isOpen = openState.isOpen !== false;
-  const statusLabel = isOpen ? openState.openUntilLabel || t('welcome.openNow') : t('welcome.closed');
+  const statusLabel = isOpen ? guestLabel(openState.openUntilLabel, t) || t('welcome.openNow') : t('welcome.closed');
   const hours = openState.businessHours || {};
   const wifiName = cafe?.wifi?.enabled ? cafe.wifi.networkName : null;
 

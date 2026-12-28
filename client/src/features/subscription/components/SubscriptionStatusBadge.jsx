@@ -2,6 +2,7 @@ const TONES = {
   Trial: 'bg-secondary text-primary',
   Active: 'bg-success/10 text-success',
   'Past due': 'bg-warning text-danger',
+  'Grace period': 'bg-warning text-danger',
   Pending: 'bg-warning text-text',
   'Payment failed': 'bg-danger/10 text-danger',
   Cancelled: 'bg-background text-muted',

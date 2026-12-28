@@ -13,6 +13,13 @@ export function formatPaise(amountPaise) {
   return `${sign}₹${inrFormatter.format(absRupees)}`;
 }
 
+/** Reads a typed rupee amount as paise: "99.50" -> 9950. Returns 0 for anything else. */
+export function parseRupees(text) {
+  const match = /^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(String(text ?? '').trim().replace(/,/g, ''));
+  if (!match) return 0;
+  return Number(match[1]) * 100 + Number((match[2] || '').padEnd(2, '0'));
+}
+
 /**
  * Computes integer tax in paise using basis points (e.g. 800 bps = 8%).
  */

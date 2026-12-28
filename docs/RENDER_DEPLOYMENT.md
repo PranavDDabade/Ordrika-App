@@ -9,6 +9,7 @@
 | App for guests and staff | `cafeflow-app` (`client/`) | Every address opens `index.html` |
 
 - **Singapore:** every database question travels between server and database, so they must be in the same region, close to the cafe. Render can't move a service later.
+- **Limits on amounts** (dish ₹1,00,000, order ₹10,00,000, 50 of one dish) are in `server/src/utils/limits.js` and the same file in `client/src/utils/`.
 - **Free plans, for testing:** the server sleeps after 15 minutes and then needs about a minute to wake up. The database expires after 30 days and has no backups. Real guests need the [paid plans](GO_LIVE.md#switch-to-paid-plans).
 - **Database updates** run just before the new version starts (part of `startCommand`; paid plans have a separate step for it, `preDeployCommand`). If one fails, the old version stays online.
 - **`production` branch:** the live site changes only when this branch does, and only after its GitHub tests pass.

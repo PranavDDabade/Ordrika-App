@@ -8,6 +8,8 @@ import {
   forgotPassword,
   verifyResetToken,
   resetPasswordHandler,
+  getPendingPolicies,
+  postAcceptedPolicies,
 } from '../controllers/authController.js';
 import { protect } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rateLimit.js';
@@ -85,6 +87,8 @@ export function createAuthRoutes(rateLimitOverrides = {}) {
   router.post('/accept-invite', inviteLimiter, acceptInvite);
   router.get('/me', protect, getMe);
   router.post('/logout', protect, logout);
+  router.get('/policies', protect, getPendingPolicies);
+  router.post('/policies', protect, postAcceptedPolicies);
 
   return router;
 }

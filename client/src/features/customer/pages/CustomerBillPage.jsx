@@ -14,10 +14,11 @@ import { openRazorpayCheckout } from '../../../services/paymentService.js';
 import { cafeUpi, paymentMethodsSetting } from '../utils/paymentOptions.js';
 import UpiPayPanel from '../components/UpiPayPanel.jsx';
 import { formatPaise } from '../../../utils/currency.js';
-import { computeGstSplit, downloadTableBill, printTableBill } from '../../../utils/receipt.js';
+import { computeGstSplit, documentKind, downloadTableBill, printTableBill } from '../../../utils/receipt.js';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
 import CustomerTopBar from '../components/CustomerTopBar.jsx';
+import { guestLabel } from '../../../i18n/guestText.js';
 import BillingPartyModal from '../components/BillingPartyModal.jsx';
 import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
@@ -246,7 +247,7 @@ function BillContent() {
           <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">{t('billPage.title')}</h1>
           <p className="font-sans text-[13px] text-muted">
             {bill?.billingParty?.name || tableSession?.billingParty?.name
-              ? `${bill?.billingParty?.name || tableSession?.billingParty?.name} · ${tableLabel}`
+              ? `${guestLabel(bill?.billingParty?.name || tableSession?.billingParty?.name, t)} · ${tableLabel}`
               : t('billPage.subtitle', { table: tableLabel })}
           </p>
         </div>
@@ -258,7 +259,7 @@ function BillContent() {
               className="h-10 px-3 rounded-full bg-surface text-primary shadow-card font-sans font-semibold text-[12px] inline-flex items-center gap-1.5"
             >
               <Users className="w-3.5 h-3.5" />
-              Group
+              {t('party.group')}
             </button>
           )}
           <button
@@ -321,7 +322,7 @@ function BillContent() {
               className="self-start h-9 px-4 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <PlusCircle className="w-3.5 h-3.5" />
-              {creatingBill ? 'Starting…' : 'Start a new bill to order more'}
+              {creatingBill ? t('party.starting') : t('party.startNewToOrder')}
             </button>}
           </motion.div>
         )}
@@ -437,10 +438,6 @@ function BillContent() {
                 taxRateBps,
                 taxablePaise,
               });
-              const invoiceLabel =
-                orders.length === 1
-                  ? `#${orders[0].orderNumber}`
-                  : `#${orders[0].orderNumber}–#${orders[orders.length - 1].orderNumber}`;
               return (
                 <>
                   <div className="flex items-start justify-between gap-2 pb-3 border-b border-dashed border-border">
@@ -460,7 +457,8 @@ function BillContent() {
                         </p>
                       )}
                       <p className="font-sans text-[11px] text-muted mt-1">
-                        {cafeGstin ? 'TAX INVOICE' : 'RECEIPT'} · Invoice {invoiceLabel} · {tableLabel}
+                        {t(`doc.${documentKind({ paymentStatus: bill.upiPayment?.status === 'confirmed' ? 'Paid' : 'Pending' })}`)} ·{' '}
+                        {orders.map((o) => `#${o.orderNumber}`).join(', ')} · {tableLabel}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -487,7 +485,7 @@ function BillContent() {
 
                   <div className="flex flex-col gap-1.5 font-sans text-[13px]">
                     <div className="flex items-center justify-between text-muted">
-                      <span>Sub-Total</span>
+                      <span>{t('doc.subtotal')}</span>
                       <span className="text-text tabular">{formatPaise(bill.subtotalPaise)}</span>
                     </div>
                     {bill.discountPaise > 0 && (

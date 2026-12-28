@@ -1,3 +1,4 @@
+import PolicyLinks from '../../legal/components/PolicyLinks';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -128,13 +129,13 @@ export default function HomePage() {
               <>
                 <Link
                   to="/login"
-                  className="px-3.5 py-2 rounded-md border border-border bg-surface text-text font-sans font-semibold text-[13px] hover:bg-secondary/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="px-2.5 sm:px-3.5 py-2 rounded-md border border-border bg-surface text-text font-sans font-semibold text-[13px] hover:bg-secondary/40 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   Staff sign in
                 </Link>
                 <Link
                   to="/signup"
-                  className="inline-flex items-center gap-1.5 bg-primary text-surface rounded-md px-4 py-2 font-sans font-semibold text-[13px] hover:opacity-95 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="inline-flex items-center gap-1.5 bg-primary text-surface rounded-md px-3 sm:px-4 py-2 font-sans font-semibold text-[13px] hover:opacity-95 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   <span>Create cafe</span>
                   <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -446,6 +447,7 @@ export default function HomePage() {
             </Link>
           </div>
         </div>
+        <PolicyLinks className="max-w-6xl mx-auto px-5 sm:px-8 pb-6" />
       </footer>
     </div>
   );

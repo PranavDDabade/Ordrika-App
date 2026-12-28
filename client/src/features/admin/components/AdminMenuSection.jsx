@@ -1,3 +1,4 @@
+import { LIMITS, amountProblem } from '../../../utils/limits';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Plus, RefreshCw, Trash2, X } from 'lucide-react';
@@ -23,7 +24,7 @@ function parseStockInput(raw) {
   const v = String(raw ?? '').trim();
   if (v === '') return { ok: true, value: null };
   const n = Number(v);
-  if (!Number.isInteger(n) || n < 0 || n > 100000) return { ok: false };
+  if (!Number.isInteger(n) || n < 0 || n > LIMITS.stockQuantity) return { ok: false };
   return { ok: true, value: n };
 }
 
@@ -60,9 +61,8 @@ function buildValidatedAddOns(draftAddOns) {
     const label = String(row.label || '').trim();
     if (!label) continue;
     const pricePaise = rupeesToPaise(row.priceRupees || '0');
-    if (pricePaise === null) {
-      throw new Error(`Invalid add-on price for "${label}".`);
-    }
+    const problem = amountProblem(pricePaise, LIMITS.addOnPricePaise, `The price of "${label}"`);
+    if (problem) throw new Error(problem);
     result.push({
       id: row.id || undefined,
       label,
@@ -207,8 +207,9 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
     setActionError('');
 
     const pricePaise = rupeesToPaise(editingItem.priceRupees);
-    if (pricePaise === null) {
-      setActionError('Price must be a valid non-negative amount in rupees.');
+    const priceProblem = amountProblem(pricePaise, LIMITS.menuPricePaise, 'The price');
+    if (priceProblem) {
+      setActionError(priceProblem);
       return;
     }
     const editStock = parseStockInput(editingItem.stockQuantity);
@@ -275,8 +276,9 @@ export default function AdminMenuSection({ realtimeTick = 0 }) {
     if (!cleanName) return;
 
     const pricePaise = rupeesToPaise(newDraft.priceRupees);
-    if (pricePaise === null) {
-      setActionError('Price must be a valid non-negative amount in rupees.');
+    const priceProblem = amountProblem(pricePaise, LIMITS.menuPricePaise, 'The price');
+    if (priceProblem) {
+      setActionError(priceProblem);
       return;
     }
 

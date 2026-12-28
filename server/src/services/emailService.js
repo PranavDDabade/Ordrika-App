@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { getEnv } from '../config/env.js';
 
 /**
@@ -16,6 +17,12 @@ let resendEndpoint = RESEND_ENDPOINT;
 export function setResendEndpoint(url) {
   resendEndpoint = url || RESEND_ENDPOINT;
 }
+
+/** Waits before the second and third attempt. */
+const RETRY_DELAYS_MS = [500, 2000];
+// A busy or broken mail service, or no answer at all. Anything else would fail again.
+const isWorthRetrying = (err) => !err.status || err.status === 429 || err.status >= 500;
+
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
 let transportOverride = null;
@@ -38,6 +45,17 @@ export function isEmailConfigured() {
 export function appUrl(path = '/') {
   const base = getEnv().publicAppUrl || 'http://localhost:5173';
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
+async function sendWithRetries(message) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await sendViaResend(message);
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS_MS.length || !isWorthRetrying(err)) throw err;
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+    }
+  }
 }
 
 async function sendViaResend({ to, subject, html, text, replyTo, tags, idempotencyKey }) {
@@ -81,7 +99,17 @@ export async function sendEmail({ to, subject, html, text, replyTo, tags = [], i
   if (!EMAIL_PATTERN.test(address) || !subject || (!html && !text)) {
     return { sent: false, reason: 'invalid' };
   }
-  const message = { to: address, subject, html, text, replyTo, tags, idempotencyKey, at: new Date() };
+  const message = {
+    to: address,
+    subject,
+    html,
+    text,
+    replyTo,
+    tags,
+    // Every attempt carries the same key, so an answer that got lost never means a second email
+    idempotencyKey: idempotencyKey || crypto.randomUUID(),
+    at: new Date(),
+  };
 
   try {
     if (transportOverride) {
@@ -91,7 +119,7 @@ export async function sendEmail({ to, subject, html, text, replyTo, tags = [], i
     }
     const env = getEnv();
     if (env.resendConfigured) {
-      const id = await sendViaResend(message);
+      const id = await sendWithRetries(message);
       return { sent: true, id };
     }
     if (env.nodeEnv === 'development') {

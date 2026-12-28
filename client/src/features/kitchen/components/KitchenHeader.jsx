@@ -44,7 +44,7 @@ export default function KitchenHeader({
         <span className="font-heading font-bold text-[24px] sm:text-[28px] leading-[32px] sm:leading-[36px] text-surface whitespace-nowrap">
           CafeFlow
         </span>
-        <span className="font-sans font-normal text-[12px] leading-[18px] text-surface/90 whitespace-pre">
+        <span className="font-sans font-normal text-[12px] leading-[18px] text-surface/90 min-w-0 [overflow-wrap:anywhere]">
           {`KITCHEN  /  ${cafeTitle}`}
         </span>
       </div>

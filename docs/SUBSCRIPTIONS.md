@@ -8,17 +8,20 @@ How CafeFlow charges cafes. For developers and for whoever runs the platform.
 - **Paying.** Each purchase is one Razorpay payment for one month or one year. Nothing is charged automatically; owners get reminders and renew themselves.
 - **Buying early.** Buying during the trial, or renewing the same plan, adds the new period after the current end date. Switching to another paid plan starts it now, and the unused value of the old plan becomes extra days.
 - **Cancelling.** The owner keeps access until the paid period ends. A super admin can also end access at once.
-- **After the end.** Owner, manager, kitchen and waiter screens are blocked and guests can’t place new orders, even if some orders are still open. Login, billing, the public menu, tracking and paying for existing orders keep working. No cafe data is deleted.
+- **After the end.** For 3 more days everything works and every screen counts them down (`SUBSCRIPTION_GRACE_DAYS`, 0 to 14). Then no new orders, tables, dishes or staff can be added, but orders already placed can be cooked, served, billed, cancelled and refunded, and records can be read. No cafe data is deleted. A cancelled or suspended subscription gets no extra days.
+- **Renewing late.** The new period starts on the day of payment, not when the old one ended.
 - **Prices.** Subscribers keep the plan name and price they paid. A new price applies to later purchases. Feature changes on a plan apply to its subscribers at once.
 - **Refunds.** Make refunds in the Razorpay dashboard. The webhook records them and lowers revenue, but access is not removed: cancel or suspend the cafe yourself if you want that.
 
 ## How access is enforced
 
+`server/src/services/subscription/subscriptionAccessPolicy.js` is the one place that decides what a cafe may do: `full`, `grace`, `finish_only` or `none`. A new route that changes something is blocked after the grace days until it is added to the list there.
+
 `requireSubscription` (`server/src/middleware/subscription.js`) runs on every admin, kitchen and waiter route. It compares the stored end date with the server clock on each request, so access ends on time even if the background job never runs. The React app only uses the answer to choose a screen.
 
 | Response | Code | Meaning |
 |---|---|---|
-| 402 | `SUBSCRIPTION_REQUIRED` | No running trial or subscription |
+| 402 | `SUBSCRIPTION_REQUIRED` | The grace days are over and this would start something new |
 | 403 | `FEATURE_NOT_IN_PLAN` | The plan doesn’t include this feature or level |
 | 403 | `PLAN_LIMIT_REACHED` | The plan’s table or staff limit is reached |
 | 403 | `ORDERING_UNAVAILABLE` | A guest tried to order at a cafe without a subscription |
@@ -99,7 +102,7 @@ A payment activates a plan only after the server has checked the signature, fetc
 4. sends reminders at 3 days and 1 day (also 7 days for paid plans);
 5. asks Razorpay about unfinished payments and closes abandoned ones.
 
-Every step can safely run twice or on several servers. On a host that puts idle servers to sleep, jobs pause too: reminders arrive late, but access still ends on time. Notifications appear inside the app; CafeFlow has no email sending.
+Every step can safely run twice or on several servers. On a host that puts idle servers to sleep, jobs pause too: reminders arrive late, but access still ends on time. Notifications appear inside the app, and the important ones also reach the owner by email if [email is set up](EMAIL.md).
 
 ## Tests
 

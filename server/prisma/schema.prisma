@@ -28,6 +28,10 @@ model Cafe {
   loyalty          Json      @default("{\"enabled\":false,\"pointsPer100Rupees\":5,\"minRedeemPoints\":50,\"maxRedeemPercent\":20}")
   notifications    Json      @default("{\"whatsappEnabled\":false,\"smsEnabled\":false}")
   taxRateBps       Int       @default(0) @map("tax_rate_bps")
+  /// off, on_payment or on_completion: when an order gets its GST tax invoice
+  invoiceMode      String    @default("off") @map("invoice_mode")
+  /// Orders from before this moment never get a tax invoice
+  invoiceSince     DateTime? @map("invoice_since")
   wifiName         String    @default("") @map("wifi_name")
   openUntilLabel   String    @default("") @map("open_until_label")
   seasonalPromo    Json      @default("{\"title\":\"\",\"subtitle\":\"\"}") @map("seasonal_promo")
@@ -48,6 +52,9 @@ model Cafe {
   billPayments              BillPayment[]
   upiPayments               UpiPayment[]
   counterPayments           CounterPayment[]
+  orderRefunds              OrderRefund[]
+  taxInvoices               TaxInvoice[]
+  policyAcceptances         PolicyAcceptance[]
   feedbacks                 Feedback[]
   assistanceRequests        AssistanceRequest[]
   coupons                   Coupon[]
@@ -91,6 +98,8 @@ model User {
   placedOrders             Order[]               @relation("OrderPlacedBy")
   acknowledgedAssistances  AssistanceRequest[]
   counterPayments          CounterPayment[]
+  orderRefunds             OrderRefund[]
+  policyAcceptances        PolicyAcceptance[]
   securityEvents           SecurityEvent[]
   ownedSubscriptionPayment SubscriptionPayment[]
 
@@ -364,6 +373,8 @@ model Order {
   trackingTokenHash      String    @unique @map("tracking_token_hash")
   trackingTokenEncrypted String?   @map("tracking_token_encrypted")
   idempotencyKey         String    @map("idempotency_key")
+  /// Copied from tax_invoices once one exists. Empty means this order has no tax invoice.
+  invoiceNumber          String?   @map("invoice_number")
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
 
@@ -375,6 +386,8 @@ model Order {
   placedBy        User?            @relation("OrderPlacedBy", fields: [placedById], references: [id], onDelete: SetNull)
   payments        Payment[]
   counterPayments CounterPayment[]
+  refunds         OrderRefund[]
+  taxInvoices     TaxInvoice[]
   feedbacks       Feedback[]
   securityEvents  SecurityEvent[]
 
@@ -430,6 +443,7 @@ model Payment {
   order         Order                 @relation(fields: [orderId], references: [id], onDelete: Cascade)
   tableSession  TableSession?         @relation(fields: [tableSessionId], references: [id], onDelete: SetNull)
   webhookEvents PaymentWebhookEvent[]
+  orderRefunds  OrderRefund[]
 
   @@index([cafeId, orderId, createdAt])
   @@index([refundState, refundRequestedAt])
@@ -677,6 +691,96 @@ model SecurityEvent {
   @@index([cafeId, orderId, occurredAt])
   @@index([occurredAt])
   @@map("security_events")
+}
+
+/// Money given back for an order that was already served or closed. The payment itself is never
+/// changed: what the cafe kept is the order total minus its processed refunds.
+model OrderRefund {
+  id               String    @id @default(uuid()) @db.Uuid
+  cafeId           String    @map("cafe_id") @db.Uuid
+  orderId          String    @map("order_id") @db.Uuid
+  orderNumber      Int       @map("order_number")
+  /// The online payment it goes back to; empty when staff gave the money back themselves
+  paymentId        String?   @map("payment_id") @db.Uuid
+  /// razorpay, cash, card, upi, online (from the Razorpay dashboard) or correction (no money moved)
+  method           String
+  amountPaise      Int       @map("amount_paise")
+  currency         String    @default("INR")
+  reason           String
+  status           String    @default("pending")
+  providerRefundId String?   @unique @map("provider_refund_id")
+  failureReason    String    @default("") @map("failure_reason")
+  idempotencyKey   String    @map("idempotency_key")
+  initiatedById    String?   @map("initiated_by_id") @db.Uuid
+  initiatedByName  String    @default("") @map("initiated_by_name")
+  lastCheckedAt    DateTime? @map("last_checked_at")
+  completedAt      DateTime? @map("completed_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  cafe        Cafe         @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  order       Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  payment     Payment?     @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  initiatedBy User?        @relation(fields: [initiatedById], references: [id], onDelete: SetNull)
+  creditNotes TaxInvoice[]
+
+  @@unique([cafeId, idempotencyKey])
+  @@index([orderId, createdAt])
+  @@index([cafeId, createdAt])
+  @@index([status, createdAt])
+  @@map("order_refunds")
+}
+
+/// A tax invoice or credit note as it was issued. Rows are never changed; a correction is a new row.
+model TaxInvoice {
+  id                String   @id @default(uuid()) @db.Uuid
+  cafeId            String   @map("cafe_id") @db.Uuid
+  orderId           String   @map("order_id") @db.Uuid
+  /// invoice or credit_note
+  kind              String
+  number            String
+  financialYear     String   @map("financial_year")
+  sequence          Int
+  /// For a credit note: the invoice it corrects, and the refund it was made for (if any)
+  originalInvoiceId String?  @map("original_invoice_id") @db.Uuid
+  refundId          String?  @map("refund_id") @db.Uuid
+  amountPaise       Int      @map("amount_paise")
+  taxPaise          Int      @map("tax_paise")
+  /// One value per document, so the same one can never be issued twice
+  dedupeKey         String   @map("dedupe_key")
+  /// Seller, lines and totals exactly as they were on the day
+  snapshot          Json
+  issuedAt          DateTime @default(now()) @map("issued_at")
+
+  cafe            Cafe         @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+  order           Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  refund          OrderRefund? @relation(fields: [refundId], references: [id], onDelete: SetNull)
+  originalInvoice TaxInvoice?  @relation("CreditNotes", fields: [originalInvoiceId], references: [id], onDelete: SetNull)
+  creditNotes     TaxInvoice[] @relation("CreditNotes")
+
+  @@unique([cafeId, number])
+  @@unique([cafeId, dedupeKey])
+  @@index([orderId])
+  @@index([cafeId, issuedAt])
+  @@map("tax_invoices")
+}
+
+/// Who agreed to which version of a CafeFlow policy, when and where. Rows are never changed.
+model PolicyAcceptance {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  cafeId     String?  @map("cafe_id") @db.Uuid
+  document   String
+  version    String
+  /// signup or update
+  context    String
+  acceptedAt DateTime @default(now()) @map("accepted_at")
+
+  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cafe Cafe? @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, document, version])
+  @@map("policy_acceptances")
 }
 
 model BillingSettings {

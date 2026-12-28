@@ -103,7 +103,7 @@ function CartContent() {
         <motion.section
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          aria-label="Empty cart"
+          aria-label={t('aria.emptyCart')}
           className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-12"
         >
           <motion.div
@@ -201,7 +201,7 @@ function CartContent() {
             {t('cart.addMore')}
           </Link>
 
-          <motion.section layout aria-label="Bill summary" className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
+          <motion.section layout aria-label={t('aria.billSummary')} className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
               <span>{t('bill.itemTotal')}</span>
               <span className="text-text tabular">{formatPaise(subtotalPaise)}</span>

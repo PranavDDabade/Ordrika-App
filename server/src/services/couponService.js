@@ -1,3 +1,4 @@
+import { LIMITS, amountProblem } from '../utils/limits.js';
 import { prisma } from '../config/db.js';
 import { COUPON_TYPES } from '../models/Coupon.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
@@ -118,12 +119,24 @@ function parseOptionalDate(raw, label) {
   return d;
 }
 
-function parseOptionalPositiveInt(raw, label, { allowNull = true } = {}) {
+function parseOptionalAmount(raw, label, max) {
   if (raw === undefined) return undefined;
-  if ((raw === null || raw === '') && allowNull) return null;
-  const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0) throw createAdminError(`${label} must be a whole number.`, 400);
-  return n;
+  if (raw === null || raw === '') return null;
+  const problem = amountProblem(raw, max, label);
+  if (problem) throw createAdminError(problem, 400);
+  return raw;
+}
+
+function parseUsageLimit(raw) {
+  if (raw === undefined) return undefined;
+  if (raw === null || raw === '') return null;
+  if (!Number.isInteger(raw) || raw < 0 || raw > LIMITS.couponUses) {
+    throw createAdminError(
+      `The number of uses must be a whole number up to ${LIMITS.couponUses.toLocaleString('en-IN')}.`,
+      400
+    );
+  }
+  return raw;
 }
 
 function applyCouponFields(target, body, { isCreate }) {
@@ -139,17 +152,33 @@ function applyCouponFields(target, body, { isCreate }) {
     target.type = body.type;
   }
   if (isCreate || body.value !== undefined) {
-    const v = Number(body.value);
-    if (!Number.isInteger(v) || v < 1) throw createAdminError('value must be a positive whole number.', 400);
-    if (target.type === 'percent' && v > 10000) throw createAdminError('A percent coupon cannot exceed 100%.', 400);
-    target.value = v;
+    if (!Number.isInteger(body.value) || body.value < 1) {
+      throw createAdminError('The discount must be more than zero.', 400);
+    }
+    target.value = body.value;
+  }
+  // Also when only the type changes: ₹200 off must not become 200%
+  if (target.type === 'percent' && target.value > LIMITS.couponPercentBps) {
+    throw createAdminError('A percent coupon cannot exceed 100%.', 400);
+  }
+  if (target.type === 'flat') {
+    const problem = amountProblem(target.value, LIMITS.couponAmountPaise, 'The discount');
+    if (problem) throw createAdminError(problem, 400);
   }
   if (body.description !== undefined) target.description = String(body.description || '').trim().slice(0, 140);
-  const maxDiscount = parseOptionalPositiveInt(body.maxDiscountPaise, 'maxDiscountPaise');
+  const maxDiscount = parseOptionalAmount(
+    body.maxDiscountPaise,
+    'The largest discount',
+    LIMITS.couponAmountPaise
+  );
   if (maxDiscount !== undefined) target.maxDiscountPaise = maxDiscount || null;
-  const minOrder = parseOptionalPositiveInt(body.minOrderPaise, 'minOrderPaise');
+  const minOrder = parseOptionalAmount(
+    body.minOrderPaise,
+    'The smallest order',
+    LIMITS.couponMinOrderPaise
+  );
   if (minOrder !== undefined) target.minOrderPaise = minOrder || 0;
-  const usageLimit = parseOptionalPositiveInt(body.usageLimit, 'usageLimit');
+  const usageLimit = parseUsageLimit(body.usageLimit);
   if (usageLimit !== undefined) target.usageLimit = usageLimit || null;
   const startsAt = parseOptionalDate(body.startsAt, 'startsAt');
   if (startsAt !== undefined) target.startsAt = startsAt;
@@ -199,6 +228,7 @@ export async function updateAdminCoupon({ cafeId, workspaceName, user, couponId,
 
   const patch = {
     type: coupon.type,
+    value: coupon.value,
     startsAt: coupon.startsAt,
     endsAt: coupon.endsAt,
   };

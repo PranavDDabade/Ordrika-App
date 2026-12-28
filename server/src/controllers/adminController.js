@@ -14,6 +14,7 @@ import {
   stopGuestOffers,
 } from '../services/privacyService.js';
 import { createStaffOrder } from '../services/staffOrderService.js';
+import { exportTaxInvoicesCsv, listTaxInvoices } from '../services/taxInvoiceService.js';
 import {
   confirmUpiPayment,
   listUpiPayments,
@@ -123,6 +124,17 @@ export const postOrderRefund = asyncHandler((req) =>
     workspaceName: req.cafe?.name,
     user: req.user,
     orderNumber: req.params.orderNumber,
+    ...req.app.locals.gatewayOptions,
+  })
+);
+
+export const postOrderRefunds = asyncHandler((req) =>
+  adminService.refundAdminOrder({
+    cafeId: req.cafeId,
+    workspaceName: req.cafe?.name,
+    user: req.user,
+    orderNumber: req.params.orderNumber,
+    body: req.body,
     ...req.app.locals.gatewayOptions,
   })
 );
@@ -399,6 +411,28 @@ export const patchPreferences = asyncHandler((req) =>
     body: req.body,
   })
 );
+export const patchInvoiceSettings = asyncHandler((req) =>
+  adminService.updateAdminInvoiceSettings({ cafeId: req.cafeId, user: req.user, body: req.body })
+);
+
+export async function getTaxInvoices(req, res, next) {
+  try {
+    const input = { cafeId: req.cafeId, query: req.query };
+    if (req.query?.format !== 'csv') {
+      return res.status(200).json({ ok: true, data: await listTaxInvoices(input) });
+    }
+    const csv = await exportTaxInvoicesCsv(input);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="tax-invoices-${req.query.startDate}_to_${req.query.endDate}.csv"`
+    );
+    return res.status(200).send(csv);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export const patchTaxSettings = asyncHandler((req) =>
   adminService.updateAdminTaxSettings({
     cafeId: req.cafeId,

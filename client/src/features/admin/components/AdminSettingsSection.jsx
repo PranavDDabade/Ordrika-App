@@ -1,3 +1,4 @@
+import TaxInvoiceSettings from './TaxInvoiceSettings.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { RefreshCw, X } from 'lucide-react';
@@ -106,6 +107,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
   const [upi, setUpi] = useState(null);
   const [onlineCheckout, setOnlineCheckout] = useState(false);
   const [taxRatePercent, setTaxRatePercent] = useState('0.00');
+  const [invoiceMode, setInvoiceMode] = useState('off');
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -123,6 +125,7 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
     setPreferences((prev) => ({ ...prev, ...(settings.preferences || {}) }));
     const bps = Number(settings.taxRateBps || 0);
     setTaxRatePercent((bps / 100).toFixed(2));
+    setInvoiceMode(settings.invoiceMode || 'off');
     if (settings.branding) setBranding(settings.branding);
     if (settings.loyalty) setLoyalty(settings.loyalty);
     if (settings.notifications) setNotifications(settings.notifications);
@@ -605,8 +608,14 @@ export default function AdminSettingsSection({ realtimeTick = 0 }) {
               {((Number(taxRatePercent) || 0) / 2).toFixed(2)}%
             </span>
           </label>
-
         </section>
+        <TaxInvoiceSettings
+          key={invoiceMode}
+          mode={invoiceMode}
+          hasGstin={Boolean(profile.gstin)}
+          isOwner={isOwner}
+          onSaved={applySettingsPayload}
+        />
         </div>
       ) : activeTab === 'notifications' ? (
         <section className="w-full bg-surface rounded-lg p-6 flex flex-col gap-4 max-w-[680px]">

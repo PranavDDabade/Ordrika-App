@@ -4,16 +4,22 @@ import {
   getCafeAccess,
   subscriptionBlockedError,
 } from '../services/subscription/subscriptionAccessService.js';
+import { levelAllowsRequest } from '../services/subscription/subscriptionAccessPolicy.js';
 import { createSubscriptionError, DAY_MS } from '../services/subscription/subscriptionHelpers.js';
 
 /**
- * Blocks a cafe workspace route unless the trial or subscription is running.
+ * Blocks a cafe workspace route the cafe may not use any more. Once a trial or subscription and its
+ * grace days are over, only finishing existing orders and reading stay open (subscriptionAccessPolicy).
  * Use after protect + requireCafeAccess. Sets req.subscriptionAccess for the checks below.
  */
 export async function requireSubscription(req, _res, next) {
   try {
     const access = await getCafeAccess(req.cafeId, new Date(), req.prefetchedSubscription);
-    if (!access.hasAccess) return next(subscriptionBlockedError(access));
+    const allowed = levelAllowsRequest(access.accessLevel, {
+      method: req.method,
+      path: `${req.baseUrl}${req.path}`,
+    });
+    if (!allowed) return next(subscriptionBlockedError(access));
     req.subscriptionAccess = access;
     return next();
   } catch (err) {

@@ -1,3 +1,4 @@
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma, withTransaction } from '../config/db.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
 import { hashTrackingToken } from '../models/Order.js';
@@ -13,6 +14,7 @@ import {
   verifyWebhookSignature,
 } from './razorpayClient.js';
 import { refundPayment } from './refundService.js';
+import { handleOrderRefundWebhook } from './orderRefundService.js';
 import { emitPaymentCaptured, emitPaymentFailed } from '../socket/socketEvents.js';
 import { lockBillingParties, syncBillingPartyPaymentState } from './tableSessionService.js';
 
@@ -29,8 +31,8 @@ function createPaymentError(message, statusCode) {
 export async function resolveAuthorizedCustomerOrder({ cafeSlug, orderNumber, rawTrackingToken }) {
   const cafe = await resolveCafeBySlug(cafeSlug);
 
-  const parsedNumber = Number(String(orderNumber || '').trim());
-  if (!Number.isInteger(parsedNumber) || parsedNumber < 1) {
+  const parsedNumber = toOrderNumber(orderNumber);
+  if (!parsedNumber) {
     throw createPaymentError('Invalid order number.', 400);
   }
 
@@ -66,7 +68,7 @@ function buildCapturedPaymentAndOrderPatches({ order, payment, gatewayPayment = 
     capturedAt: payment.capturedAt || now,
   };
 
-  if (order.paymentMethod === 'razorpay' && ['Paid', 'Refunded'].includes(order.paymentStatus)) {
+  if (order.paymentMethod === 'razorpay' && ['Paid', 'Partially refunded', 'Refunded'].includes(order.paymentStatus)) {
     return {
       duplicate: true,
       refund: true,
@@ -713,6 +715,10 @@ export async function processRazorpayWebhook({
   if (SUPPORTED_WEBHOOK_EVENTS.has(eventType) || eventType === 'refund.processed') {
     const subscriptionOutcome = await handleSubscriptionWebhook({ eventId, eventType, payload });
     if (subscriptionOutcome) return subscriptionOutcome;
+  }
+  if (['refund.processed', 'refund.failed'].includes(eventType)) {
+    const refundOutcome = await handleOrderRefundWebhook({ eventType, payload });
+    if (refundOutcome) return refundOutcome;
   }
 
   if (!SUPPORTED_WEBHOOK_EVENTS.has(eventType)) {

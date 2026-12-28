@@ -1,3 +1,4 @@
+import { LIMITS, amountProblem } from '../../utils/limits.js';
 import crypto from 'node:crypto';
 import { prisma, withTransaction } from '../../config/db.js';
 import { isUniqueViolation } from '../../utils/prismaErrors.js';
@@ -72,9 +73,8 @@ function readPlanExtras(body) {
   const extras = {};
   if (body.yearlyPricePaise !== undefined) {
     const price = body.yearlyPricePaise === null ? null : Number(body.yearlyPricePaise);
-    if (price !== null && (!Number.isInteger(price) || price < 0)) {
-      throw createPlatformError('yearlyPricePaise must be a non-negative integer or null.', 400);
-    }
+    const problem = price === null ? '' : amountProblem(price, LIMITS.planPricePaise, 'The yearly price');
+    if (problem) throw createPlatformError(problem, 400);
     extras.yearlyPricePaise = price;
   }
   if (body.description !== undefined) {
@@ -106,9 +106,8 @@ export async function createSubscriptionPlan({ actor, body = {} }) {
   }
 
   const monthlyPricePaise = Number(body.monthlyPricePaise);
-  if (!Number.isInteger(monthlyPricePaise) || monthlyPricePaise < 0) {
-    throw createPlatformError('monthlyPricePaise must be a non-negative integer.', 400);
-  }
+  const priceProblem = amountProblem(monthlyPricePaise, LIMITS.planPricePaise, 'The monthly price');
+  if (priceProblem) throw createPlatformError(priceProblem, 400);
 
   const billingIntervalDays =
     body.billingIntervalDays === undefined ? 30 : Number(body.billingIntervalDays);
@@ -169,9 +168,8 @@ export async function updateSubscriptionPlan({ actor, planId, body = {} }) {
   }
   if (body.monthlyPricePaise !== undefined) {
     const price = Number(body.monthlyPricePaise);
-    if (!Number.isInteger(price) || price < 0) {
-      throw createPlatformError('monthlyPricePaise must be a non-negative integer.', 400);
-    }
+    const problem = amountProblem(price, LIMITS.planPricePaise, 'The monthly price');
+    if (problem) throw createPlatformError(problem, 400);
     data.monthlyPricePaise = price;
   }
   if (body.billingIntervalDays !== undefined) {
@@ -357,7 +355,7 @@ export async function assignCafeSubscription({ cafeId, actor, body = {} }) {
       const running =
         existing &&
         (existing.status === 'Suspended' ||
-          (existing.status !== 'Cancelled' && evaluateSubscription(existing).hasAccess));
+          (existing.status !== 'Cancelled' && evaluateSubscription(existing).inPeriod));
       if (running && existing.planId) {
         throw createPlatformError(
           'Cafe already has an active subscription. Use subscription update or extension instead.',

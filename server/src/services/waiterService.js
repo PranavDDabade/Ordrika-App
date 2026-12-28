@@ -1,3 +1,4 @@
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma } from '../config/db.js';
 import { isValidId } from '../utils/id.js';
 import {
@@ -57,8 +58,8 @@ function createWaiterError(message, statusCode) {
 }
 
 function parseOrderNumber(rawOrderNumber) {
-  const num = Number(String(rawOrderNumber || '').trim());
-  if (!Number.isInteger(num) || num < 1) {
+  const num = toOrderNumber(rawOrderNumber);
+  if (!num) {
     throw createWaiterError('Invalid order number.', 400);
   }
   return num;

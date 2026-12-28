@@ -1,14 +1,13 @@
 import { prisma } from '../config/db.js';
 import { generateRandomToken, hashPassword, hashToken } from '../models/User.js';
 import { disconnectStaffSockets } from '../socket/socketEvents.js';
+import { passwordProblem } from '../utils/passwordPolicy.js';
 import { logError } from '../utils/logger.js';
 import { appUrl, isEmailConfigured, sendEmail } from './emailService.js';
 import { passwordChangedEmail, passwordResetEmail } from './emailTemplates.js';
 
 export const RESET_TOKEN_TTL_MINUTES = 30;
 export const RESET_REQUEST_COOLDOWN_MS = 60 * 1000;
-export const PASSWORD_MIN_LENGTH = 8;
-export const PASSWORD_MAX_LENGTH = 128;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const RESETTABLE_STATUSES = ['Active', 'On shift', 'Off shift'];
@@ -28,16 +27,10 @@ export function normalizeEmail(raw) {
   return EMAIL_PATTERN.test(email) && email.length <= 254 ? email : '';
 }
 
-export function validateNewPassword(password) {
-  if (typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH) {
-    throw httpError(`Password must be at least ${PASSWORD_MIN_LENGTH} characters long.`, 400);
-  }
-  if (password.length > PASSWORD_MAX_LENGTH) {
-    throw httpError(`Password must be at most ${PASSWORD_MAX_LENGTH} characters long.`, 400);
-  }
-  if (!password.trim()) {
-    throw httpError('Password cannot be only spaces.', 400);
-  }
+/** `about` holds the person's email and other words that are easy to guess for them. */
+export function validateNewPassword(password, about) {
+  const problem = passwordProblem(password, about);
+  if (problem) throw httpError(problem, 400);
 }
 
 function maskEmail(email) {
@@ -178,6 +171,7 @@ export async function resetPassword({ token, password, ip = '' }) {
   validateNewPassword(password);
   const user = await findUserByResetToken(token);
   if (!user) throw httpError(INVALID_LINK, 400, 'RESET_LINK_INVALID');
+  validateNewPassword(password, { email: user.email, personal: [user.name] });
 
   const newPasswordHash = await hashPassword(password);
   const changedAt = new Date();

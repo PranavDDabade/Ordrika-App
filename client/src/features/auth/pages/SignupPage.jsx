@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { PASSWORD_MIN_LENGTH, passwordProblem } from '../../../utils/passwordPolicy';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
@@ -13,6 +14,8 @@ import {
   User,
 } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
+import PolicyConsent from '../../legal/components/PolicyConsent';
+import { currentPolicyVersions } from '../../../utils/policies';
 import { resolvePostLoginDestination } from '../../../utils/roleRouting';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -48,8 +51,15 @@ export default function SignupPage() {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [acceptedPolicies, setAcceptedPolicies] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const errorRef = useRef(null);
+
+  // The message is above the form, which is out of sight on a phone when the button is pressed
+  useEffect(() => {
+    if (errorMessage) errorRef.current?.scrollIntoView({ block: 'center' });
+  }, [errorMessage]);
 
   if (!isLoading && isAuthenticated && user) {
     return <Navigate to={resolvePostLoginDestination(null, user.role)} replace />;
@@ -87,12 +97,18 @@ export default function SignupPage() {
       setErrorMessage('Cafe URL slug may contain only lowercase letters, numbers, and hyphens.');
       return;
     }
-    if (!password || password.length < 8) {
-      setErrorMessage('Password must be at least 8 characters long.');
+    const problem = passwordProblem(password, { email: cleanEmail, personal: [cleanName, cleanCafe] });
+    if (problem) {
+      setErrorMessage(problem);
       return;
     }
     if (password !== confirmPassword) {
       setErrorMessage('Passwords do not match.');
+      return;
+    }
+
+    if (!acceptedPolicies) {
+      setErrorMessage('Please read and accept the policies to create your account.');
       return;
     }
 
@@ -109,6 +125,7 @@ export default function SignupPage() {
         cafeSlug: cleanSlug,
         location: location.trim(),
         timezone,
+        acceptedPolicies: currentPolicyVersions(),
       });
 
       const dest = resolvePostLoginDestination(null, res.user?.role || 'owner');
@@ -182,6 +199,7 @@ export default function SignupPage() {
 
           {errorMessage && (
             <div
+              ref={errorRef}
               role="alert"
               className="w-full rounded-md bg-warning border border-danger/25 px-4 py-3 flex items-start gap-2.5 text-danger"
             >
@@ -348,7 +366,7 @@ export default function SignupPage() {
                   htmlFor="signup-password"
                   className="font-sans font-semibold text-[12px] text-text"
                 >
-                  Password (min 8 chars)
+                  Password
                 </label>
                 <div className="relative flex items-center">
                   <Lock className="w-4 h-4 text-muted absolute left-3 pointer-events-none" />
@@ -362,7 +380,7 @@ export default function SignupPage() {
                       setPassword(e.target.value);
                       if (errorMessage) setErrorMessage('');
                     }}
-                    placeholder="Minimum 8 chars"
+                    placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
                     disabled={isSubmitting}
                     className="w-full bg-background border border-border rounded-md pl-9 pr-9 py-2.5 font-sans text-[14px] text-text placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary"
                   />
@@ -403,6 +421,15 @@ export default function SignupPage() {
                 </div>
               </div>
             </div>
+
+            <PolicyConsent
+              checked={acceptedPolicies}
+              disabled={isSubmitting}
+              onChange={(checked) => {
+                setAcceptedPolicies(checked);
+                if (errorMessage) setErrorMessage('');
+              }}
+            />
 
             <motion.button
               type="submit"

@@ -6,7 +6,7 @@ export const isAwaitingOnlinePayment = (order) =>
   Boolean(
     order &&
       order.paymentMethod === 'razorpay' &&
-      order.paymentStatus !== 'Paid' &&
+      !['Paid', 'Partially refunded', 'Refunded'].includes(order.paymentStatus) &&
       !isOrderClosed(order)
   );
 
@@ -16,6 +16,13 @@ export function describeRefund(order, t) {
   if (order?.paymentMethod === 'pay_at_counter' && ['cancelled', 'rejected'].includes(order.status)) {
     if (order.refundStatus === 'pending') return t('refund.counterPending');
     if (order.refundStatus === 'processed') return t('refund.counterProcessed');
+  }
+  // Given back after the food was ready or served, in part or in full
+  if (!['cancelled', 'rejected'].includes(order?.status) && order?.refundStatus === 'processed') {
+    if (order.paymentStatus === 'Partially refunded') return t('refund.part');
+    if (order.paymentStatus === 'Refunded') {
+      return t(order.paymentMethod === 'pay_at_counter' ? 'refund.counterProcessed' : 'refund.processed');
+    }
   }
   const extra = !['cancelled', 'rejected'].includes(order?.status) ? 'Extra' : '';
   switch (order?.refundStatus) {

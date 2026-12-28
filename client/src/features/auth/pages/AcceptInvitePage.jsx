@@ -1,11 +1,10 @@
+import { PASSWORD_MIN_LENGTH, passwordProblem } from '../../../utils/passwordPolicy';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Lock } from 'lucide-react';
 import { acceptInvite } from '../../../services/authService';
 import { formatRoleLabel } from '../../../utils/roleRouting';
-
-const MIN_PASSWORD_LENGTH = 8;
 
 export default function AcceptInvitePage() {
   const [inviteToken, setInviteToken] = useState('');
@@ -44,8 +43,9 @@ export default function AcceptInvitePage() {
       return;
     }
 
-    if (!password || password.length < MIN_PASSWORD_LENGTH) {
-      setErrorMessage(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+    const problem = passwordProblem(password);
+    if (problem) {
+      setErrorMessage(problem);
       return;
     }
 
@@ -193,7 +193,7 @@ export default function AcceptInvitePage() {
                       setPassword(e.target.value);
                       if (errorMessage) setErrorMessage('');
                     }}
-                    placeholder="At least 8 characters"
+                    placeholder={`At least ${PASSWORD_MIN_LENGTH} characters`}
                     disabled={isSubmitting}
                     className="w-full bg-background border border-border rounded-md pl-10 pr-11 py-3 font-sans text-[14px] leading-[20px] text-text placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-primary disabled:opacity-60"
                   />

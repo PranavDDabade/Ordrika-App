@@ -1,3 +1,5 @@
+import { LIMITS, amountProblem } from '../utils/limits.js';
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma, withTransaction } from '../config/db.js';
 import { isValidId } from '../utils/id.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
@@ -34,7 +36,8 @@ export const ALLOWED_PUBLIC_PAYMENT_METHODS = Object.freeze(['pay_at_counter', '
 export const STAFF_VISIBLE_PAYMENT_FILTER = Object.freeze({
   OR: [
     { paymentMethod: 'pay_at_counter' },
-    { paymentMethod: 'razorpay', paymentStatus: 'Paid' },
+    // A part refund before serving must not hide the order from the kitchen or the waiters
+    { paymentMethod: 'razorpay', paymentStatus: { in: ['Paid', 'Partially refunded', 'Refunded'] } },
   ],
 });
 
@@ -246,6 +249,8 @@ export function formatPublicOrderSummary(order, cafe) {
       rejectReason: order.upi?.rejectReason || '',
     },
     refundStatus: order.refundStatus || 'none',
+    // Empty until the cafe has issued a tax invoice for this order
+    invoiceNumber: order.invoiceNumber || '',
     participantLabel: order.participantLabel || '',
     billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
     billingPartyLabel: order.billingPartyLabel || '',
@@ -287,8 +292,8 @@ export function normalizeOrderBasics(payload = {}) {
 
 /** The part of an order that decides its price. */
 function normalizeOrderItems(payload) {
-  if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > 50) {
-    throw createOrderError('Order must include between 1 and 50 items.', 400);
+  if (!Array.isArray(payload.items) || payload.items.length === 0 || payload.items.length > LIMITS.orderLines) {
+    throw createOrderError(`Order must include between 1 and ${LIMITS.orderLines} items.`, 400);
   }
 
   const items = payload.items.map((entry, idx) => {
@@ -298,8 +303,11 @@ function normalizeOrderItems(payload) {
     }
 
     const quantity = Number(entry?.quantity);
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
-      throw createOrderError(`Item at index ${idx} must have an integer quantity between 1 and 50.`, 400);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > LIMITS.itemQuantity) {
+      throw createOrderError(
+        `Item at index ${idx} must have an integer quantity between 1 and ${LIMITS.itemQuantity}.`,
+        400
+      );
     }
 
     const selectedAddOns = Array.isArray(entry?.selectedAddOns)
@@ -661,6 +669,9 @@ async function priceOrder({ cafe, input }) {
 
   const subtotalPaise = itemSnapshots.reduce((sum, item) => sum + item.lineTotalPaise, 0);
 
+  const sizeProblem = amountProblem(subtotalPaise, LIMITS.orderTotalPaise, 'One order');
+  if (sizeProblem) throw createOrderError(sizeProblem, 400);
+
   let coupon = null;
   let discountPaise = 0;
   if (input.couponCode) {
@@ -939,9 +950,9 @@ async function placeNewOrder({
 
 export async function verifyCustomerOrderTracking({ cafeSlug, orderNumber, rawTrackingToken }) {
   const cafe = await resolveCafeBySlug(cafeSlug);
-  const parsedNumber = Number(String(orderNumber || '').trim());
+  const parsedNumber = toOrderNumber(orderNumber);
 
-  if (!Number.isInteger(parsedNumber) || parsedNumber < 1) {
+  if (!parsedNumber) {
     throw createOrderError('Invalid order number.', 400);
   }
 

@@ -4,11 +4,13 @@ import crypto from 'node:crypto';
 import { test, before, after } from 'node:test';
 
 import { getEnv } from '../src/config/env.js';
+import { currentPolicyVersions } from '../src/utils/policies.js';
 import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { User } from '../src/models/User.js';
 import { sendEmail, setEmailTransport, setResendEndpoint } from '../src/services/emailService.js';
 import { escapeHtml, staffInviteEmail } from '../src/services/emailTemplates.js';
+import { notifyCafe } from '../src/services/subscription/subscriptionNotificationService.js';
 import { FORGOT_PASSWORD_MESSAGE } from '../src/services/passwordResetService.js';
 
 const RUN = crypto.randomBytes(3).toString('hex');
@@ -51,7 +53,7 @@ async function register(email, cafeName) {
   createdSlugs.push(slug);
   const res = await api('/api/auth/register', {
     method: 'POST',
-    body: { ownerName: 'Meera Joshi', email, password: PASSWORD, cafeName, cafeSlug: slug },
+    body: { ownerName: 'Meera Joshi', email, password: PASSWORD, cafeName, cafeSlug: slug, acceptedPolicies: currentPolicyVersions() },
   });
   assert.equal(res.status, 201, JSON.stringify(res.data));
   return { token: res.data.data.token, user: res.data.data.user, slug };
@@ -197,7 +199,7 @@ test('4. Expired, malformed and superseded links are refused; two submits of one
     where: { id: user.id },
     data: { resetTokenHash: expired.tokenHash, resetExpiresAt: new Date(Date.now() - 1000) },
   });
-  const res = await api('/api/auth/reset-password', { method: 'POST', body: { token: expired.rawToken, password: 'Whatever!2026' } });
+  const res = await api('/api/auth/reset-password', { method: 'POST', body: { token: expired.rawToken, password: 'PlumTractor!2026' } });
   assert.equal(res.status, 400);
   assert.equal(res.data.error.code, 'RESET_LINK_INVALID');
   assert.equal((await api('/api/auth/reset-password/verify', { method: 'POST', body: { token: 'zz' } })).status, 400);
@@ -270,8 +272,8 @@ test('6. Staff invitations are emailed, the emailed link works, resend replaces 
   const resent = await waitForEmail((m) => m.to === staffEmail);
   const secondToken = tokensIn(resent.text, '/accept-invite')[0];
   assert.notEqual(secondToken, firstToken);
-  assert.equal((await api('/api/auth/accept-invite', { method: 'POST', body: { token: firstToken, password: 'Waiter!2026' } })).status, 400, 'old invite link stops working');
-  assert.equal((await api('/api/auth/accept-invite', { method: 'POST', body: { token: secondToken, password: 'Waiter!2026' } })).status, 200);
+  assert.equal((await api('/api/auth/accept-invite', { method: 'POST', body: { token: firstToken, password: 'PlumTractor!2026' } })).status, 400, 'old invite link stops working');
+  assert.equal((await api('/api/auth/accept-invite', { method: 'POST', body: { token: secondToken, password: 'PlumTractor!2026' } })).status, 200);
   assert.equal((await api(`/api/admin/staff/${invite.data.data.staff.id}/invitation/resend`, { method: 'POST', token: owner.token })).status, 409, 'accepted invites cannot be resent');
 
   transportFails = true;
@@ -323,6 +325,32 @@ test('9. Templates escape user-supplied text', () => {
   assert.ok(mail.html.includes('Tea &amp; &lt;Toast&gt;'));
 });
 
+test('11. The owner gets one email per subscription notice, and a mail outage changes nothing', async () => {
+  const cafe = await prisma.cafe.findUnique({ where: { slug: owner.slug }, include: { subscription: true } });
+  const notice = (key) => notifyCafe({
+    sub: cafe.subscription, type: 'trial_ending', severity: 'warning',
+    message: 'Your free trial expires in 3 days.', dedupeKey: `mail-${RUN}-${key}`,
+  });
+  outbox = [];
+  assert.deepEqual(await Promise.all([notice('a'), notice('a')]).then((r) => r.filter(Boolean).length), 1);
+  const mail = await waitForEmail((m) => m.subject.startsWith('Your free trial is ending'));
+  assert.equal(mail.to, ownerEmail);
+  assert.match(mail.text, /expires in 3 days/);
+  assert.match(mail.text, /\/subscription/);
+  await settle();
+  assert.equal(outbox.length, 1);
+  // A failed checkout is shown on screen only
+  await notifyCafe({ sub: cafe.subscription, type: 'payment_failed', message: 'x', dedupeKey: `mail-${RUN}-f` });
+  transportFails = true;
+  try {
+    assert.equal(await notice('b'), true);
+    await settle();
+  } finally {
+    transportFails = false;
+  }
+  assert.equal(outbox.length, 1);
+});
+
 test('10. Real Resend request: auth header, sender, idempotency key; a refusal returns failed without throwing', async () => {
   const env = getEnv();
   const saved = { resendConfigured: env.resendConfigured, resendApiKey: env.resendApiKey, emailFrom: env.emailFrom, emailReplyTo: env.emailReplyTo };
@@ -360,6 +388,19 @@ test('10. Real Resend request: auth header, sender, idempotency key; a refusal r
     reply = { status: 403, body: { name: 'validation_error', message: 'The example.com domain is not verified.' } };
     const refused = await sendEmail({ to: 'guest@example.com', subject: 'Hi', text: 'Hi' });
     assert.deepEqual(refused, { sent: false, reason: 'failed' });
+    assert.equal(received.length, 2, 'a refusal is final');
+
+    // A short outage: tried again with the same key, so Resend sends it at most once
+    const replies = [{ status: 503, body: {} }, { status: 429, body: {} }, { status: 200, body: { id: 'resend-id-2' } }];
+    const steady = reply;
+    Object.defineProperty(reply = {}, 'status', { get: () => replies[0].status, configurable: true });
+    Object.defineProperty(reply, 'body', { get: () => replies.shift().body, configurable: true });
+    assert.deepEqual(await sendEmail({ to: 'guest@example.com', subject: 'Hi', text: 'Hi' }), { sent: true, id: 'resend-id-2' });
+    const keys = received.slice(2).map((entry) => entry.headers['idempotency-key']);
+    assert.equal(keys.length, 3);
+    assert.ok(keys[0]);
+    assert.equal(new Set(keys).size, 1);
+    reply = steady;
     assert.deepEqual(await sendEmail({ to: 'not-an-email', subject: 'Hi', text: 'Hi' }), { sent: false, reason: 'invalid' });
   } finally {
     Object.assign(env, saved);

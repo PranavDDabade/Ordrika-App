@@ -1,3 +1,4 @@
+import { guestLabel } from '../../../i18n/guestText.js';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion';
@@ -146,15 +147,15 @@ function MenuContent() {
                 </span>
                 <div className="min-w-0">
                   <p className="font-sans font-semibold text-[13px] text-text truncate">
-                    {tableSession.billingParty.name}
-                    {tableSession.billingParty.isPaidLocked ? ' · Paid' : ''}
+                    {guestLabel(tableSession.billingParty.name, t)}
+                    {tableSession.billingParty.isPaidLocked ? ` · ${t('party.paid')}` : ''}
                   </p>
                   <p className="font-sans text-[11px] text-muted truncate">
                     {tableSession.billingParty.isPaidLocked
-                      ? 'This bill is settled — start a new bill to order more'
-                      : `${t('group.code')}: ${tableSession.billingParty.joinCode || '—'} · ${
-                          tableSession.billingParty.participantCount || 1
-                        } in group`}
+                      ? t('party.settled')
+                      : `${t('group.code')}: ${tableSession.billingParty.joinCode || '—'} · ${t('party.inGroup', {
+                          n: tableSession.billingParty.participantCount || 1,
+                        })}`}
                   </p>
                 </div>
               </div>
@@ -170,7 +171,7 @@ function MenuContent() {
                   className="shrink-0 px-3 py-1.5 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] inline-flex items-center gap-1 disabled:opacity-50"
                 >
                   <PlusCircle className="w-3.5 h-3.5" />
-                  {startingBill ? 'Starting…' : 'New bill'}
+                  {startingBill ? t('party.starting') : t('party.tabNew')}
                 </button>
               ) : (
                 <button
@@ -178,7 +179,7 @@ function MenuContent() {
                   onClick={() => setPartyModal({ open: true, tab: 'current' })}
                   className="shrink-0 px-3 py-1.5 rounded-full bg-secondary text-primary font-sans font-semibold text-[12px]"
                 >
-                  Group / Split
+                  {t('party.open')}
                 </button>
               )}
             </div>
@@ -315,7 +316,7 @@ function MenuContent() {
 
           {hasDietInfo && (
             <LayoutGroup id="diet-filter">
-              <div className="flex items-center gap-1 p-1 rounded-full bg-surface shadow-card self-start" role="radiogroup" aria-label="Diet filter">
+              <div className="flex items-center gap-1 p-1 rounded-full bg-surface shadow-card self-start" role="radiogroup" aria-label={t('aria.diet')}>
                 {DIET_FILTERS.map((f) => {
                   const active = dietFilter === f.id;
                   return (
@@ -356,7 +357,7 @@ function MenuContent() {
 
           <div className="w-full flex flex-col gap-3">
             {menuLoading && menuItems.length === 0 ? (
-              <div className="w-full flex flex-col gap-3" aria-label="Loading menu">
+              <div className="w-full flex flex-col gap-3" aria-label={t('aria.loading')}>
                 {[1, 2, 3].map((n) => (
                   <div key={n} className="w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card">
                     <div className="w-[96px] h-[96px] rounded-md skeleton shrink-0" />

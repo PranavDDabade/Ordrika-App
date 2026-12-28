@@ -27,6 +27,13 @@ export async function comparePassword(passwordHash, candidatePassword) {
   return bcrypt.compare(candidatePassword, passwordHash);
 }
 
+let nobodysHash;
+/** Takes as long as a real check, so the answer time does not show whether an email has an account. */
+export async function compareWithNobody(candidatePassword) {
+  nobodysHash ||= bcrypt.hash(generateRandomToken().rawToken, SALT_ROUNDS);
+  return comparePassword(await nobodysHash, candidatePassword);
+}
+
 export function isLoginAllowed(user) {
   return Boolean(user && ACTIVE_LOGIN_STATUSES.includes(user.status));
 }

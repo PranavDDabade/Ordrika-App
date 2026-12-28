@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import { io as connectClient } from 'socket.io-client';
 
 import { getEnv } from '../src/config/env.js';
+import { currentPolicyVersions } from '../src/utils/policies.js';
 import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
@@ -122,6 +123,7 @@ async function registerCafe(label, email = `${label}-${stamp}@sub.local`) {
     password: PASSWORD,
     cafeName: `Sub ${label}`,
     cafeSlug: `sub-${label}-${stamp}`,
+    acceptedPolicies: currentPolicyVersions(),
   });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   const cafe = await prisma.cafe.findUnique({ where: { slug: `sub-${label}-${stamp}` } });
@@ -130,8 +132,14 @@ async function registerCafe(label, email = `${label}-${stamp}@sub.local`) {
 }
 
 const subOf = (cafe) => prisma.subscription.findUnique({ where: { cafeId: cafe.id } });
+/** Ends the period and its 3 grace days (tests/subscriptionGrace.test.js covers the days between). */
 const endPeriod = (cafe) =>
-  prisma.subscription.update({ where: { cafeId: cafe.id }, data: { renewalDate: new Date(Date.now() - 1000) } });
+  prisma.subscription.update({
+    where: { cafeId: cafe.id },
+    data: { renewalDate: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000) },
+  });
+/** 402 once the cafe may not do anything new; 400 (empty dish) while it may. */
+const newWork = async (token) => (await post('/api/admin/menu', token, {})).status;
 
 async function buy(token, plan, billingCycle = 'monthly') {
   const order = await post('/api/subscriptions/create-order', token, { planId: plan.id, billingCycle });
@@ -312,7 +320,7 @@ test('the same email does not get a second free trial with another cafe', async 
   assert.equal((await api('/api/admin/dashboard', { token: second.token })).code, 'SUBSCRIPTION_REQUIRED');
 });
 
-test('an ended trial blocks owner, kitchen, waiter and new guest orders, but not billing or existing orders', async () => {
+test('an ended trial blocks new work and new guest orders, but not reading, billing or existing orders', async () => {
   const { cafe, token, email } = await registerCafe('expire');
   const menu = await addMenuAndTable(cafe);
   const kitchen = await addStaff(cafe, 'kitchen');
@@ -331,11 +339,11 @@ test('an ended trial blocks owner, kitchen, waiter and new guest orders, but not
     ['/api/admin/orders', token], ['/api/admin/settings', token], ['/api/admin/reports/overview', manager],
     ['/api/kitchen/orders', kitchen], ['/api/waiter/tables', waiter],
   ]) {
-    const res = await api(path, { token: t });
-    assert.equal(res.status, 402, path);
-    assert.equal(res.code, 'SUBSCRIPTION_REQUIRED');
+    assert.equal((await api(path, { token: t })).status, 200, path);
   }
-  assert.equal((await post('/api/admin/menu', token, { name: 'X' })).status, 402);
+  const newDish = await post('/api/admin/menu', token, { name: 'X' });
+  assert.equal(newDish.status, 402);
+  assert.equal(newDish.code, 'SUBSCRIPTION_REQUIRED');
 
   const blocked = await placeOrder(cafe, menu);
   assert.equal(blocked.status, 403);
@@ -400,7 +408,7 @@ test('a cafe from before subscriptions existed gets one trial instead of being l
   assert.deepEqual(results.map((r) => r.status), [200, 200, 200]);
   assert.equal(await prisma.subscription.count({ where: { cafeId: cafe.id } }), 1);
   await endPeriod(cafe);
-  assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
+  assert.equal(await newWork(token), 402);
 });
 
 // ── Payments ─────────────────────────────────────────────────────────────────
@@ -433,17 +441,23 @@ test('only a valid signature with a matching captured payment activates the plan
   const order = await post('/api/subscriptions/create-order', token, { planId: plans.starter.id, billingCycle: 'monthly' });
   const orderId = order.data.checkout.razorpayOrderId;
   assert.equal((await subOf(cafe)).status, 'Pending');
-  assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
+  assert.equal(await newWork(token), 402);
 
   const good = pay(orderId);
   const forged = await post('/api/subscriptions/verify-payment', token, { ...checkoutBody(good), razorpay_signature: 'f'.repeat(64) });
   assert.equal(forged.status, 400);
   const cheap = pay(orderId, { amount: 100 });
   assert.equal((await post('/api/subscriptions/verify-payment', token, checkoutBody(cheap))).status, 400);
+  const dollars = pay(orderId, { currency: 'USD' });
+  assert.equal((await post('/api/subscriptions/verify-payment', token, checkoutBody(dollars))).status, 400);
   // A Razorpay outage must not look like a signed-out session
   const unknown = { id: 'pay_unknown', order_id: orderId };
   assert.equal((await post('/api/subscriptions/verify-payment', token, checkoutBody(unknown))).status, 502);
   assert.equal((await subOf(cafe)).status, 'Pending');
+  const declined = pay(orderId, { status: 'failed' });
+  const refused = await post('/api/subscriptions/verify-payment', token, checkoutBody(declined));
+  assert.equal(refused.data.paymentState, 'failed');
+  assert.equal(refused.data.subscription.hasAccess, false);
 
   const before = Date.now();
   const res = await post('/api/subscriptions/verify-payment', token, checkoutBody(good));
@@ -501,6 +515,7 @@ test('the webhook alone activates a subscription, and bad webhooks are refused',
   });
   assert.equal(bad.status, 401);
   assert.equal((await webhook('payment.captured', { ...p, amount: 100 })).status, 400);
+  assert.equal((await webhook('payment.captured', { ...p, currency: 'USD' })).status, 400);
   assert.equal((await webhook('payment.authorized', { ...p, status: 'authorized' })).status, 200);
   assert.equal((await subOf(cafe)).status, 'Pending');
 
@@ -519,7 +534,7 @@ test('failed and closed checkouts are recorded, give no access, and a retry work
   let sub = await subOf(cafe);
   assert.equal(sub.status, 'Payment failed');
   assert.equal((await api('/api/subscriptions/access', { token })).data.statusCode, 'PAYMENT_FAILED');
-  assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
+  assert.equal(await newWork(token), 402);
   assert.equal(await prisma.subscriptionNotification.count({ where: { cafeId: cafe.id, type: 'payment_failed' } }), 1);
 
   const second = await post('/api/subscriptions/create-order', token, { planId: plans.starter.id, billingCycle: 'monthly' });
@@ -598,7 +613,7 @@ test('renewing early adds a full period; cancelling keeps access until the perio
   assert.equal(sub.cancellations[0].reason, 'Closing for winter');
 
   await endPeriod(cafe);
-  assert.equal((await api('/api/admin/dashboard', { token })).status, 402);
+  assert.equal(await newWork(token), 402);
   await buy(token, plans.professional);
   assert.equal((await subOf(cafe)).status, 'Active');
 });
@@ -717,7 +732,7 @@ test('manual actions need a reason, change access and are written to the audit l
   await endPeriod(cafe);
   const id = String((await subOf(cafe)).id);
   const act = (action, body) => post(`/api/platform/subscriptions/${id}/${action}`, admin, body);
-  const dashboard = async () => (await api('/api/admin/dashboard', { token })).status;
+  const dashboard = async () => ((await newWork(token)) === 402 ? 402 : 200);
 
   assert.equal((await act('extend', { days: 5 })).status, 400);
   assert.equal((await act('extend', { days: 5, reason: 'Goodwill' })).status, 200);
@@ -785,7 +800,7 @@ test('overview, search, filters and trial length setting', async () => {
 });
 
 // ── Realtime ─────────────────────────────────────────────────────────────────
-test('connected staff are told when access ends and stop receiving live orders', async () => {
+test('connected staff are told when access ends and keep live updates to finish their orders', async () => {
   // Created directly: the signup rate limit (20 per 15 minutes) is already used up by this file
   const cafe = await prisma.cafe.create({
     data: { name: 'Live cafe', slug: `sub-live-${stamp}`, contactEmail: 'live@sub.local' },
@@ -814,7 +829,7 @@ test('connected staff are told when access ends and stop receiving live orders',
     await post(`/api/platform/subscriptions/${id}/suspend`, admin, { reason: 'Realtime test' });
     await until(() => seen.some((s) => s.event === 'subscription:updated' && s.payload.hasAccess === false));
     const rooms = [...(await ioServer.in(`cafe:${cafe.id}:kitchen`).fetchSockets())];
-    assert.equal(rooms.length, 0);
+    assert.equal(rooms.length, 1);
 
     await post(`/api/platform/subscriptions/${id}/reactivate`, admin, { reason: 'Realtime test' });
     await until(() => seen.some((s) => s.event === 'subscription:updated' && s.payload.hasAccess === true));

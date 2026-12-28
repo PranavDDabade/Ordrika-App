@@ -1,3 +1,4 @@
+import { LIMITS, amountProblem } from '../../../utils/limits';
 import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Eye, EyeOff, Pencil, Plus, RefreshCw, TicketPercent, Trash2, X } from 'lucide-react';
@@ -114,7 +115,8 @@ export default function AdminOffersSection({ realtimeTick = 0 }) {
       description: d.description.trim(),
       type: d.type,
       value: d.type === 'percent' ? Math.round(valueNum * 100) : rupeesToPaise(valueNum),
-      maxDiscountPaise: d.type === 'percent' && d.maxDiscountRupees !== '' ? rupeesToPaise(d.maxDiscountRupees) : null,
+      maxDiscountPaise:
+        d.type === 'percent' && d.maxDiscountRupees !== '' ? rupeesToPaise(d.maxDiscountRupees) : null,
       minOrderPaise: d.minOrderRupees !== '' ? rupeesToPaise(d.minOrderRupees) : null,
       usageLimit: d.usageLimit !== '' ? Number(d.usageLimit) : null,
       // Dates are whole days in the cafe owner's local time
@@ -123,6 +125,16 @@ export default function AdminOffersSection({ realtimeTick = 0 }) {
       active: d.active,
       showToGuests: d.showToGuests,
     };
+    const problem =
+      (d.type === 'flat' && amountProblem(payload.value, LIMITS.couponAmountPaise, 'The discount')) ||
+      (payload.maxDiscountPaise !== null &&
+        amountProblem(payload.maxDiscountPaise, LIMITS.couponAmountPaise, 'The largest discount')) ||
+      (d.minOrderRupees !== '' &&
+        amountProblem(payload.minOrderPaise, LIMITS.couponMinOrderPaise, 'The smallest order'));
+    if (problem) {
+      setFormError(problem);
+      return;
+    }
     setSaving(true);
     try {
       if (d.id) {

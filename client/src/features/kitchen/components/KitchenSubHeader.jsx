@@ -16,7 +16,7 @@ export default function KitchenSubHeader({
       </h1>
 
       <div className="flex flex-wrap items-center gap-3">
-        <p className="font-sans font-normal text-[12px] leading-[18px] text-muted whitespace-pre">
+        <p className="font-sans font-normal text-[12px] leading-[18px] text-muted">
           {`${activeOrderCount} active ${orderWord}  ·  ${completedTodayCount} completed today`}
         </p>
 

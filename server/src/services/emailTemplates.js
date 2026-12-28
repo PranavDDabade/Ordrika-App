@@ -170,6 +170,30 @@ export function staffInviteEmail({ name, cafeName, role, inviterName, url, expir
   return { subject, html, text };
 }
 
+/** A subscription notice: the same words the owner reads in CafeFlow, with a link to act on it. */
+export function subscriptionEmail({ ownerName, cafeName, subject, message, url, isAction }) {
+  const buttonText = isAction ? 'Choose or renew a plan' : 'See your subscription';
+  const html = layout({
+    preheader: message,
+    body: [
+      paragraph(`Hi ${escapeHtml(firstName(ownerName))},`),
+      paragraph(`<strong>${escapeHtml(cafeName)}</strong>: ${escapeHtml(message)}`),
+      button(url, buttonText),
+      note('CafeFlow never charges you automatically. We never ask for your password or card details by email.'),
+    ].join(''),
+  });
+  const text = [
+    `Hi ${firstName(ownerName)},`,
+    '',
+    `${cafeName}: ${message}`,
+    '',
+    `${buttonText}: ${url}`,
+    '',
+    'CafeFlow never charges you automatically. We never ask for your password or card details by email.',
+  ].join('\n');
+  return { subject: `${subject} (${cafeName})`, html, text };
+}
+
 export function welcomeEmail({ ownerName, cafeName, dashboardUrl, trialDays }) {
   const subject = `Welcome to CafeFlow, ${cafeName} is ready`;
   const steps = [

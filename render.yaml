@@ -56,6 +56,9 @@ services:
         sync: false
       - key: RAZORPAY_CURRENCY
         value: INR
+      # Days a cafe can still take orders after its trial or subscription ended
+      - key: SUBSCRIPTION_GRACE_DAYS
+        value: "3"
       # Guests paying through the Razorpay checkout; "off" leaves cash, card and the cafe's own UPI
       - key: GUEST_ONLINE_PAYMENTS
         value: "off"
@@ -86,6 +89,26 @@ services:
       - type: rewrite
         source: /*
         destination: /index.html
+    # The same list as client/securityHeaders.js: no framing, scripts only from here and Razorpay
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://*.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'self' https://*.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self' https://*.razorpay.com; frame-ancestors 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: "DENY"
+      - path: /*
+        name: X-Content-Type-Options
+        value: "nosniff"
+      - path: /*
+        name: Referrer-Policy
+        value: "strict-origin-when-cross-origin"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
     envVars:
       - key: NODE_VERSION
         value: "22"

@@ -31,8 +31,9 @@ prisma.$on('query', (event) => {
   });
 });
 
-async function api(path, { token, headers = {} } = {}) {
+async function api(path, { method = 'GET', token, headers = {} } = {}) {
   const res = await fetch(`${baseUrl}${path}`, {
+    method,
     headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
   });
   return { status: res.status, headers: res.headers, data: await res.json().catch(() => null) };
@@ -127,14 +128,14 @@ test('2. The combined lookup never loads password or invite secrets', async () =
   assert.ok(verified.subscription?.subscription, 'subscription loaded with the user');
 });
 
-test('3. An ended subscription still blocks staff routes on the faster path', async () => {
+test('3. An ended subscription still blocks new work on the faster path', async () => {
   const original = await prisma.subscription.findUnique({ where: { cafeId: cafe.id } });
   try {
     await prisma.subscription.update({
       where: { cafeId: cafe.id },
-      data: { status: 'Active', renewalDate: new Date(Date.now() - 60 * 1000) },
+      data: { status: 'Active', renewalDate: new Date(Date.now() - 4 * 24 * 60 * 60 * 1000) },
     });
-    const blocked = await api('/api/admin/staff', { token: tokens.owner });
+    const blocked = await api('/api/admin/menu', { method: 'POST', token: tokens.owner });
     assert.equal(blocked.status, 402);
     assert.equal(blocked.data?.code || blocked.data?.error?.code, 'SUBSCRIPTION_REQUIRED');
   } finally {

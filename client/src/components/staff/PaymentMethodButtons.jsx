@@ -3,6 +3,8 @@ export const PAYMENT_METHOD_NAMES = Object.freeze({
   card: 'Card',
   upi: 'UPI',
   online: 'Razorpay dashboard',
+  razorpay: 'Razorpay',
+  correction: 'Recorded by mistake',
   unspecified: 'method not recorded',
 });
 

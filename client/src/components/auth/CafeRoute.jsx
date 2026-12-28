@@ -54,7 +54,8 @@ function SubscriptionGate({ feature, featureLabel, children }) {
     );
   }
   // If the check itself failed, show the page: the server still blocks its requests when needed
-  if (access && !access.hasAccess) {
+  // With orders still to finish, every screen stays open; the server refuses anything new
+  if (access && access.accessLevel === 'none') {
     if (['owner', 'manager'].includes(user.role)) return <Navigate to="/subscription/expired" replace />;
     return (
       <StaffBlockedPanel

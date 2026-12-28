@@ -1,3 +1,4 @@
+import { toOrderNumber } from '../utils/orderNumber.js';
 import { prisma, withTransaction } from '../config/db.js';
 import { isValidId } from '../utils/id.js';
 import { paymentMethodRefusal } from '../utils/paymentOptions.js';
@@ -12,6 +13,7 @@ import {
   formatPublicOrderSummary,
   releaseTableIfOrderClosed,
 } from './orderService.js';
+import { sweepTaxInvoices } from './taxInvoiceService.js';
 import { reconcileOrderPayment, resolveAuthorizedCustomerOrder } from './paymentService.js';
 import {
   NOT_COLLECTED,
@@ -22,6 +24,7 @@ import {
   recordCounterPayment,
 } from './counterPaymentService.js';
 import { refundCancelledOrder, sweepRefunds } from './refundService.js';
+import { sweepOrderRefunds } from './orderRefundService.js';
 import { afterOrderStatusChange } from './orderSideEffectsService.js';
 import { assertTableInScope, formatWaiterOrder, getWaiterTableIds } from './waiterService.js';
 import {
@@ -210,8 +213,8 @@ async function auditWaiter({ cafeId, cafeName, user, ...event }) {
 
 /** Takes back an order staff placed by mistake, as long as the kitchen has not accepted it. */
 export async function cancelStaffOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
-  const parsed = Number(String(orderNumber || '').trim());
-  if (!Number.isInteger(parsed) || parsed < 1) {
+  const parsed = toOrderNumber(orderNumber);
+  if (!parsed) {
     throw createLifecycleError('Invalid order number.', 400);
   }
   const cid = String(cafeId);
@@ -269,8 +272,8 @@ export async function cancelStaffOrder({ cafeId, cafeName, user, orderNumber, bo
 }
 
 export async function completeServedOrder({ cafeId, cafeName, user, orderNumber, body = {} }) {
-  const parsed = Number(String(orderNumber || '').trim());
-  if (!Number.isInteger(parsed) || parsed < 1) {
+  const parsed = toOrderNumber(orderNumber);
+  if (!parsed) {
     throw createLifecycleError('Invalid order number.', 400);
   }
 
@@ -571,6 +574,8 @@ export async function runOrderSweep({
   await expireUnpaidOrders({ gatewayOptions, ttlMinutes, now });
   await checkRecentlyClosedOrders({ gatewayOptions, now });
   await sweepRefunds({ ...gatewayOptions, now });
+  await sweepOrderRefunds({ ...gatewayOptions, now });
+  await sweepTaxInvoices();
 }
 
 export function startOrderSweeper({ ttlMinutes, intervalMs = 60 * 1000 } = {}) {

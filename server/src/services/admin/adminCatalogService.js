@@ -1,3 +1,4 @@
+import { LIMITS, amountProblem } from '../../utils/limits.js';
 import crypto from 'node:crypto';
 import { prisma, withTransaction } from '../../config/db.js';
 import { isUniqueViolation } from '../../utils/prismaErrors.js';
@@ -62,7 +63,7 @@ function normalizeDietType(raw) {
 export function normalizeStockQuantity(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 0 || n > 100000) {
+  if (!Number.isInteger(n) || n < 0 || n > LIMITS.stockQuantity) {
     throw createAdminError('stockQuantity must be a whole number between 0 and 100000, or empty.', 400);
   }
   return n;
@@ -128,6 +129,12 @@ async function fetchActiveOrderMap(tables) {
   return new Map(orders.map((o) => [String(o.id), o]));
 }
 
+function requirePrice(value, max, label) {
+  const problem = amountProblem(value, max, label);
+  if (problem) throw createAdminError(problem, 400);
+  return value;
+}
+
 function validateAddOns(rawAddOns) {
   if (!Array.isArray(rawAddOns)) {
     throw createAdminError('addOns must be an array.', 400);
@@ -135,13 +142,10 @@ function validateAddOns(rawAddOns) {
   return rawAddOns.map((entry, idx) => {
     const label = typeof entry?.label === 'string' ? entry.label.trim() : '';
     const id = typeof entry?.id === 'string' && entry.id.trim() ? slugify(entry.id) : slugify(label);
-    const pricePaise = Number(entry?.pricePaise);
     if (!label || !id) {
       throw createAdminError(`addOn at index ${idx} requires a valid label.`, 400);
     }
-    if (!Number.isInteger(pricePaise) || pricePaise < 0) {
-      throw createAdminError(`addOn "${label}" must have a non-negative integer pricePaise.`, 400);
-    }
+    const pricePaise = requirePrice(entry.pricePaise, LIMITS.addOnPricePaise, `The price of "${label}"`);
     return { id, label, pricePaise };
   });
 }
@@ -221,10 +225,7 @@ export async function createAdminMenuItem({ cafeId, workspaceName, user, body = 
     throw createAdminError('Selected category does not belong to this cafe.', 400);
   }
 
-  const pricePaise = Number(body.pricePaise);
-  if (!Number.isInteger(pricePaise) || pricePaise < 0) {
-    throw createAdminError('pricePaise must be a non-negative integer.', 400);
-  }
+  const pricePaise = requirePrice(body.pricePaise, LIMITS.menuPricePaise, 'The price');
 
   const availability = body.availability || 'Available';
   if (!ITEM_AVAILABILITIES.includes(availability)) {
@@ -315,11 +316,7 @@ export async function updateAdminMenuItem({ cafeId, workspaceName, user, itemId,
   }
 
   if (body.pricePaise !== undefined) {
-    const pricePaise = Number(body.pricePaise);
-    if (!Number.isInteger(pricePaise) || pricePaise < 0) {
-      throw createAdminError('pricePaise must be a non-negative integer.', 400);
-    }
-    data.pricePaise = pricePaise;
+    data.pricePaise = requirePrice(body.pricePaise, LIMITS.menuPricePaise, 'The price');
   }
 
   let nextAvailability = item.availability;

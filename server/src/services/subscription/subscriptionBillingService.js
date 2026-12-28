@@ -16,6 +16,7 @@ import {
   getOrCreateSubscription,
   syncCafeStatus,
 } from './subscriptionAccessService.js';
+import { readAccessLevel } from './subscriptionAccessPolicy.js';
 import { notifyCafe } from './subscriptionNotificationService.js';
 import {
   computePurchasedPeriod,
@@ -76,6 +77,16 @@ export async function getPublicPlan({ planId }) {
   return { plan: formatPublicPlan(await findSellablePlan(planId)) };
 }
 
+/** Orders still to be cooked, served or paid for. Shown while a cafe finishes up. */
+function countOpenOrders(cafeId) {
+  return prisma.order.count({
+    where: {
+      cafeId: String(cafeId),
+      status: { in: ['new', 'accepted', 'preparing', 'ready', 'served'] },
+    },
+  });
+}
+
 export async function getAccessSummary({ cafeId, access: knownAccess = null }) {
   const [access, settings] = await Promise.all([
     knownAccess || getCafeAccess(cafeId),
@@ -83,6 +94,10 @@ export async function getAccessSummary({ cafeId, access: knownAccess = null }) {
   ]);
   return {
     hasAccess: access.hasAccess,
+    accessLevel: access.accessLevel,
+    graceEndsAt: access.graceEndsAt,
+    graceDaysRemaining: access.graceDaysRemaining,
+    openOrders: access.accessLevel === 'finish_only' ? await countOpenOrders(cafeId) : null,
     status: access.status,
     statusCode: access.statusCode,
     isTrial: access.isTrial,
@@ -737,7 +752,7 @@ export async function cancelMySubscription({ cafe, user, body = {} }) {
   if (access.isTrial) {
     throw createSubscriptionError('A free trial ends by itself. There is nothing to cancel.', 409);
   }
-  if (!access.hasAccess || current.status === 'Cancelled') {
+  if (!access.inPeriod || current.status === 'Cancelled') {
     throw createSubscriptionError('There is no active subscription to cancel.', 409);
   }
   const now = new Date();
@@ -828,14 +843,58 @@ export async function expireIfDue(sub, now = new Date()) {
     previousStatus: sub.status,
     newStatus: updated.status,
   });
+  const { level, graceEndsAt } = readAccessLevel(updated, now);
+  if (level === 'grace') {
+    await recordSubscriptionEvent({
+      event: `Grace period of "${cafe.name}" started and runs until ${graceEndsAt.toISOString()}`,
+      action: 'subscription.grace_started',
+      cafe,
+      subscriptionId: updated.id,
+      previousStatus: sub.status,
+      newStatus: 'Grace period',
+    });
+  }
+  const endedWhat = wasTrial ? 'free trial' : 'subscription';
   await notifyCafe({
     sub: updated,
     type: wasTrial ? 'trial_expired' : 'subscription_expired',
     severity: 'danger',
-    message: `Your ${wasTrial ? 'free trial' : 'subscription'} has expired. Subscribe to continue using CafeFlow.`,
+    message:
+      level === 'grace'
+        ? `Your ${endedWhat} has ended. Everything keeps working until ${formatDate(graceEndsAt)}. Subscribe before then to keep taking new orders.`
+        : `Your ${endedWhat} has expired. Subscribe to continue using CafeFlow.`,
     dedupeKey: `sub:${updated.id}:expired:${updated.renewalDate.toISOString()}`,
   });
   await emitSubscriptionChanged({ subscription: updated });
+  return true;
+}
+
+/** Records once that the grace days are over, and moves staff screens to finishing up. */
+export async function endGrace(sub, now = new Date()) {
+  const { level } = readAccessLevel(sub, now);
+  if (level !== 'finish_only') return false;
+  const first = await notifyCafe({
+    sub,
+    type: 'grace_ended',
+    severity: 'danger',
+    message:
+      'New orders have stopped because your CafeFlow plan ended. You can still finish and bill the orders you already have. Subscribe to take new orders again.',
+    dedupeKey: `sub:${sub.id}:grace-ended:${new Date(sub.renewalDate).toISOString()}`,
+  });
+  if (!first) return false;
+  const cafe = await prisma.cafe.findUnique({
+    where: { id: sub.cafeId },
+    select: { id: true, name: true },
+  });
+  await recordSubscriptionEvent({
+    event: `Grace period of "${cafe.name}" ended`,
+    action: 'subscription.grace_ended',
+    cafe,
+    subscriptionId: sub.id,
+    previousStatus: 'Grace period',
+    newStatus: sub.status,
+  });
+  await emitSubscriptionChanged({ subscription: sub });
   return true;
 }
 

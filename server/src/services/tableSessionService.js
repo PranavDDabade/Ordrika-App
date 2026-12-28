@@ -1074,6 +1074,7 @@ function formatStaffOrderItem(o) {
     paymentMethod: o.paymentMethod,
     paymentStatus: o.paymentStatus,
     upiStatus: o.upi?.status || 'none',
+    invoiceNumber: o.invoiceNumber || '',
     subtotalPaise: o.subtotalPaise || 0,
     discountPaise: (o.discountPaise || 0) + (o.loyaltyDiscountPaise || 0),
     taxPaise: o.taxPaise || 0,
@@ -1474,7 +1475,7 @@ async function freeTableIfIdle({ cafeId, table }) {
       OR: [
         {
           status: { notIn: TERMINAL_ORDER_STATUSES },
-          OR: [{ paymentMethod: 'pay_at_counter' }, { paymentStatus: 'Paid' }],
+          OR: [{ paymentMethod: 'pay_at_counter' }, { paymentStatus: { in: SETTLED_PAYMENT_STATUSES } }],
         },
         {
           paymentMethod: 'pay_at_counter',

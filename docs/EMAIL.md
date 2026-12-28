@@ -1,6 +1,6 @@
-# Emails: password reset, staff invitations, welcome
+# Emails: password reset, staff invitations, welcome, subscription
 
-CafeFlow sends four emails through [Resend](https://resend.com):
+CafeFlow sends these emails through [Resend](https://resend.com):
 
 | Email | When | Contains |
 |---|---|---|
@@ -8,6 +8,7 @@ CafeFlow sends four emails through [Resend](https://resend.com):
 | **Your password was changed** | Right after a reset | The time of the change, and a link to reset again if it wasn't them |
 | **You're invited to join …** | An owner or manager invites staff, or uses **Resend invite** | The `/accept-invite` link (valid 48 hours) |
 | **Welcome to CafeFlow** | A new cafe signs up | The first three setup steps and the dashboard link |
+| **Subscription notices** | The trial or subscription is ending or has ended, new orders stop, a payment arrived, or the plan was cancelled | The same words the owner sees in CafeFlow, and a link to the subscription page. One email per notice. |
 
 Email is optional. Without a Resend key:
 - Development builds print each email, links included, to the server console, so you can try "Forgot password" locally.
@@ -43,7 +44,7 @@ A failed email never blocks signing up, inviting or resetting.
 4. Your other devices are signed out. A "Your password was changed" email arrives.
 5. Open the same link again: it says the link doesn't work any more.
 
-Every email appears in Resend → **Emails**, tagged `password_reset`, `password_changed`, `staff_invite` or `welcome`. If one didn't arrive, look there first: it shows "delivered", "bounced" or the reason it was refused.
+Every email appears in Resend → **Emails**, tagged `password_reset`, `password_changed`, `staff_invite`, `welcome` or `subscription`. If one didn't arrive, look there first: it shows "delivered", "bounced" or the reason it was refused.
 
 ## How it works and why it's safe
 
@@ -62,23 +63,22 @@ Every email appears in Resend → **Emails**, tagged `password_reset`, `password
   - per network address: 30 every 15 minutes
   - per account: at most one email a minute
   - reset attempts: 30 every 15 minutes
-- **Passwords:** 8–128 characters, not only spaces, stored with bcrypt as before.
-- **Sending:** emails go through Resend's REST API (no extra npm package), with a 10-second timeout and an `Idempotency-Key` for the welcome email. Each email has a plain-text version, and every user-supplied name is HTML-escaped.
+- **Passwords:** 10–128 characters, not a password everyone tries first, stored with bcrypt as before.
+- **Sending:** emails go through Resend's REST API (no extra npm package), with a 10-second timeout. If Resend is busy or unreachable, the server tries twice more with the same `Idempotency-Key`, so an email is never sent twice. A refusal (wrong key, unverified domain) is not repeated; the server log shows the reason. Each email has a plain-text version, and every user-supplied name is HTML-escaped.
 
 ## Code
 
 | Where | What |
 |---|---|
 | `server/src/services/emailService.js` | Sends through Resend; development console fallback; `setEmailTransport` for tests |
-| `server/src/services/emailTemplates.js` | The four emails (HTML and text) |
+| `server/src/services/emailTemplates.js` | All emails (HTML and text) |
 | `server/src/services/passwordResetService.js` | Requesting, verifying and using reset links |
 | `server/src/services/inviteEmailService.js` | Invitation emails (cafe staff and platform support) |
 | `POST /api/admin/staff/:userId/invitation/resend` | New invite link for staff who haven't joined; the old link stops working |
 | `client/src/features/auth/pages/ForgotPasswordPage.jsx`, `ResetPasswordPage.jsx` | The two new pages; "Forgot password?" is on the sign-in page |
-| `server/tests/email.test.js` | `npm run test:email`: 10 tests, including a fake Resend server checking the exact request |
+| `server/tests/email.test.js` | `npm run test:email`: 11 tests, including a fake Resend server checking the exact request |
 
 ## Not included yet
 
 - Changing your password while signed in (a "Change password" form in the profile). Today, staff use "Forgot password?", and owners can suspend or restore staff.
 - Emailing guests (receipts and order updates still go by WhatsApp/SMS).
-- Subscription emails (trial ending, payment receipts).

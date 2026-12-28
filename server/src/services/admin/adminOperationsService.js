@@ -18,6 +18,8 @@ import {
   resolveCompletionPayment,
 } from '../counterPaymentService.js';
 import { refundCancelledOrder } from '../refundService.js';
+import { createOrderRefund } from '../orderRefundService.js';
+import { getOrderDocuments, sellerFields } from '../taxInvoiceService.js';
 import { afterOrderStatusChange } from '../orderSideEffectsService.js';
 import {
   emitOrderStatusUpdated,
@@ -55,43 +57,45 @@ export async function computeEligibleRevenueForMatch(cafeUuid, extraWhere = {}) 
       totalPaise: true,
       orderType: true,
       paymentMethod: true,
+      latestPaymentId: true,
       createdAt: true,
       items: true,
+      refunds: { where: { status: 'processed' }, select: { amountPaise: true } },
     },
   });
 
-  if (orders.length === 0) {
-    return { revenuePaise: 0, orderCount: 0, orders: [], refundByOrderId: new Map() };
-  }
-
-  const rzpOrderIds = orders.filter((o) => o.paymentMethod === 'razorpay').map((o) => o.id);
+  // Refunds from before order_refunds existed are only on the payment that paid the order
   const refundByOrderId = new Map();
-
-  if (rzpOrderIds.length > 0) {
+  const older = [];
+  for (const order of orders) {
+    const refunded = order.refunds.reduce((total, r) => total + r.amountPaise, 0);
+    if (refunded > 0) refundByOrderId.set(String(order.id), refunded);
+    else if (order.paymentMethod === 'razorpay' && order.latestPaymentId) older.push(order.latestPaymentId);
+  }
+  if (older.length > 0) {
     const payments = await prisma.payment.findMany({
-      where: {
-        cafeId: cafeUuid,
-        orderId: { in: rzpOrderIds },
-        status: { in: ['captured', 'partially_refunded', 'refunded'] },
-      },
-      select: { orderId: true, status: true, amountPaise: true, refundedAmountPaise: true },
+      where: { cafeId: cafeUuid, id: { in: older }, refundedAmountPaise: { gt: 0 } },
+      select: { orderId: true, refundedAmountPaise: true },
     });
-
-    for (const p of payments) {
-      const key = String(p.orderId);
-      if (!refundByOrderId.has(key)) {
-        refundByOrderId.set(key, p.refundedAmountPaise || 0);
-      }
-    }
+    for (const p of payments) refundByOrderId.set(String(p.orderId), p.refundedAmountPaise);
   }
 
-  let revenuePaise = 0;
+  let grossPaise = 0;
+  let refundedPaise = 0;
   for (const ord of orders) {
-    const refunded = refundByOrderId.get(String(ord.id)) || 0;
-    revenuePaise += Math.max(0, ord.totalPaise - refunded);
+    grossPaise += ord.totalPaise;
+    refundedPaise += Math.min(ord.totalPaise, refundByOrderId.get(String(ord.id)) || 0);
   }
 
-  return { revenuePaise, orderCount: orders.length, orders, refundByOrderId };
+  return {
+    grossPaise,
+    refundedPaise,
+    refundedOrderCount: refundByOrderId.size,
+    revenuePaise: grossPaise - refundedPaise,
+    orderCount: orders.length,
+    orders,
+    refundByOrderId,
+  };
 }
 
 export async function getAdminDashboard({ cafeId, now = new Date() }) {
@@ -306,7 +310,10 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
   const [order, cafe] = await Promise.all([
     prisma.order.findUnique({
       where: { cafeId_orderNumber: { cafeId: cafeUuid, orderNumber: parsedNumber } },
-      include: { counterPayments: { orderBy: { createdAt: 'asc' } } },
+      include: {
+        counterPayments: { orderBy: { createdAt: 'asc' } },
+        refunds: { orderBy: { createdAt: 'asc' } },
+      },
     }),
     prisma.cafe.findUnique({
       where: { id: cafeUuid },
@@ -317,6 +324,8 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
   if (!order || !cafe) {
     throw createAdminError('Order not found.', 404);
   }
+
+  const { invoiceNumber, invoice, creditNotes } = await getOrderDocuments(order);
 
   // The cafe's tax rate may have changed since the order. Then the bill works it out from the amounts.
   const taxablePaise = order.subtotalPaise - (order.discountPaise || 0) - (order.loyaltyDiscountPaise || 0);
@@ -330,6 +339,10 @@ export async function getAdminOrderDetails({ cafeId, orderNumber }) {
       cafeAddress: cafe.address || cafe.location || '',
       cafePhone: cafe.phone || '',
       cafeGstin: cafe.gstin || '',
+      ...sellerFields(invoice),
+      invoiceNumber,
+      invoicedAt: invoice?.issuedAt || null,
+      creditNotes,
       taxRateBps: isSameTaxRate ? cafe.taxRateBps || 0 : 0,
     },
   };
@@ -478,12 +491,13 @@ export async function updateAdminOrderStatus({
       })) || updatedOrder;
   }
 
-  const counterPayments = await prisma.counterPayment.findMany({
-    where: { orderId: updatedOrder.id },
-    orderBy: { createdAt: 'asc' },
-  });
+  const records = { where: { orderId: updatedOrder.id }, orderBy: { createdAt: 'asc' } };
+  const [counterPayments, refunds] = await Promise.all([
+    prisma.counterPayment.findMany(records),
+    prisma.orderRefund.findMany(records),
+  ]);
   return {
-    order: formatAdminOrder({ ...updatedOrder, counterPayments }),
+    order: formatAdminOrder({ ...updatedOrder, counterPayments, refunds }),
     previousStatus: existing.status,
     newStatus: nextStatus,
   };
@@ -537,6 +551,14 @@ export async function retryAdminOrderRefund({
   });
 
   return { order: formatAdminOrder(refunded) };
+}
+
+/** Refunds or corrects an order that was already served or completed. Owners only. */
+export async function refundAdminOrder({ cafeId, orderNumber, ...args }) {
+  const cafeUuid = toObjectId(cafeId, 'cafeId');
+  const number = parseOrderNumber(orderNumber);
+  await createOrderRefund({ ...args, cafeId: cafeUuid, orderNumber: number });
+  return getAdminOrderDetails({ cafeId: cafeUuid, orderNumber: number });
 }
 
 /** Records that the cafe gave a guest their money back for a cancelled order it had been paid for. */

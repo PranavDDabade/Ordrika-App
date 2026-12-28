@@ -70,7 +70,8 @@ export function disconnectStaffSockets({ sessionId, userId, cafeId }) {
 function isKitchenVisiblePayment(order) {
   return (
     order.paymentMethod === 'pay_at_counter' ||
-    (order.paymentMethod === 'razorpay' && order.paymentStatus === 'Paid')
+    (order.paymentMethod === 'razorpay' &&
+      ['Paid', 'Partially refunded', 'Refunded'].includes(order.paymentStatus))
   );
 }
 
@@ -435,18 +436,23 @@ export function emitPlatformSubscriptionUpdated({ subscription }) {
  */
 export async function emitSubscriptionChanged({ subscription }) {
   const cafeId = String(subscription.cafe?.id || subscription.cafeId?.id || subscription.cafeId?._id || subscription.cafeId);
-  const { hasAccess, statusCode } = evaluateSubscription(subscription);
+  const { hasAccess, accessLevel, statusCode } = evaluateSubscription(subscription);
   try {
     const staff = ioInstance ? await ioInstance.in(getSubscriptionRoom(cafeId)).fetchSockets() : [];
     for (const socket of staff) {
       const rooms = getAuthorizedStaffRooms(socket.data.principal);
-      if (hasAccess) socket.join(rooms);
+      if (accessLevel !== 'none') socket.join(rooms);
       else rooms.forEach((room) => socket.leave(room));
     }
   } catch (err) {
     console.error('[socket] Could not update staff rooms:', err.message);
   }
-  safeEmitToRoom(getSubscriptionRoom(cafeId), 'subscription:updated', { cafeId, hasAccess, statusCode });
+  safeEmitToRoom(getSubscriptionRoom(cafeId), 'subscription:updated', {
+    cafeId,
+    hasAccess,
+    accessLevel,
+    statusCode,
+  });
   emitPlatformSubscriptionUpdated({ subscription });
 }
 

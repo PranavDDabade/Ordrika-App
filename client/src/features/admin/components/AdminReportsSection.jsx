@@ -6,6 +6,7 @@ import MetricCard from './MetricCard';
 import CustomerFeedbackCard from './CustomerFeedbackCard';
 import {
   downloadAdminOverviewCsv,
+  downloadTaxInvoicesCsv,
   downloadAdminOverviewExcel,
   getAdminOrdersReport,
   getAdminPopularItemsReport,
@@ -114,6 +115,15 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
     }
   };
 
+  const handleExportInvoices = async () => {
+    setExportError('');
+    try {
+      await downloadTaxInvoicesCsv({ token, startDate, endDate });
+    } catch (err) {
+      setExportError(err?.message || 'Unable to export tax invoices.');
+    }
+  };
+
   const handleExportCsv = async () => {
     setExportError('');
     try {
@@ -212,6 +222,14 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
           >
             Export CSV
           </button>
+          <button
+            type="button"
+            disabled={isLoading}
+            onClick={handleExportInvoices}
+            className="px-3 py-1 rounded-sm border border-border bg-surface text-text font-sans text-[12px] hover:bg-background disabled:opacity-60 transition-colors"
+          >
+            Export tax invoices
+          </button>
         </div>
       </div>
 
@@ -241,7 +259,11 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
         <MetricCard
           label="Net sales"
           value={isLoading ? '...' : formatPaise(summary.netSalesPaise)}
-          trend="Eligible settled orders"
+          trend={
+            summary.refundedPaise > 0
+              ? `${formatPaise(summary.grossSalesPaise)} sold − ${formatPaise(summary.refundedPaise)} refunded (${summary.refundedOrdersCount})`
+              : 'Paid orders, nothing refunded'
+          }
           index={0}
         />
         <MetricCard
@@ -446,7 +468,14 @@ export default function AdminReportsSection({ realtimeTick = 0 }) {
                   >
                     <span>{row.date}</span>
                     <span>{row.ordersCount}</span>
-                    <span>{formatPaise(row.netSalesPaise)}</span>
+                    <span className="flex flex-col">
+                      {formatPaise(row.netSalesPaise)}
+                      {row.refundedPaise > 0 && (
+                        <span className="text-[12px] leading-[18px] text-danger">
+                          after {formatPaise(row.refundedPaise)} refunded
+                        </span>
+                      )}
+                    </span>
                     <span>{formatPaise(avgPaise)}</span>
                   </div>
                 );

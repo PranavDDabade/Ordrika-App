@@ -21,6 +21,7 @@ import { disconnectStaffSockets, emitCafeSettingsUpdated } from '../../socket/so
 import { getCafeBasics } from '../../utils/cafeBasics.js';
 import { deliverInviteEmail } from '../inviteEmailService.js';
 import { ORDER_TYPES } from '../orderService.js';
+import { updateInvoiceSettings } from '../taxInvoiceService.js';
 import { buildOverviewExcelBuffer, formatOverviewCsv } from './reportExportService.js';
 
 const INVITABLE_STAFF_ROLES = ['manager', 'kitchen', 'waiter'];
@@ -344,8 +345,16 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
     }).format(new Date(ord.createdAt));
     const refunded = revSummary.refundByOrderId?.get(String(ord.id)) || 0;
     const net = Math.max(0, ord.totalPaise - refunded);
-    const cur = dailyMap.get(dayKey) || { date: dayKey, ordersCount: 0, netSalesPaise: 0 };
+    const cur = dailyMap.get(dayKey) || {
+      date: dayKey,
+      ordersCount: 0,
+      grossSalesPaise: 0,
+      refundedPaise: 0,
+      netSalesPaise: 0,
+    };
     cur.ordersCount += 1;
+    cur.grossSalesPaise += ord.totalPaise;
+    cur.refundedPaise += ord.totalPaise - net;
     cur.netSalesPaise += net;
     dailyMap.set(dayKey, cur);
   }
@@ -391,6 +400,9 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
     startDate: start.toISOString(),
     endDate: end.toISOString(),
     summary: {
+      grossSalesPaise: revSummary.grossPaise,
+      refundedPaise: revSummary.refundedPaise,
+      refundedOrdersCount: revSummary.refundedOrderCount,
       netSalesPaise,
       ordersCount,
       averageOrderValuePaise,
@@ -602,6 +614,7 @@ function formatCafeSettings(cafe) {
       qrUrl: cafe.upi?.qrAssetId ? `/api/assets/${String(cafe.upi.qrAssetId)}` : '',
     },
     taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
+    invoiceMode: cafe.invoiceMode || 'off',
     branding: formatBranding(cafe),
     loyalty: getLoyaltyConfig(cafe),
     notifications: {
@@ -759,6 +772,9 @@ export async function updateAdminProfileSettings({ cafeId, user, body = {} }) {
         'Enter a valid 15-character GSTIN (e.g. 27AABCU9603R1ZM) or leave blank.',
         400
       );
+    }
+    if (!cleanGstin && cafe.invoiceMode !== 'off') {
+      throw createAdminError('Turn off tax invoices before you remove the GSTIN.', 409);
     }
     data.gstin = cleanGstin;
   }
@@ -925,6 +941,12 @@ export async function updateAdminPreferences({ cafeId, user, body = {} }) {
   });
 
   return { settings: formatCafeSettings(updated) };
+}
+
+export async function updateAdminInvoiceSettings({ cafeId, user, body = {} }) {
+  await updateInvoiceSettings({ cafeId, user, body });
+  const cafe = await prisma.cafe.findUnique({ where: { id: toObjectId(cafeId, 'cafeId') } });
+  return { settings: formatCafeSettings(cafe) };
 }
 
 export async function updateAdminTaxSettings({ cafeId, user, body = {} }) {

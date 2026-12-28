@@ -22,6 +22,7 @@ import AdminStaffSection from '../components/AdminStaffSection';
 import AdminReportsSection from '../components/AdminReportsSection';
 import AdminSettingsSection from '../components/AdminSettingsSection';
 import AdminOffersSection from '../components/AdminOffersSection';
+import PolicyUpdateNotice from '../../legal/components/PolicyUpdateNotice';
 import SubscriptionBanner from '../../subscription/components/SubscriptionBanner';
 import SubscriptionSection from '../../subscription/components/SubscriptionSection';
 import CommandPaletteModal from '../components/CommandPaletteModal';
@@ -204,6 +205,7 @@ export default function AdminDashboardPage({ section = 'overview' }) {
         />
 
         <main className="flex-1 p-4 sm:p-6 lg:p-[32px] flex flex-col gap-6">
+          <PolicyUpdateNotice />
           {section !== 'subscription' && <SubscriptionBanner />}
           {isOverview ? (
             <>

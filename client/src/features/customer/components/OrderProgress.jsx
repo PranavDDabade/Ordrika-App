@@ -35,7 +35,7 @@ export default function OrderProgress({ order }) {
   const ts = order?.timestampsByStatus || {};
 
   return (
-    <div className="w-full" aria-label="Order progress">
+    <div className="w-full" aria-label={t('aria.orderStatus')}>
       <div className="relative mx-4 h-1 rounded-full bg-border">
         <motion.div
           className="absolute inset-y-0 left-0 rounded-full bg-primary"

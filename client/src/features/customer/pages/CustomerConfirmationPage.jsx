@@ -205,7 +205,7 @@ export default function CustomerConfirmationPage() {
         <div className="flex items-center justify-between">
           <h2 className="font-display font-semibold text-[17px] text-text">{t('confirm.summary')}</h2>
           <span className="font-sans text-[12px] text-muted">
-            {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {order.paymentStatus}
+            {order.upi?.chosen ? 'UPI' : order.paymentMethod === 'pay_at_counter' ? t('bill.payCounter') : t('bill.online')} · {t(`pay.status.${order.paymentStatus}`)}
           </span>
         </div>
         <ul className="flex flex-col gap-2.5">

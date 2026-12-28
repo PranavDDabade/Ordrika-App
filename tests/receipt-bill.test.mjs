@@ -7,6 +7,7 @@ import {
   canPrintOrderBill,
   combineBillItems,
   computeGstSplit,
+  documentKind,
 } from '../client/src/utils/receipt.js';
 
 test('computeGstSplit divides GST evenly into CGST and SGST without losing a paisa', () => {
@@ -49,8 +50,11 @@ test('buildReceiptHtml matches GST bill layout with GSTIN, address, 4-col table,
   assert.ok(html.includes('The Garden Restaurant'));
   assert.ok(html.includes('Urban Estate, Phase II, Jalandhar-144001'));
   assert.ok(html.includes('GSTIN: 03AABCU9603R1ZM'));
-  assert.ok(html.includes('TAX INVOICE'));
-  assert.ok(html.includes('Invoice No: 4284'));
+  // A GSTIN alone does not make it a tax invoice
+  assert.ok(html.includes('PAYMENT RECEIPT'));
+  assert.ok(!html.includes('TAX INVOICE'));
+  assert.ok(html.includes('Order No: 4284'));
+  assert.ok(!html.includes('Invoice No'));
   assert.ok(html.includes('Table: #18'));
   assert.ok(html.includes('Name: Dinank'));
   assert.ok(html.includes('CHEESE OMELETTE'));
@@ -117,6 +121,30 @@ test('A takeaway or counter bill shows the order type and how it was paid', () =
   assert.equal(canPrintOrderBill({ ...order, status: 'rejected' }), false);
   assert.equal(canPrintOrderBill({ ...order, paymentStatus: 'Not collected' }), false);
   assert.equal(canPrintOrderBill({ ...order, orderType: 'dine_in' }), false);
+  assert.equal(canPrintOrderBill({ ...order, orderType: 'dine_in', invoiceNumber: 'INV/26-27/00001' }), true);
+});
+
+test('Every document is called what it is', () => {
+  const order = { orderNumber: 5, status: 'completed', paymentStatus: 'Paid', cafeGstin: '27AABCU9603R1ZM', items: [] };
+  assert.equal(documentKind(order), 'receipt');
+  assert.equal(documentKind({ ...order, paymentStatus: 'Pending' }), 'bill');
+  assert.equal(documentKind({ ...order, status: 'cancelled', paymentStatus: 'Pending' }), 'cancelled');
+  assert.ok(buildReceiptHtml({ ...order, paymentStatus: 'Pending' }).includes('BILL (NOT PAID YET)'));
+
+  const invoice = buildReceiptHtml({ ...order, invoiceNumber: 'INV/26-27/00012', invoicedAt: '2026-12-25T10:00:00.000Z', createdAt: '2026-12-20T10:00:00.000Z' });
+  assert.ok(invoice.includes('TAX INVOICE'));
+  assert.ok(invoice.includes('Invoice No: INV/26-27/00012'));
+  assert.ok(invoice.includes('Order No: 5'));
+  assert.ok(invoice.includes('Date: 25 Dec 2026'), 'the day it was issued');
+
+  // A combined bill refers to the invoices of its orders and is never one itself
+  const combined = buildGroupBillHtml({
+    tableNumber: '05', paymentStatus: 'paid', paidWith: ['cash'], cafeGstin: '27AABCU9603R1ZM',
+    orders: [{ orderNumber: 7, invoiceNumber: 'INV/26-27/00001', items: [] }, { orderNumber: 9, invoiceNumber: 'INV/26-27/00002', items: [] }],
+  });
+  assert.ok(combined.includes('PAYMENT RECEIPT'));
+  assert.ok(!combined.includes('TAX INVOICE'));
+  assert.ok(combined.includes('Tax invoices: INV/26-27/00001, INV/26-27/00002'));
 });
 
 test('A group bill adds up the same dishes from all its orders', () => {

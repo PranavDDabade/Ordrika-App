@@ -43,6 +43,10 @@ export function pluralDays(days) {
 
 /** Reminder text for the last days of a trial, a paid period or a cancelled subscription. */
 export function endingMessage(access) {
+  if (access?.accessLevel === 'grace') {
+    const left = access.graceDaysRemaining <= 1 ? 'less than 1 day' : pluralDays(access.graceDaysRemaining);
+    return `${access.planName === 'Free trial' ? 'Your free trial' : 'Your subscription'} has ended. Everything keeps working for ${left}.`;
+  }
   if (!access?.hasAccess) return '';
   const days = access.daysRemaining;
   const when = days <= 1 ? 'within 1 day' : `in ${pluralDays(days)}`;

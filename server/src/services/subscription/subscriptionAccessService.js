@@ -8,6 +8,7 @@ import {
   listFullAccessEntitlements,
 } from '../../utils/planFeatures.js';
 import { createSubscriptionError, DAY_MS } from './subscriptionHelpers.js';
+import { readAccessLevel } from './subscriptionAccessPolicy.js';
 
 const STATUS_CODES = {
   Trial: 'TRIAL',
@@ -18,6 +19,7 @@ const STATUS_CODES = {
   Cancelled: 'CANCELLED',
   Expired: 'EXPIRED',
   Suspended: 'SUSPENDED',
+  'Grace period': 'GRACE_PERIOD',
 };
 const TIMED_STATUSES = ['Trial', 'Active', 'Past due'];
 
@@ -25,24 +27,34 @@ export function evaluateSubscription(sub, now = new Date()) {
   const renewalDate = new Date(sub.renewalDate);
   const remainingMs = renewalDate.getTime() - now.getTime();
   const inPeriod = remainingMs > 0;
-  const status = TIMED_STATUSES.includes(sub.status) && !inPeriod ? 'Expired' : sub.status;
-  const hasAccess =
-    inPeriod && !sub.terminatedAt && (TIMED_STATUSES.includes(sub.status) || sub.status === 'Cancelled');
+  const { level, graceEndsAt } = readAccessLevel(sub, now);
+  const status =
+    level === 'grace'
+      ? 'Grace period'
+      : TIMED_STATUSES.includes(sub.status) && !inPeriod
+        ? 'Expired'
+        : sub.status;
 
   return {
-    hasAccess,
+    // Everything works, including new orders
+    hasAccess: level === 'full' || level === 'grace',
+    // The trial or paid period itself is still running
+    inPeriod: level === 'full',
+    accessLevel: level,
+    graceEndsAt,
     status,
     statusCode: STATUS_CODES[status],
     isTrial: status === 'Trial',
     endsAt: renewalDate,
-    daysRemaining: hasAccess ? Math.ceil(remainingMs / DAY_MS) : 0,
+    daysRemaining: level === 'full' ? Math.ceil(remainingMs / DAY_MS) : 0,
+    graceDaysRemaining: graceEndsAt ? Math.ceil((graceEndsAt.getTime() - now.getTime()) / DAY_MS) : 0,
   };
 }
 
 export async function syncCafeStatus({ sub, session = null, now = new Date() }) {
   const client = session || prisma;
   const access = evaluateSubscription(sub, now);
-  const status = !access.hasAccess ? 'Past due' : access.isTrial ? 'Trial' : 'Active';
+  const status = !access.inPeriod ? 'Past due' : access.isTrial ? 'Trial' : 'Active';
   await client.cafe.updateMany({
     where: { id: String(sub.cafeId), status: { not: 'Suspended' } },
     data: { status, subscriptionId: String(sub.id || sub._id) },
@@ -165,16 +177,18 @@ export async function getCafeAccess(cafeId, now = new Date(), prefetched = null)
     }
   }
   const state = evaluateSubscription(sub, now);
-  const entitlements = state.isTrial ? listFullAccessEntitlements() : listEntitlements(plan);
+  // A trial has every feature, and keeps them while its last orders are finished
+  const onTrial = state.isTrial || (sub.source === 'trial' && !plan);
+  const entitlements = onTrial ? listFullAccessEntitlements() : listEntitlements(plan);
   return {
     ...state,
     subscription: sub,
     plan,
-    planName: state.isTrial ? 'Free trial' : plan?.name || sub.planSnapshot?.name || '',
+    planName: state.isTrial || (state.graceEndsAt && onTrial) ? 'Free trial' : plan?.name || sub.planSnapshot?.name || '',
     entitlements,
     limits: {
-      maxTables: state.isTrial ? null : plan?.limits?.maxTables ?? null,
-      maxStaff: state.isTrial ? null : plan?.limits?.maxStaff ?? null,
+      maxTables: onTrial ? null : plan?.limits?.maxTables ?? null,
+      maxStaff: onTrial ? null : plan?.limits?.maxStaff ?? null,
     },
   };
 }
@@ -191,7 +205,9 @@ export function subscriptionBlockedError(access) {
   };
   return createSubscriptionError(
     messages[access.statusCode] ||
-      'Your subscription has expired. Subscribe to continue using CafeFlow.',
+      (access.accessLevel === 'finish_only'
+        ? 'Your subscription has expired. You can finish and bill the orders you already have. Subscribe to do anything new.'
+        : 'Your subscription has expired. Subscribe to continue using CafeFlow.'),
     402,
     'SUBSCRIPTION_REQUIRED',
     { status: access.statusCode, endedAt: access.endsAt }

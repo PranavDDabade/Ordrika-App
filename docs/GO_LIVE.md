@@ -27,6 +27,8 @@ The live site follows the `production` branch, not `main`. A push goes live only
 | `RESEND_API_KEY`, `EMAIL_FROM` | For password resets and staff invitations ([EMAIL.md](EMAIL.md)) |
 | `TWILIO_*` | Optional: WhatsApp and SMS |
 
+Already set in `render.yaml`: `JWT_SECRET` (Render makes it up), `SUBSCRIPTION_GRACE_DAYS`, `GUEST_ONLINE_PAYMENTS`, `RAZORPAY_CURRENCY`. Every setting is explained in [`server/.env.example`](../server/.env.example). Testing and the live site need **different** databases, `TOKEN_ENCRYPTION_KEY`s and Razorpay keys.
+
 ```powershell
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
@@ -41,14 +43,16 @@ If Render gives the app a different address than you entered, correct `CORS_ORIG
    $env:DATABASE_URL = Read-Host "External database address"
    ```
    ```powershell
-   npm --prefix server run create-super-admin -- you@example.com "Your Name"
+   npm --prefix server run create-super-admin -- you@example.com "Your Name" --live
    ```
    ```powershell
    Remove-Item Env:DATABASE_URL
    ```
    Don't skip the last one: other commands in that window would use the live database. Afterwards remove your address from `cafeflow-pg` again.
 
-   **Paid plan:** open `cafeflow-api` → **Shell** and run `npm run create-super-admin -- you@example.com "Your Name"`.
+   **Paid plan:** open `cafeflow-api` → **Shell** and run `npm run create-super-admin -- you@example.com "Your Name" --live`.
+
+   `--live` confirms that you mean the live database. The command refuses to make a second administrator unless you add `--add-another`; `--reset-password` sets a new password for the existing one.
 2. Sign the cafe up in the app. Check the time zone (**Asia/Kolkata**): days, reports and opening hours follow it.
 3. A trial lasts 7 days. For a longer pilot, extend it in **Platform → Subscriptions** first.
 
@@ -56,6 +60,9 @@ Never run `npm run seed` for the live site. It adds demo staff with a public pas
 
 ## 4. Check before the first guest
 - [ ] `https://<server>/api/health` shows `"dbState":"connected"`.
+- [ ] The four policies under `/legal` are reviewed and final ([LEGAL_AND_TAX.md](LEGAL_AND_TAX.md)).
+- [ ] Your accountant approved the tax invoices, or they are off ([LEGAL_AND_TAX.md](LEGAL_AND_TAX.md#gst-invoices)).
+- [ ] With Razorpay's **test** keys: a plan is bought, a payment is declined, and the webhook shows as delivered in Razorpay.
 - [ ] Scan a QR code on mobile data, order, and see it in the kitchen within seconds, without refreshing.
 - [ ] The ticket prints; the waiter serves; both groups at one table get their own bill and pay.
 - [ ] A takeaway order is paid and handed over; the day's report matches.
@@ -87,7 +94,7 @@ Do this before the first real guest, and within 30 days: after that the free dat
 ## Outage alert
 Only on the paid plan. On the free plan these checks would keep the server awake and use up the free hours (750 a month for **all** your free services together); Render then suspends all of them, the old site too.
 
-Let a free monitoring service open `https://<server>/api/health` every few minutes and alert the owner's phone. It answers with an error when the server or the database is down. In Render, turn on notifications for failed deploys.
+Let a free monitoring service open `https://<server>/api/health` every few minutes and alert the owner's phone. It answers with an error when the server or the database is down. `https://<server>/api/health/live` only says whether the server itself runs: if that one works and the first one doesn't, look at the database. In Render, turn on notifications for failed deploys, and look once a week at memory, database storage and the server log (`[email] failed`, `[subscriptions] Background job failed`, `[payments]`).
 
 ## Daily backup
 Render can bring back the last few days ([how long](https://render.com/docs/postgresql-backups)). Keep your own copies as well:
@@ -97,13 +104,26 @@ Render can bring back the last few days ([how long](https://render.com/docs/post
 3. Create `server/.env.backup` with the database's **external** address. Git ignores this file:
    ```text
    BACKUP_DATABASE_URL=postgresql://...
+   BACKUP_PASSPHRASE=at least 16 characters, only you know them
+   BACKUP_KEEP_DAYS=30
    ```
 4. After closing time run:
    ```powershell
    npm --prefix server run backup
    ```
 
-The command only reads the live database. It restores each copy into a temporary database and reports success only if that works. Copies are saved in `CafeFlow-backups` in your user folder; set `BACKUP_DIR` for another place. **They contain guests' names and phone numbers:** keep them on an encrypted disk and delete old ones, for example after 30 days. A guest deleted in the app is still in older copies.
+The command only reads the live database. It restores each copy into a temporary database and reports success only if that works. With `BACKUP_PASSPHRASE` the copy is encrypted (AES-256) and opened once more as a check. **Keep the passphrase in your password manager: without it nobody can open the copies.** Copies are saved in `CafeFlow-backups` in your user folder; set `BACKUP_DIR` for another place. **They contain guests' names and phone numbers:** never store them without a passphrase, and keep a second copy somewhere else, such as an external drive. `BACKUP_KEEP_DAYS` deletes this command's older copies, but never the newest seven. A guest deleted in the app is still in older copies.
+
+To run it every night, open Windows **Task Scheduler** → **Create Basic Task** → daily after closing time → **Start a program**: `npm.cmd`, arguments `--prefix server run backup`, and as "Start in" the project folder. Docker Desktop must be running.
+
+**Once a month, rehearse a restore.** Make a new, empty database (never the live one), put its address in `server/.env.backup` as `RESTORE_DATABASE_URL`, run the restore command below, and compare the number of orders and the total with yesterday's report. To test only the file: `npm --prefix server run backup -- --check "C:\path\to\copy.dump.enc"`.
+
+## Updating the live site
+1. Try the new version on a test site with its own database, and make a backup of the live one.
+2. Push to `production` when the cafe is closed. The database is updated first, then the new server starts; if the update fails, the old version keeps running.
+3. Check `/api/health`, place a test order and cancel it.
+
+**Newest database update:** `20270101000000_refunds_invoices_agreements` only adds tables and columns, so the version before it still works with the updated database. That version doesn't know the new refunds and invoices, though: after going back, don't record refunds until the newer version runs again. Don't delete the new tables; they hold money and tax records.
 
 ## When something goes wrong
 **A new version has a problem.** In Render open `cafeflow-api` → **Deploys**, choose the last good one and **Rollback**; do the same for `cafeflow-app`. Database updates are not undone, so ask before going back past one. New versions then wait until you turn automatic deploys on again.

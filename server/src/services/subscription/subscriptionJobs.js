@@ -1,7 +1,8 @@
 import { prisma } from '../../config/db.js';
 import { ensureDefaultPlans } from './defaultPlans.js';
 import { evaluateSubscription, getOrCreateSubscription } from './subscriptionAccessService.js';
-import { expireIfDue, reconcileOpenPayments } from './subscriptionBillingService.js';
+import { endGrace, expireIfDue, reconcileOpenPayments } from './subscriptionBillingService.js';
+import { graceDays } from './subscriptionAccessPolicy.js';
 import { notifyCafe } from './subscriptionNotificationService.js';
 import { DAY_MS } from './subscriptionHelpers.js';
 
@@ -30,6 +31,22 @@ async function expireEnded(now) {
     take: 500,
   });
   for (const sub of ended) await expireIfDue(sub, now);
+}
+
+/** Tells the cafe once when its grace days are over and new orders stop. */
+async function endGracePeriods(now) {
+  const cutoff = now.getTime() - graceDays() * DAY_MS;
+  const over = await prisma.subscription.findMany({
+    where: {
+      status: { in: ['Expired', 'Pending', 'Payment failed'] },
+      terminatedAt: null,
+      expiredAt: { not: null },
+      // Jobs run every few minutes; a week covers a server that was off for a while
+      renewalDate: { lte: new Date(cutoff), gt: new Date(cutoff - 7 * DAY_MS) },
+    },
+    take: 500,
+  });
+  for (const sub of over) await endGrace(sub, now);
 }
 
 async function sendReminders(now) {
@@ -61,6 +78,7 @@ async function sendReminders(now) {
 export async function runSubscriptionJobs({ gatewayOptions = {}, now = new Date() } = {}) {
   await addMissingSubscriptions();
   await expireEnded(now);
+  await endGracePeriods(now);
   await sendReminders(now);
   await reconcileOpenPayments({ gatewayOptions, now });
 }
