@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import UpiChecksPanel from '../../../components/staff/UpiChecksPanel.jsx';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, RefreshCw, Search, X } from 'lucide-react';
@@ -24,6 +24,7 @@ import { DeleteOrderGuest } from './PrivacyPanel';
 import { useAuth } from '../../../context/AuthContext';
 import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
 import { describeOrderBill } from '../../../utils/orderDisplay.js';
+import { groupOrdersByBill } from '../../../utils/orderGroups.js';
 
 const REFUND_LABELS = {
   pending: 'Refund in progress',
@@ -108,6 +109,8 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
   const [billPartyId, setBillPartyId] = useState('');
+  // Groups in the list whose separate orders are shown
+  const [openGroups, setOpenGroups] = useState([]);
 
   // Confirmation + required reason modal for cancel / reject / complete
   const [confirmState, setConfirmState] = useState(null); // { orderNumber, nextStatus, selectedReason, reason }
@@ -473,7 +476,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
           <div className="min-w-[780px]">
             <div className="bg-background p-3 grid grid-cols-6 gap-4">
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Order / time
+                Orders / time
               </span>
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
                 Table / type
@@ -482,7 +485,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 Items
               </span>
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
-                Amount &amp; payment
+                Total bill
               </span>
               <span className="font-sans font-normal text-[12px] leading-[18px] text-muted">
                 Status
@@ -501,74 +504,134 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                 No orders match the current filters.
               </div>
             ) : (
-              orders.map((order) => {
-                const itemCount = (order.items || []).reduce(
-                  (sum, it) => sum + Number(it.quantity || 0),
-                  0
-                );
-                const isBusy = updatingOrderNum === order.orderNumber;
-                return (
-                  <div
-                    key={order.id}
-                    className="p-4 grid grid-cols-6 gap-4 items-center border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors"
-                  >
-                    <span>
-                      #{order.orderNumber} · {formatShortTime(order.createdAt)}
-                    </span>
-                    <span>{describeOrderBill(order)}</span>
-                    <span>
-                      {itemCount} {itemCount === 1 ? 'item' : 'items'}
-                    </span>
-                    <div className="flex flex-col">
-                      <span>{formatPaise(order.totalPaise)}</span>
-                      <span className="text-[11px] leading-[16px] text-muted">
-                        {formatPaymentMethodLabel(order.paymentMethod)} · {order.paymentStatus}
-                        {['pending', 'failed'].includes(order.refundStatus) && (
-                          <span className="text-danger font-semibold">
-                            {' '}
-                            · {refundLabel(order)}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    <span>{formatOrderStatusLabel(order.status)}</span>
-                    <div className="flex flex-wrap items-center gap-3">
-                      {order.status === 'served' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() =>
-                            setConfirmState({
-                              orderNumber: order.orderNumber,
-                              nextStatus: 'completed',
-                              reason: '',
-                            })
-                          }
-                          className="font-sans font-semibold text-[13px] text-primary hover:underline disabled:opacity-50"
-                        >
-                          {isBusy ? 'Saving...' : 'Complete'}
-                        </button>
-                      )}
+              groupOrdersByBill(orders).map((bill) => {
+                const isSingle = bill.orders.length === 1;
+                const isOpen = !isSingle && openGroups.includes(bill.key);
+                const itemCount = bill.items.reduce((sum, it) => sum + Number(it.quantity || 0), 0);
+                const refunds = bill.orders.filter((o) => ['pending', 'failed'].includes(o.refundStatus));
+                const orderActions = (order) => (
+                  <>
+                    {order.status === 'served' && (
                       <button
                         type="button"
-                        disabled={isLoadingDetails}
-                        onClick={() => handleOpenDetails(order.orderNumber)}
-                        className="font-sans font-normal text-[14px] leading-[22px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                        disabled={updatingOrderNum === order.orderNumber}
+                        onClick={() =>
+                          setConfirmState({
+                            orderNumber: order.orderNumber,
+                            nextStatus: 'completed',
+                            reason: '',
+                          })
+                        }
+                        className="font-sans font-semibold text-[13px] text-primary hover:underline disabled:opacity-50"
                       >
-                        View order
+                        {updatingOrderNum === order.orderNumber ? 'Saving...' : 'Complete'}
                       </button>
-                      {order.billingPartyId && (
-                        <button
-                          type="button"
-                          onClick={() => setBillPartyId(order.billingPartyId)}
-                          aria-label={`View group bill for order ${order.orderNumber}`}
-                          className="font-sans font-semibold text-[13px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                        >
-                          View bill
-                        </button>
-                      )}
+                    )}
+                    <button
+                      type="button"
+                      disabled={isLoadingDetails}
+                      onClick={() => handleOpenDetails(order.orderNumber)}
+                      className="font-sans font-normal text-[14px] leading-[22px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                    >
+                      View order
+                    </button>
+                  </>
+                );
+                return (
+                  <Fragment key={bill.key}>
+                    <div className="p-4 grid grid-cols-6 gap-4 items-center border-b border-border last:border-b-0 font-sans font-normal text-[14px] leading-[22px] text-text hover:bg-background/40 transition-colors">
+                      <span>
+                        {bill.orders.map((o) => `#${o.orderNumber}`).join(', ')} · {formatShortTime(bill.orders[0].createdAt)}
+                      </span>
+                      <span>{describeOrderBill(bill.orders[0])}</span>
+                      <span>
+                        {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                      </span>
+                      <div className="flex flex-col">
+                        <span className="font-semibold">{formatPaise(bill.totalPaise)}</span>
+                        <span className="text-[11px] leading-[16px] text-muted">
+                          {bill.usesGroupBill
+                            ? bill.unpaidPaise > 0
+                              ? `${formatPaise(bill.unpaidPaise)} unpaid`
+                              : 'Paid'
+                            : [
+                                ...new Set(
+                                  bill.orders.map(
+                                    (o) => `${formatPaymentMethodLabel(o.paymentMethod)} · ${o.paymentStatus}`
+                                  )
+                                ),
+                              ].join(', ')}
+                          {bill.usesGroupBill && bill.billOrderCount > 1 && ` · ${bill.billOrderCount} orders on this bill`}
+                          {refunds.map((o) => (
+                            <span key={o.id} className="text-danger font-semibold">
+                              {' '}
+                              · {refundLabel(o)}
+                              {!isSingle && ` #${o.orderNumber}`}
+                            </span>
+                          ))}
+                          {bill.usesGroupBill &&
+                            bill.awaitingOnline.map((o) => (
+                              <span key={o.id} className="text-danger">
+                                {' '}
+                                · #{o.orderNumber} ({formatPaise(o.totalPaise)}) waiting for online payment
+                              </span>
+                            ))}
+                        </span>
+                      </div>
+                      <span>
+                        {bill.statuses
+                          .map(([status, n]) => `${bill.statuses.length > 1 ? `${n} ` : ''}${formatOrderStatusLabel(status)}`)
+                          .join(', ')}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-3">
+                        {isSingle && orderActions(bill.orders[0])}
+                        {bill.partyId && (
+                          <button
+                            type="button"
+                            onClick={() => setBillPartyId(bill.partyId)}
+                            aria-label={`View bill for ${bill.place}, ${bill.name}`}
+                            className="font-sans font-semibold text-[13px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                          >
+                            View bill
+                          </button>
+                        )}
+                        {!isSingle && (
+                          <button
+                            type="button"
+                            aria-expanded={isOpen}
+                            aria-label={`${isOpen ? 'Hide' : 'Show'} orders for ${bill.place}, ${bill.name}`}
+                            onClick={() =>
+                              setOpenGroups((keys) =>
+                                isOpen ? keys.filter((key) => key !== bill.key) : [...keys, bill.key]
+                              )
+                            }
+                            className="font-sans text-[13px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                          >
+                            {isOpen ? 'Hide' : 'Show'} {bill.orders.length} orders
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                    {isOpen &&
+                      bill.orders.map((order) => (
+                        <div
+                          key={order.id}
+                          className="px-4 py-2.5 grid grid-cols-6 gap-4 items-center border-b border-border bg-background/60 font-sans text-[13px] leading-[20px] text-text"
+                        >
+                          <span>
+                            #{order.orderNumber} · {formatShortTime(order.createdAt)}
+                          </span>
+                          <span className="col-span-2">
+                            {(order.items || []).map((it) => `${it.quantity}× ${it.name}`).join(', ')}
+                          </span>
+                          <span className="text-[11px] leading-[16px] text-muted">
+                            {formatPaymentMethodLabel(order.paymentMethod)} · {order.paymentStatus}
+                          </span>
+                          <span>{formatOrderStatusLabel(order.status)}</span>
+                          <div className="flex flex-wrap items-center gap-3">{orderActions(order)}</div>
+                        </div>
+                      ))}
+                  </Fragment>
                 );
               })
             )}

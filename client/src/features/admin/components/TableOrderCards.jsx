@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BellRing, CheckCircle2, ChefHat, Clock3, ShoppingBag, UtensilsCrossed } from 'lucide-react';
 import { formatPaise } from '../../../utils/currency.js';
 import { formatOrderStatusLabel } from '../../../services/adminService.js';
 import { ORDER_TYPE_NAMES, describeOrderPlace } from '../../../utils/orderDisplay.js';
+import { groupOrdersByBill } from '../../../utils/orderGroups.js';
 
 // The most urgent status at a table decides how its card is highlighted
 const URGENCY = ['ready', 'new', 'accepted', 'preparing', 'served'];
@@ -43,27 +45,8 @@ function minutesAgo(iso) {
 const tableSort = (a, b) =>
   String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 
-/** Splits one table's orders into the groups that pay together, each with its combined total. */
-function groupOrdersByBill(orders) {
-  const bills = new Map();
-  for (const order of orders) {
-    const partyId = order.groupBill ? order.billingPartyId : null;
-    if (!bills.has(partyId)) bills.set(partyId, []);
-    bills.get(partyId).push(order);
-  }
-  return [...bills.entries()].map(([partyId, list]) => {
-    const { groupBill } = list[0];
-    // The bill also counts the group's orders that are no longer active
-    const totalPaise = groupBill ? groupBill.totalPaise : list.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
-    const unpaidPaise = groupBill
-      ? groupBill.outstandingPaise
-      : list.filter((o) => o.paymentStatus !== 'Paid').reduce((sum, o) => sum + (o.totalPaise || 0), 0);
-    return { partyId, name: list[0].billingPartyLabel || 'Bill', orders: list, totalPaise, unpaidPaise };
-  });
-}
-
 /** Groups open orders into one card per table, and one each for takeaway and counter orders. */
-export function groupOrdersByTable(orders) {
+function groupOrdersByTable(orders) {
   const groups = new Map();
   for (const order of orders) {
     const key = describeOrderPlace(order);
@@ -90,7 +73,7 @@ export function groupOrdersByTable(orders) {
     .sort((a, b) => URGENCY.indexOf(a.top) - URGENCY.indexOf(b.top) || tableSort(a.place, b.place));
 }
 
-function OrderRow({ order, busyOrderNumber, onComplete, onView }) {
+function OrderRow({ order, inGroup, busyOrderNumber, onComplete, onView }) {
   const busy = busyOrderNumber === order.orderNumber;
   const items = (order.items || [])
     .map((it) => `${it.quantity}× ${it.name}`)
@@ -111,9 +94,8 @@ function OrderRow({ order, busyOrderNumber, onComplete, onView }) {
       <p className="font-sans text-[12px] leading-[17px] text-text line-clamp-2">{items}</p>
       <div className="flex items-center justify-between gap-2">
         <span className="font-sans text-[11px] text-muted">
-          {/* Its price is on the group's bill. An unfinished online payment is not on that bill yet */}
-          {(!order.groupBill || (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid')) &&
-            `${formatPaise(order.totalPaise)} · `}
+          {/* A group's prices are on its combined bill */}
+          {!inGroup && `${formatPaise(order.totalPaise)} · `}
           {order.paymentMethod === 'razorpay' ? 'Online' : 'Counter'} · {order.paymentStatus}
         </span>
         <span className="flex items-center gap-3">
@@ -137,6 +119,97 @@ function OrderRow({ order, busyOrderNumber, onComplete, onView }) {
         </span>
       </div>
     </li>
+  );
+}
+
+/** Everything one group ordered and its one total. Its separate orders open on request. */
+function GroupBill({ bill, onViewBill, ...rowProps }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const label = `${bill.place}, ${bill.name}`;
+  const count = bill.orders.length;
+  const linkClass =
+    'py-1 font-sans font-semibold text-[12px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm';
+  return (
+    <section aria-label={label} className="rounded-md border border-border bg-surface p-3 flex flex-col gap-2.5">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h3 className="font-heading font-semibold text-[14px] leading-[20px] text-text">{bill.name}</h3>
+          {bill.billOrderCount > 1 && (
+            <p className="font-sans text-[11px] leading-[16px] text-muted">{bill.billOrderCount} orders on this bill</p>
+          )}
+        </div>
+        <div className="text-right">
+          <p className="font-sans text-[11px] leading-[16px] text-muted">Total bill</p>
+          <p className="font-heading font-bold text-[17px] leading-[22px] text-text tabular">
+            {formatPaise(bill.totalPaise)}
+          </p>
+          <p className={`font-sans text-[11px] ${bill.unpaidPaise > 0 ? 'text-danger' : 'text-success'}`}>
+            {bill.unpaidPaise === 0
+              ? 'Paid'
+              : bill.unpaidPaise === bill.totalPaise
+                ? 'Not paid'
+                : `${formatPaise(bill.unpaidPaise)} unpaid`}
+          </p>
+        </div>
+      </div>
+
+      <ul className="flex flex-col gap-0.5 font-sans text-[13px] leading-[19px] text-text">
+        {bill.items.map((item) => (
+          <li key={item.key}>
+            {item.quantity} × {item.name}
+            {item.selectedAddOns.length > 0 && (
+              <span className="text-[12px] text-muted"> + {item.selectedAddOns.map((a) => a.label).join(', ')}</span>
+            )}
+          </li>
+        ))}
+      </ul>
+
+      <div className="flex flex-wrap gap-1.5">
+        {bill.statuses.map(([status, n]) => (
+          <span
+            key={status}
+            className={`px-2 py-0.5 rounded-full font-sans font-semibold text-[11px] ${STATUS_STYLE[status] || 'bg-background text-muted'}`}
+          >
+            {count > 1 ? `${n} ` : ''}
+            {formatOrderStatusLabel(status)}
+          </span>
+        ))}
+      </div>
+
+      {bill.awaitingOnline.map((order) => (
+        <p key={order.id} className="font-sans text-[12px] leading-[17px] text-danger">
+          Order #{order.orderNumber} ({formatPaise(order.totalPaise)}) is waiting for its online payment
+        </p>
+      ))}
+
+      <div className="flex items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => onViewBill(bill.partyId)}
+          aria-label={`View bill for ${label}`}
+          className={linkClass}
+        >
+          View bill
+        </button>
+        <button
+          type="button"
+          onClick={() => setIsOpen((open) => !open)}
+          aria-expanded={isOpen}
+          aria-label={`${isOpen ? 'Hide' : 'Show'} orders for ${label}`}
+          className={linkClass}
+        >
+          {isOpen ? 'Hide' : 'Show'} {count === 1 ? 'order' : `${count} orders`}
+        </button>
+      </div>
+
+      {isOpen && (
+        <ul className="flex flex-col gap-2 rounded-md bg-background p-2">
+          {bill.orders.map((order) => (
+            <OrderRow key={order.id} order={order} inGroup {...rowProps} />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -167,6 +240,8 @@ export default function TableOrderCards({ orders, busyOrderNumber, onComplete, o
       <AnimatePresence initial={false}>
         {tables.map((table) => {
           const { Icon, text } = HEADLINE[table.top];
+          const ungrouped = table.bills.filter((bill) => !bill.partyId);
+          const rowProps = { busyOrderNumber, onComplete, onView };
           return (
             <motion.article
               key={table.place}
@@ -195,62 +270,31 @@ export default function TableOrderCards({ orders, busyOrderNumber, onComplete, o
                     </span>
                   </div>
                 </div>
-                <div className="text-right">
-                  <p className="font-heading font-semibold text-[15px] text-text tabular">
-                    {formatPaise(table.totalPaise)}
-                  </p>
-                  <p className={`font-sans text-[11px] ${table.unpaidPaise > 0 ? 'text-danger' : 'text-success'}`}>
-                    {table.unpaidPaise > 0 ? `${formatPaise(table.unpaidPaise)} unpaid` : 'All paid'}
-                  </p>
-                </div>
+                {/* Groups pay apart, so a table with groups shows only each group's own total */}
+                {ungrouped.length === table.bills.length && (
+                  <div className="text-right">
+                    <p className="font-heading font-semibold text-[15px] text-text tabular">
+                      {formatPaise(table.totalPaise)}
+                    </p>
+                    <p className={`font-sans text-[11px] ${table.unpaidPaise > 0 ? 'text-danger' : 'text-success'}`}>
+                      {table.unpaidPaise > 0 ? `${formatPaise(table.unpaidPaise)} unpaid` : 'All paid'}
+                    </p>
+                  </div>
+                )}
               </header>
 
-              {table.bills.map((bill) => {
-                const rows = (
-                  <ul className="flex flex-col gap-2">
-                    {bill.orders.map((order) => (
-                      <OrderRow
-                        key={order.id}
-                        order={order}
-                        busyOrderNumber={busyOrderNumber}
-                        onComplete={onComplete}
-                        onView={onView}
-                      />
-                    ))}
-                  </ul>
-                );
-                if (!bill.partyId) return <div key="no-group">{rows}</div>;
-                return (
-                  <section
-                    key={bill.partyId}
-                    aria-label={`${table.place}, ${bill.name}`}
-                    className="rounded-md border border-border p-3 flex flex-col gap-2"
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <h3 className="font-heading font-semibold text-[14px] leading-[20px] text-text">{bill.name}</h3>
-                        <button
-                          type="button"
-                          onClick={() => onViewBill(bill.partyId)}
-                          aria-label={`View bill for ${table.place}, ${bill.name}`}
-                          className="py-1 font-sans font-semibold text-[12px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                        >
-                          View bill
-                        </button>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-heading font-semibold text-[14px] leading-[20px] text-text tabular">
-                          {formatPaise(bill.totalPaise)}
-                        </p>
-                        <p className={`font-sans text-[11px] ${bill.unpaidPaise > 0 ? 'text-danger' : 'text-success'}`}>
-                          {bill.unpaidPaise > 0 ? `${formatPaise(bill.unpaidPaise)} unpaid` : 'Paid'}
-                        </p>
-                      </div>
-                    </div>
-                    {rows}
-                  </section>
-                );
-              })}
+              {table.bills
+                .filter((bill) => bill.partyId)
+                .map((bill) => (
+                  <GroupBill key={bill.key} bill={bill} onViewBill={onViewBill} {...rowProps} />
+                ))}
+              {ungrouped.length > 0 && (
+                <ul className="flex flex-col gap-2">
+                  {ungrouped.map((bill) => (
+                    <OrderRow key={bill.key} order={bill.orders[0]} {...rowProps} />
+                  ))}
+                </ul>
+              )}
             </motion.article>
           );
         })}
