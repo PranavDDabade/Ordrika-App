@@ -264,6 +264,7 @@ function CheckoutContent() {
           cafeSlug: orderCtx.cafeSlug,
           orderNumber: orderCtx.orderNumber,
           trackingToken: orderCtx.trackingToken,
+          participantToken: orderCtx.participantToken,
         })
         .catch(() => orderCtx.order);
 
@@ -335,6 +336,7 @@ function CheckoutContent() {
       cafeSlug: orderResult.order?.cafeSlug || order.cafeSlug,
       orderNumber: orderResult.order?.orderNumber,
       trackingToken: orderResult.trackingToken,
+      participantToken,
       order: orderResult.order,
     };
 

@@ -8,9 +8,10 @@ import { useT } from '../../../i18n/I18nProvider.jsx';
 
 /**
  * Post-meal rating (1–5 stars + optional note). Shown once an order is served.
+ * Every guest on the bill gives their own.
  */
 export default function FeedbackCard({ session }) {
-  const { updateActiveOrderSnapshot } = useCustomerSession();
+  const { updateActiveOrderSnapshot, participantToken } = useCustomerSession();
   const t = useT();
   const order = session?.order;
   const [rating, setRating] = useState(0);
@@ -34,6 +35,7 @@ export default function FeedbackCard({ session }) {
         cafeSlug: session.cafeSlug,
         orderNumber: session.orderNumber,
         trackingToken: session.trackingToken,
+        participantToken: session.participantToken || participantToken,
         rating,
         comment: comment.trim(),
       });
@@ -45,7 +47,7 @@ export default function FeedbackCard({ session }) {
       });
     } catch (err) {
       if (err?.status === 409) {
-        // Already rated from another tab or phone
+        // This guest already rated it, e.g. from another tab
         setStatus('done');
         updateActiveOrderSnapshot({
           cafeSlug: session.cafeSlug,

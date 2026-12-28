@@ -163,22 +163,33 @@ export async function createPublicOrder({
  * Retrieves safe order tracking details using Authorization: Bearer <trackingToken>.
  * Explicitly skips staff unauthorized handlers so tracking failures never affect staff auth.
  */
-export async function trackPublicOrder({ cafeSlug, orderNumber, trackingToken }) {
+export async function trackPublicOrder({ cafeSlug, orderNumber, trackingToken, participantToken }) {
   const slug = normalizeSlug(cafeSlug);
   const num = encodeURIComponent(String(orderNumber || '').trim());
   const res = await apiClient.get(`/public/${slug}/orders/${num}`, {
     auth: true,
     token: String(trackingToken || '').trim(),
     skipUnauthorizedHandler: true,
+    // Says whether this guest, not a friend on the same bill, has rated the order
+    headers: participantToken ? { 'x-table-participant': participantToken } : {},
   });
   return res?.data?.order || null;
 }
 
-async function postOrderAction(action, { cafeSlug, orderNumber, trackingToken }, body = {}) {
+async function postOrderAction(
+  action,
+  { cafeSlug, orderNumber, trackingToken, participantToken },
+  body = {}
+) {
   const res = await apiClient.post(
     `/public/${normalizeSlug(cafeSlug)}/orders/${encodeURIComponent(String(orderNumber))}/${action}`,
     body,
-    { auth: true, token: trackingToken, skipUnauthorizedHandler: true }
+    {
+      auth: true,
+      token: trackingToken,
+      skipUnauthorizedHandler: true,
+      headers: participantToken ? { 'x-table-participant': participantToken } : {},
+    }
   );
   return res?.data || null;
 }

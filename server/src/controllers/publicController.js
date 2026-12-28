@@ -31,7 +31,7 @@ import {
   switchOrderToCounter,
 } from '../services/orderLifecycleService.js';
 import { formatMenuItem, getPublishedMenu } from '../services/menuService.js';
-import { submitOrderFeedback } from '../services/feedbackService.js';
+import { hasRatedOrder, submitOrderFeedback } from '../services/feedbackService.js';
 import { getEstimatedWaitMinutes } from '../services/waitTimeService.js';
 import { emitAssistanceCreated } from '../socket/socketEvents.js';
 import { formatBranding, getPublicAsset } from '../services/brandingService.js';
@@ -334,6 +334,7 @@ function customerOrderAction(run) {
         cafeSlug: req.params.cafeSlug,
         orderNumber: req.params.orderNumber,
         rawTrackingToken: extractBearerToken(req.headers?.authorization),
+        rawParticipantToken: extractParticipantToken(req),
         payload: req.body,
         gatewayOptions: req.app.locals.gatewayOptions,
       });
@@ -389,9 +390,9 @@ export async function trackPublicOrder(req, res, next) {
       rawTrackingToken,
     });
 
-    const [estimatedWaitMinutes, feedback] = await Promise.all([
+    const [estimatedWaitMinutes, feedbackSubmitted] = await Promise.all([
       getEstimatedWaitMinutes(cafe.id),
-      prisma.feedback.findUnique({ where: { orderId: order.id }, select: { id: true } }),
+      hasRatedOrder(order, extractParticipantToken(req)),
     ]);
 
     return res.status(200).json({
@@ -400,7 +401,7 @@ export async function trackPublicOrder(req, res, next) {
         order: {
           ...formatPublicOrderSummary(order, cafe),
           estimatedWaitMinutes,
-          feedbackSubmitted: Boolean(feedback),
+          feedbackSubmitted,
         },
       },
     });

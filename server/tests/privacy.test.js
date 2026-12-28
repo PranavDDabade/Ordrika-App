@@ -271,6 +271,22 @@ test('5. Deleting a guest removes every detail and changes no amount', async () 
   });
   assert.ok([200, 201].includes(feedback.status), JSON.stringify(feedback.body));
 
+  // Asha also wrote about a friend's order at the same table
+  const friendsOrder = await sendOrder(tables.one, { items: [{ menuItemId: latte.id, quantity: 1 }] });
+  assert.equal(friendsOrder.status, 201, JSON.stringify(friendsOrder.body));
+  const friendsNumber = friendsOrder.body.data.order.orderNumber;
+  const { tableSessionId } = await getOrder(number);
+  await prisma.order.updateMany({ where: { cafeId: cafe.id, orderNumber: friendsNumber }, data: { tableSessionId } });
+  await finish(friendsNumber);
+  const onFriends = await api(`/api/public/${cafe.slug}/orders/${friendsNumber}/feedback`, {
+    method: 'POST',
+    token: friendsOrder.body.data.trackingToken,
+    headers: { 'x-table-participant': participantToken },
+    body: { rating: 4, comment: 'Asha tried this too' },
+  });
+  assert.ok([200, 201].includes(onFriends.status), JSON.stringify(onFriends.body));
+  assert.equal(await prisma.feedback.count({ where: { cafeId: cafe.id, participantId: { not: '' } } }), 1);
+
   const guest = await find();
   assert.ok(guest.names.includes('Asha Rao'));
   assert.ok(guest.loyalty.pointsBalance > 0);

@@ -432,6 +432,7 @@ export function CustomerSessionProvider({ children }) {
               cafeSlug: creds.cafeSlug,
               orderNumber: o.order.orderNumber,
               trackingToken: o.trackingToken,
+              participantToken: token,
               order: o.order,
               savedAt: Date.now(),
             }));
@@ -592,13 +593,19 @@ export function CustomerSessionProvider({ children }) {
         const existing = prev.find(isSame);
         // savedAt drives the 12-hour expiry of orders kept on this phone
         return [
-          { ...nextSession, savedAt: existing?.savedAt || Date.now() },
+          {
+            ...nextSession,
+            // Kept with the order: this phone's credential is dropped when the session closes
+            participantToken:
+              nextSession.participantToken || existing?.participantToken || participantToken,
+            savedAt: existing?.savedAt || Date.now(),
+          },
           ...prev.filter((s) => !isSame(s)),
         ];
       });
       setFocusedOrderNumber(nextSession.orderNumber);
     },
-    [commitOrderSessions, focusedOrderNumber]
+    [commitOrderSessions, focusedOrderNumber, participantToken]
   );
 
   const focusOrder = useCallback((orderNumber) => {
@@ -644,6 +651,7 @@ export function CustomerSessionProvider({ children }) {
           cafeSlug: session.cafeSlug,
           orderNumber: session.orderNumber,
           trackingToken: session.trackingToken,
+          participantToken: session.participantToken || participantToken,
         });
         if (fresh) updateActiveOrderSnapshot(fresh);
         return fresh;
@@ -651,7 +659,7 @@ export function CustomerSessionProvider({ children }) {
         return null;
       }
     },
-    [updateActiveOrderSnapshot]
+    [updateActiveOrderSnapshot, participantToken]
   );
 
   const refreshActiveOrder = useCallback(
@@ -669,7 +677,13 @@ export function CustomerSessionProvider({ children }) {
       const target = orderSessions.find(
         (s) => payload && Number(s.orderNumber) === Number(payload.orderNumber)
       );
-      if (!target) return;
+      if (!target) {
+        // A friend on the same bill ordered: this phone follows and can rate that order too
+        if (payload?.orderNumber && qrCredentials && participantToken) {
+          void recoverSessionOrders(qrCredentials, participantToken);
+        }
+        return;
+      }
       // Optimistic patch from the socket payload, then fetch the authoritative snapshot
       if (target.order) {
         updateActiveOrderSnapshot({
@@ -683,7 +697,14 @@ export function CustomerSessionProvider({ children }) {
       }
       refreshOrder(target);
     },
-    [orderSessions, refreshOrder, updateActiveOrderSnapshot]
+    [
+      orderSessions,
+      refreshOrder,
+      updateActiveOrderSnapshot,
+      qrCredentials,
+      participantToken,
+      recoverSessionOrders,
+    ]
   );
 
   const requestAssistance = useCallback(

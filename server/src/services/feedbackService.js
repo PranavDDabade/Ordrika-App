@@ -1,4 +1,5 @@
 import { prisma } from '../config/db.js';
+import { hashParticipantToken } from '../models/TableSession.js';
 import { isUniqueViolation } from '../utils/prismaErrors.js';
 import { toObjectId } from './admin/adminHelpers.js';
 import { resolveAuthorizedCustomerOrder } from './paymentService.js';
@@ -9,8 +10,35 @@ function createFeedbackError(message, statusCode) {
   return err;
 }
 
-/** POST /api/public/:cafeSlug/orders/:orderNumber/feedback — one per served order */
-export async function submitOrderFeedback({ payload = {}, ...auth }) {
+/**
+ * Which guest of the order's table session is asking. Still works after the session closed.
+ * Empty when the order has no session or the phone is not part of it: they share one rating.
+ */
+async function findRaterId(order, rawParticipantToken) {
+  const raw = typeof rawParticipantToken === 'string' ? rawParticipantToken.trim() : '';
+  if (!order.tableSessionId || !/^[a-f0-9]{64}$/.test(raw)) return '';
+  const participant = await prisma.tableSessionParticipant.findFirst({
+    where: {
+      cafeId: order.cafeId,
+      sessionId: order.tableSessionId,
+      tokenHash: hashParticipantToken(raw),
+    },
+    select: { participantId: true },
+  });
+  return participant?.participantId || '';
+}
+
+export async function hasRatedOrder(order, rawParticipantToken) {
+  const participantId = await findRaterId(order, rawParticipantToken);
+  const rated = await prisma.feedback.findUnique({
+    where: { orderId_participantId: { orderId: order.id, participantId } },
+    select: { id: true },
+  });
+  return Boolean(rated);
+}
+
+/** POST /api/public/:cafeSlug/orders/:orderNumber/feedback — one per guest per served order */
+export async function submitOrderFeedback({ payload = {}, rawParticipantToken, ...auth }) {
   const { order } = await resolveAuthorizedCustomerOrder(auth);
   if (!['served', 'completed'].includes(order.status)) {
     throw createFeedbackError('Feedback opens once your order has been served.', 409);
@@ -22,11 +50,13 @@ export async function submitOrderFeedback({ payload = {}, ...auth }) {
   }
   const comment = typeof payload.comment === 'string' ? payload.comment.trim().slice(0, 500) : '';
 
+  const participantId = await findRaterId(order, rawParticipantToken);
   try {
     await prisma.feedback.create({
       data: {
         cafeId: order.cafeId,
         orderId: order.id || order._id,
+        participantId,
         orderNumber: order.orderNumber,
         tableNumber: order.tableNumber,
         rating,

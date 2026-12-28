@@ -806,3 +806,49 @@ test('12. A waiter call is answered only to the group that called, and never blo
   // A phone whose session has ended can still reach the waiter
   assert.equal((await call({ token: 'a'.repeat(64) })).status, 201);
 });
+
+test('13. Every guest on a bill gives their own feedback, once per order', async () => {
+  const entry = await makeExtraTable('I');
+  const host = await joinAs(entry);
+  const friend = await joinAs(entry, { joinCode: host.party.joinCode });
+  const late = await joinAs(entry, { joinCode: host.party.joinCode });
+  const order = await orderFor(entry, host);
+
+  const rate = (guest, rating, comment = '') =>
+    api(`/api/public/${SLUG}/orders/${order.orderNumber}/feedback`, {
+      method: 'POST',
+      token: order.trackingToken,
+      participant: guest?.token,
+      body: { rating, comment },
+    });
+  const hasRated = async (guest) =>
+    (await api(`/api/public/${SLUG}/orders/${order.orderNumber}`, {
+      token: order.trackingToken,
+      participant: guest?.token,
+    })).body.data.order.feedbackSubmitted;
+
+  assert.equal((await rate(host, 5)).status, 409, 'not before the order is served');
+  await finishOrderInKitchenAndServe(order.orderNumber);
+
+  assert.equal((await rate(host, 5, 'Host liked it')).status, 200);
+  assert.equal(await hasRated(host), true);
+  assert.equal(await hasRated(friend), false, 'the host does not answer for a friend');
+  assert.equal((await rate(host, 1)).status, 409);
+  assert.equal((await rate(friend, 2, 'Too cold for me')).status, 200);
+
+  // Paying closes the session; a guest who has not answered yet still can, and stays themselves
+  assert.equal((await payParty(entry, host.party)).status, 200);
+  assert.equal(await prisma.tableSession.count({ where: { tableId: entry.table.id, isOpen: true } }), 0);
+  assert.equal(await hasRated(friend), true);
+  assert.equal(await hasRated(late), false);
+  assert.equal((await rate(late, 4)).status, 200);
+  assert.equal((await rate(friend, 5)).status, 409);
+
+  const saved = await prisma.feedback.findMany({ where: { cafeId: cafe.id, orderNumber: order.orderNumber } });
+  assert.deepEqual(saved.map((f) => f.rating).sort(), [2, 4, 5]);
+  assert.equal(new Set(saved.map((f) => f.participantId)).size, 3);
+
+  const summary = await api('/api/admin/feedback', { token: await login('owner@willow-demo.local') });
+  const listed = summary.body.data.recent.filter((f) => f.orderNumber === order.orderNumber);
+  assert.deepEqual(listed.map((f) => f.comment).sort(), ['', 'Host liked it', 'Too cold for me']);
+});

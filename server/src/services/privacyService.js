@@ -157,6 +157,11 @@ async function clearNicknames(tx, cafeId, orders, names) {
       where: { cafeId, tableSessionId, participantId },
       data: { participantLabel: '' },
     });
+    // What this guest wrote about a friend's order at the same table
+    await tx.feedback.updateMany({
+      where: { cafeId, participantId, order: { tableSessionId } },
+      data: { comment: '' },
+    });
 
     const bills = await tx.billingParty.findMany({
       where: { cafeId, tableSessionId, name: { in: ownNames } },

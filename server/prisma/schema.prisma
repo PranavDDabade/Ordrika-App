@@ -360,7 +360,7 @@ model Order {
   placedBy        User?            @relation("OrderPlacedBy", fields: [placedById], references: [id], onDelete: SetNull)
   payments        Payment[]
   counterPayments CounterPayment[]
-  feedback        Feedback?
+  feedbacks       Feedback[]
   securityEvents  SecurityEvent[]
 
   @@unique([cafeId, orderNumber])
@@ -497,19 +497,22 @@ model UpiPayment {
 }
 
 model Feedback {
-  id          String   @id @default(uuid()) @db.Uuid
-  cafeId      String   @map("cafe_id") @db.Uuid
-  orderId     String   @unique @map("order_id") @db.Uuid
-  orderNumber Int      @map("order_number")
-  tableNumber String   @default("") @map("table_number")
-  rating      Int
-  comment     String   @default("")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id            String   @id @default(uuid()) @db.Uuid
+  cafeId        String   @map("cafe_id") @db.Uuid
+  orderId       String   @map("order_id") @db.Uuid
+  /// The guest at the table who gave it; empty for an order without a table session
+  participantId String   @default("") @map("participant_id")
+  orderNumber   Int      @map("order_number")
+  tableNumber   String   @default("") @map("table_number")
+  rating        Int
+  comment       String   @default("")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
 
   cafe  Cafe  @relation(fields: [cafeId], references: [id], onDelete: Cascade)
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
+  @@unique([orderId, participantId])
   @@index([cafeId, createdAt])
   @@map("feedbacks")
 }

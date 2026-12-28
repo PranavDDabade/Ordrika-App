@@ -66,12 +66,13 @@ export default function CustomerConfirmationPage() {
   const cafeSlug = activeOrderSession?.cafeSlug;
   const orderNumber = activeOrderSession?.orderNumber;
   const trackingToken = activeOrderSession?.trackingToken;
+  const participantToken = activeOrderSession?.participantToken;
 
   useEffect(() => {
     if (!cafeSlug || !orderNumber || !trackingToken) return undefined;
     let active = true;
     customerService
-      .trackPublicOrder({ cafeSlug, orderNumber, trackingToken })
+      .trackPublicOrder({ cafeSlug, orderNumber, trackingToken, participantToken })
       .then((fresh) => {
         if (active && fresh) updateActiveOrderSnapshot(fresh);
       })
@@ -81,7 +82,7 @@ export default function CustomerConfirmationPage() {
     return () => {
       active = false;
     };
-  }, [cafeSlug, orderNumber, trackingToken, updateActiveOrderSnapshot]);
+  }, [cafeSlug, orderNumber, trackingToken, participantToken, updateActiveOrderSnapshot]);
 
   if (!orderNumber || !trackingToken || !order) {
     return (
