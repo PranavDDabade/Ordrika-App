@@ -6,7 +6,7 @@ The old site (`cafeflow-server` and `cafeflow-client`, with MongoDB) is separate
 
 ## Before you start
 - [ ] **Address of the app.** Table QR codes contain it, so settle it before printing. With your own domain (e.g. `app.yourcafe.com`) you can change hosting later without new QR codes.
-- [ ] **Costs.** Server, database and storage are paid. Check today's prices on [render.com/pricing](https://render.com/pricing). Files in this project never buy anything by themselves; you confirm it on Render.
+- [ ] **Plan.** The setup starts on Render's free plans. They are for testing only: the server sleeps, and the database expires after 30 days and has no backups. [Switch to paid plans](#switch-to-paid-plans) before real guests order.
 - [ ] **Old data.** The new database starts empty. Copying a cafe over from MongoDB is separate work.
 - [ ] **Development database.** Yours needs the newest updates too: `npm --prefix server run prisma:deploy`.
 
@@ -34,10 +34,21 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 If Render gives the app a different address than you entered, correct `CORS_ORIGIN` and `PUBLIC_APP_URL`. The server refuses to start with a missing, `http://` or `localhost` address; its log says which setting is wrong.
 
 ## 3. First administrator and cafe
-1. In Render open `cafeflow-api` → **Shell** and run this with your own email. It asks for the password without showing it:
-   ```bash
-   npm run create-super-admin -- you@example.com "Your Name"
+1. Create the administrator with your own email. The command asks for the password without showing it.
+
+   **Free plan** (it has no Shell), from your computer: in Render open `cafeflow-pg`, allow your own internet address, and copy the **external** address of the database. Then run these in PowerShell, one after the other, and paste the address when asked:
+   ```powershell
+   $env:DATABASE_URL = Read-Host "External database address"
    ```
+   ```powershell
+   npm --prefix server run create-super-admin -- you@example.com "Your Name"
+   ```
+   ```powershell
+   Remove-Item Env:DATABASE_URL
+   ```
+   Don't skip the last one: other commands in that window would use the live database. Afterwards remove your address from `cafeflow-pg` again.
+
+   **Paid plan:** open `cafeflow-api` → **Shell** and run `npm run create-super-admin -- you@example.com "Your Name"`.
 2. Sign the cafe up in the app. Check the time zone (**Asia/Kolkata**): days, reports and opening hours follow it.
 3. A trial lasts 7 days. For a longer pilot, extend it in **Platform → Subscriptions** first.
 
@@ -54,7 +65,28 @@ Never run `npm run seed` for the live site. It adds demo staff with a public pas
 - [ ] A backup works, and a restore into a new database (below).
 - [ ] Then print the QR codes.
 
+## Switch to paid plans
+Do this before the first real guest, and within 30 days: after that the free database can't be used, and 14 days later Render deletes it with all its data.
+
+1. Check today's prices on [render.com/pricing](https://render.com/pricing) and add a card in Render.
+2. In `render.yaml` change the database:
+   ```yaml
+       plan: 0.1c-256mb
+       # Without this line Render may choose 15 GB. It can grow later, but never shrink.
+       diskSizeGB: 1
+   ```
+   and the server:
+   ```yaml
+       plan: 0.5c-512mb
+       preDeployCommand: npx prisma migrate deploy
+       startCommand: npm start
+   ```
+3. Push it to `production`, open the Blueprint `cafeflow-live` on Render, check the changes and the price, and approve them.
+4. Delete the test orders, or start with a new cafe. Make a backup.
+
 ## Outage alert
+Only on the paid plan. On the free plan these checks would keep the server awake and use up the free hours (750 a month for **all** your free services together); Render then suspends all of them, the old site too.
+
 Let a free monitoring service open `https://<server>/api/health` every few minutes and alert the owner's phone. It answers with an error when the server or the database is down. In Render, turn on notifications for failed deploys.
 
 ## Daily backup

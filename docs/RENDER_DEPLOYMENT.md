@@ -9,8 +9,8 @@
 | App for guests and staff | `cafeflow-app` (`client/`) | Every address opens `index.html` |
 
 - **Singapore:** every database question travels between server and database, so they must be in the same region, close to the cafe. Render can't move a service later.
-- **Paid plans:** a free server sleeps after 15 minutes and then needs up to a minute to wake up. A free database is deleted after 30 days and has no backups.
-- **Database updates** run after the build and before the new version starts (`preDeployCommand`). If one fails, the old version stays online.
+- **Free plans, for testing:** the server sleeps after 15 minutes and then needs about a minute to wake up. The database expires after 30 days and has no backups. Real guests need the [paid plans](GO_LIVE.md#switch-to-paid-plans).
+- **Database updates** run just before the new version starts (part of `startCommand`; paid plans have a separate step for it, `preDeployCommand`). If one fails, the old version stays online.
 - **`production` branch:** the live site changes only when this branch does, and only after its GitHub tests pass.
 - **Address of the server:** the app gets it from `VITE_API_HOST` while it is built, and uses it for live updates too. For your own server address set `VITE_API_BASE_URL=https://api.yourcafe.com/api` on `cafeflow-app` and publish it again.
 - **Razorpay webhook:** `https://<server>/api/webhooks/razorpay`, with the same secret as `RAZORPAY_WEBHOOK_SECRET`. Needed for subscriptions, and for guests when `GUEST_ONLINE_PAYMENTS=on` ([details](SUBSCRIPTIONS.md#razorpay-setup)).

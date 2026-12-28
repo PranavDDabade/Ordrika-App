@@ -85,15 +85,16 @@ test('4. The first administrator is made without a password in the command', asy
   assert.equal(user.name, 'First Admin');
 });
 
-test('5. The hosting file keeps the live setup close, awake, closed and tested', () => {
+test('5. The hosting file keeps the live setup close, closed and tested', () => {
   const yaml = fs.readFileSync(new URL('../../render.yaml', import.meta.url), 'utf8');
   const count = (pattern) => (yaml.match(pattern) || []).length;
   assert.equal(count(/^ +region: singapore$/gm), 2);
   assert.equal(count(/^ +branch: production$/gm), 2);
   assert.equal(count(/^ +autoDeployTrigger: checksPass$/gm), 2);
-  assert.equal(count(/plan: free/g), 0, 'free plans sleep, and free databases are deleted');
+  assert.equal(count(/^ +plan: /gm), 2, 'without a plan Render picks a paid one');
   assert.match(yaml, /^ +ipAllowList: \[\]$/m);
-  assert.match(yaml, /^ +preDeployCommand: npx prisma migrate deploy$/m);
+  // The database is updated first, in a step of its own (paid plans) or as part of the start
+  assert.match(yaml, /^ +(preDeployCommand: npx prisma migrate deploy|startCommand: npx prisma migrate deploy && npm start)$/m);
   // Secrets are typed in on Render, never written here
   for (const key of ['TOKEN_ENCRYPTION_KEY', 'RAZORPAY_KEY_SECRET', 'TWILIO_AUTH_TOKEN', 'RESEND_API_KEY']) {
     assert.match(yaml, new RegExp(`key: ${key}\\r?\\n +sync: false`));

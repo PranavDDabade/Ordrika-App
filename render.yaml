@@ -1,4 +1,5 @@
-# The live CafeFlow setup on Render. Paid plans: see docs/GO_LIVE.md before applying it.
+# The CafeFlow setup on Render, on free plans for testing.
+# Before real guests order, switch to paid plans: docs/GO_LIVE.md, "Switch to paid plans".
 # Everything is in Singapore, the closest region to India. A region can't be changed later.
 databases:
   - name: cafeflow-pg
@@ -7,9 +8,8 @@ databases:
     region: singapore
     # The same PostgreSQL version as the tests and the backup check
     postgresMajorVersion: "16"
-    plan: 0.1c-256mb
-    # Without this line Render starts at 15 GB. It can grow later, but never shrink.
-    diskSizeGB: 1
+    # Free: 1 GB, no backups, and it expires after 30 days
+    plan: free
     # Closed to the internet; only the server below reaches it. Docs: how to allow the backup computer.
     ipAllowList: []
 
@@ -18,16 +18,15 @@ services:
     name: cafeflow-api
     runtime: node
     region: singapore
-    # Never sleeps, unlike the free plan
-    plan: 0.5c-512mb
+    # Free: sleeps after 15 minutes without visitors
+    plan: free
     # Only this branch goes live, and only when its tests on GitHub passed
     branch: production
     autoDeployTrigger: checksPass
     rootDir: server
     buildCommand: npm ci && npx prisma generate
     # Updates the database before the new version starts. If this fails, the old version stays.
-    preDeployCommand: npx prisma migrate deploy
-    startCommand: npm start
+    startCommand: npx prisma migrate deploy && npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
