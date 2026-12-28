@@ -1,15 +1,17 @@
 import { useMemo, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import UpiChecksPanel from '../../../components/staff/UpiChecksPanel.jsx';
-import { motion } from 'framer-motion';
+import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from '../../../context/AuthContext';
 import WaiterHeader from '../components/WaiterHeader';
 import AssistanceAlertCard from '../components/AssistanceAlertCard';
+import TableDetailsPopup from '../components/TableDetailsPopup';
 import TableStatusCard from '../components/TableStatusCard';
 
 export default function WaiterTablesPage() {
   const { user } = useAuth();
   const [showAllTables, setShowAllTables] = useState(false);
+  const [openTableId, setOpenTableId] = useState(null);
 
   const {
     tables,
@@ -38,6 +40,10 @@ export default function WaiterTablesPage() {
     ];
     return occupiedFirst.slice(0, 6);
   }, [showAllTables, tables]);
+
+  // Read from the list, so the popup follows live updates
+  const openTable = tables.find((t) => t.id === openTableId);
+  const currentUserId = user?.id || user?._id;
 
   const firstName = (user?.name || 'Floor Team').split(' ')[0];
   const floorLabel = user?.shiftDetails?.floor || 'Main floor';
@@ -90,9 +96,9 @@ export default function WaiterTablesPage() {
         )}
 
         {isLoading ? (
-          <div className="w-full grid grid-cols-2 gap-3">
+          <div className="w-full flex flex-col gap-2.5">
             {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-[112px] rounded-lg bg-surface/70 animate-pulse" />
+              <div key={n} className="h-[68px] rounded-lg bg-surface/70 animate-pulse" />
             ))}
           </div>
         ) : tables.length === 0 ? (
@@ -102,17 +108,15 @@ export default function WaiterTablesPage() {
         ) : (
           <section
             aria-label="Floor tables"
-            className="w-full grid grid-cols-2 gap-3"
+            className="w-full flex flex-col gap-2.5"
           >
             {visibleTables.map((table, index) => (
               <TableStatusCard
                 key={table.id}
                 table={table}
                 index={index}
-                isClearing={clearingTableId === table.id}
-                onClear={clearTable}
-                onSessionChanged={() => refreshWorkspace?.({ silent: true })}
-                currentUserId={user?.id || user?._id}
+                currentUserId={currentUserId}
+                onOpen={() => setOpenTableId(table.id)}
               />
             ))}
           </section>
@@ -131,6 +135,20 @@ export default function WaiterTablesPage() {
           </motion.button>
         )}
       </main>
+
+      <AnimatePresence>
+        {openTable && (
+          <TableDetailsPopup
+            key={openTable.id}
+            table={openTable}
+            currentUserId={currentUserId}
+            isClearing={clearingTableId === openTable.id}
+            onClear={clearTable}
+            onChanged={() => refreshWorkspace?.({ silent: true })}
+            onClose={() => setOpenTableId(null)}
+          />
+        )}
+      </AnimatePresence>
     </>
   );
 }

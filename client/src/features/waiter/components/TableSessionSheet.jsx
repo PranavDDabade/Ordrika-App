@@ -47,12 +47,59 @@ function paymentLabel(order) {
   return order.paymentMethod === 'razorpay' ? 'Online, unpaid' : 'Pay at counter';
 }
 
+/** What the guest asked for. Allergies stand out. */
+function OrderNote({ order }) {
+  if (!order.noteTag && !order.noteText) return null;
+  const isAllergy = order.noteTag === 'ALLERGY';
+  return (
+    <p className={`mt-1 w-full break-words ${isAllergy ? 'font-semibold text-danger' : 'text-text'}`}>
+      {isAllergy && (
+        <span className="mr-1.5 px-1.5 rounded-sm bg-danger text-surface font-semibold">ALLERGY</span>
+      )}
+      {order.noteText || (isAllergy ? 'Check with the guest' : order.noteTag)}
+    </p>
+  );
+}
+
+function OpenOrderList({ orders }) {
+  return (
+    <ul className="flex flex-col gap-1.5">
+      {orders.map((order) => (
+        <li
+          key={order.orderNumber}
+          className="rounded-md bg-background px-3 py-2 flex flex-wrap items-center gap-1.5 font-sans text-[12px] leading-[18px]"
+        >
+          <span className="flex-1 font-semibold text-text">
+            #{order.orderNumber}
+            {order.participantLabel ? ` · ${order.participantLabel}` : ''}
+          </span>
+          <span className="px-1.5 rounded-sm bg-secondary text-primary">
+            {STATUS_LABEL[order.status] || order.status}
+          </span>
+          <span className="text-text">{paymentLabel(order)}</span>
+          <span className="text-muted">{formatPaise(order.totalPaise)}</span>
+          <OrderNote order={order} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Every order in one table's session (render inside <AnimatePresence>), grouped by the guest who placed it, with the money still
  * to collect. Staff can pause new orders ("last orders") and close the session once nothing is
  * open; when something is, the server says what, and the sheet lists it.
+ * The waiter's popup adds `intro` (table details) and `actions` (clear table), and also opens for a
+ * table without a session.
  */
-export default function TableSessionSheet({ table, onClose, onChanged, area = 'waiter' }) {
+export default function TableSessionSheet({
+  table,
+  onClose,
+  onChanged,
+  area = 'waiter',
+  intro = null,
+  actions = null,
+}) {
   const api = APIS[area] || APIS.waiter;
   // Owners and managers (admin area) may close a table with open items, giving a reason
   const canOverride = area === 'admin';
@@ -68,6 +115,8 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const [payingPartyId, setPayingPartyId] = useState('');
   const [cancellingOrder, setCancellingOrder] = useState(null);
   const navigate = useNavigate();
+  const hasSession = Boolean(table.session);
+  const openOrders = table.openOrders || [];
 
   const load = useCallback(async () => {
     try {
@@ -85,6 +134,7 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
     load();
   }, [
     load,
+    hasSession,
     table.session?.orderCount,
     table.session?.status,
     table.session?.participantCount,
@@ -156,6 +206,9 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
     }
   };
 
+  // Such as an order still waiting for its online payment, which joins the bill once it is paid
+  const onBills = new Set((data?.orders || []).map((o) => o.orderNumber));
+  const otherOrders = intro ? openOrders.filter((o) => !onBills.has(o.orderNumber)) : [];
   const shownBlockers = blockers.length ? blockers : data?.blockers || [];
 
   return (
@@ -168,8 +221,19 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
             {paymentNotice}
           </p>
         )}
-        {!data && !error && !paymentNotice && <p className="font-sans text-[13px] text-muted">Loading…</p>}
+        {intro}
+        {!data && !error && !paymentNotice && (hasSession || !intro) && (
+          <p className="font-sans text-[13px] text-muted">Loading…</p>
+        )}
+        {!data && !hasSession && intro && (
+          openOrders.length === 0 ? (
+            <p className="font-sans text-[13px] text-muted">No guests or orders at this table.</p>
+          ) : (
+            <OpenOrderList orders={openOrders} />
+          )
+        )}
         {!data && error && <p className="font-sans text-[13px] text-danger">{error}</p>}
+        {!data && actions}
         {data && (
           <div className="flex flex-col gap-4" data-testid="table-session-sheet">
             <div className="flex flex-wrap items-center gap-2 font-sans text-[12px] leading-[18px] text-muted">
@@ -268,8 +332,15 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                                 <span className="text-muted">{formatPaise(order.totalPaise)}</span>
                               </div>
                               <div className="text-muted">
-                                {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                                {order.items.map((i, idx) => (
+                                  <p key={`${order.orderNumber}-${idx}`}>
+                                    {i.quantity}× {i.name}
+                                    {i.selectedAddOns?.length > 0 &&
+                                      ` (${i.selectedAddOns.map((a) => a.label).join(', ')})`}
+                                  </p>
+                                ))}
                               </div>
+                              <OrderNote order={order} />
                               <div className="mt-0.5 flex flex-wrap gap-1.5">
                                 <span className="px-1.5 rounded-sm bg-secondary text-primary">{STATUS_LABEL[order.status] || order.status}</span>
                                 <span className="px-1.5 rounded-sm bg-background text-text">{paymentLabel(order)}</span>
@@ -416,6 +487,13 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
               </div>
             )}
 
+            {otherOrders.length > 0 && (
+              <section aria-label="Other open orders" className="flex flex-col gap-1.5">
+                <h3 className="font-sans font-semibold text-[13px] text-text">Other open orders</h3>
+                <OpenOrderList orders={otherOrders} />
+              </section>
+            )}
+
             {shownBlockers.length > 0 && (
               <div role="status" className="rounded-md bg-warning/60 px-3 py-2 font-sans text-[12px] leading-[18px] text-text">
                 <p className="font-semibold">Before closing:</p>
@@ -459,6 +537,7 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
               </div>
             )}
 
+            {actions}
             <div className="flex flex-col sm:flex-row gap-2">
               <button
                 type="button"

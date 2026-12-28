@@ -175,7 +175,7 @@ Clients that send any of these server event names get the existing "not permitte
 - **Checkout**: sends the credential. If the session closed meanwhile, it joins the new one and retries with the same idempotency key.
 - **Customer context**: joins on scan, rejoins after a reload, restores the guest's orders from the server, and reacts to session events. Credential storage: `utils/customerStorage.js` (`cafeflow_table_participant` in localStorage).
 - **Kitchen board**: every column groups tickets under **TABLE 05 · 3 orders**, and each ticket shows which guest ordered. Status buttons work per order, as before.
-- **Waiter table card**: guests, orders, total, amount due, and new, preparing and ready counts. **Table orders** opens a panel listing every order by guest, with **Pause new orders** and **Close session** (it shows what still blocks closing).
+- **Waiter table row**: only the table number, seats and status. Tapping it opens a popup with the guests, every order by bill, allergy and other notes, total and amount due, **Take order** and **Clear table**, with **Pause new orders** and **Close session** (it shows what still blocks closing).
 - **Admin → Tables**: a **Session #… · guests · orders** button opens the same panel, with **Close session anyway** (reason required).
 - Hindi and Marathi text is included for all guest strings.
 
@@ -221,7 +221,7 @@ bills, locking, switching bills and settling.
    **TABLE nn · 3 orders**, each labelled Guest 1, 2 or 3. Accept B's order: only B's phone
    updates.
 6. Waiter (`waiter@willow-demo.local`): the table card shows 3 guests, 3 orders, the total and the
-   amount due. **Table orders** lists the orders by guest. **Close session** is refused and lists
+   amount due. Tapping the table lists the orders by guest. **Close session** is refused and lists
    what is still open.
 7. Tap **Pause new orders**: the phones show "Staff are settling this table…". Tap **Allow orders
    again**.

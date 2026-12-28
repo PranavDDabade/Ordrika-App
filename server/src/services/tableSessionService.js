@@ -1085,6 +1085,8 @@ function formatStaffOrderItem(o) {
     billingPartyId: o.billingPartyId ? String(o.billingPartyId) : null,
     billingPartyLabel: o.billingPartyLabel || '',
     customerName: o.customerDetails?.name || o.participantLabel || 'Guest',
+    noteTag: o.noteTag || null,
+    noteText: o.noteText || '',
     createdAt: o.createdAt,
     items: (o.items || []).map((i) => {
       const qty = Math.max(1, Number(i.quantity || 1));
@@ -1206,6 +1208,8 @@ export async function getStaffTableSession({ cafeId, user, tableId }) {
       billingPartyId: true,
       billingPartyLabel: true,
       items: true,
+      noteTag: true,
+      noteText: true,
       createdAt: true,
       upi: true,
     },

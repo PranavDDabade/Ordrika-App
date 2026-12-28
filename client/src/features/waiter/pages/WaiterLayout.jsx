@@ -189,9 +189,10 @@ export default function WaiterLayout() {
       try {
         await waiterService.clearWaiterTable(tableId, options);
         await loadWaiterWorkspace({ silent: true });
+        return { ok: true };
       } catch (err) {
         await loadWaiterWorkspace({ silent: true });
-        setErrorMessage(err?.message || 'Could not clear this table.');
+        return { ok: false, error: err?.message };
       } finally {
         setClearingTableId(null);
       }

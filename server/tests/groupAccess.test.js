@@ -416,6 +416,23 @@ test('Test 12: a refresh or restart comes back as the same group, with no new on
   assert.equal(await prisma.billingParty.count({ where: { tableId: entry.table.id } }), 2);
 });
 
+test("The waiter's table popup gets the guest's allergy note with the order", async () => {
+  const entry = await newTable();
+  const a = await scan(entry);
+  const placed = await guestApi(entry, a, '/orders', {
+    tableNumber: entry.table.number,
+    idempotencyKey: crypto.randomUUID(),
+    paymentMethod: 'pay_at_counter',
+    noteText: 'Allergic to peanuts',
+    items: [{ menuItemId: String(item.id), quantity: 1 }],
+  });
+  assert.equal(placed.status, 201, JSON.stringify(placed.body));
+  const res = await api(`/api/waiter/tables/${entry.table.id}/session`, { token: tokens.waiter });
+  const [shown] = res.body.data.session.billingParties[0].orders;
+  assert.equal(shown.noteText, 'Allergic to peanuts');
+  assert.equal(shown.noteTag, 'ALLERGY');
+});
+
 test('Guessing codes stops after ten wrong ones at a table; right ones and other tables are unaffected', async () => {
   const entry = await newTable();
   const a = await scan(entry);

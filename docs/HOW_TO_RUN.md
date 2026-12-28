@@ -163,9 +163,9 @@ Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
 *(For `npm run preview -- --port 5174`, replace `:5173` with `:5174`.)*
 
 ### Taking an Order as a Waiter
-1. Sign in as the waiter and press **Take order** on any table.
+1. Sign in as the waiter, tap a table and press **Take order**.
 2. Add dishes, press **View cart**, choose the bill (asked only when the table already has an open one) and press **Send to kitchen**.
-3. **Table orders** on the same card shows who took each order, adds more to a bill, and cancels an order until the kitchen accepts it.
+3. Tap a table to open its popup. It shows who took each order, adds more to a bill, and cancels an order until the kitchen accepts it.
 
 If the connection drops while sending, press **Send again**: the same order is never placed twice. The waiter's phone shows a red alert when the kitchen rejects an order that staff took.
 
