@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { getEnv } from '../config/env.js';
+import { getEnv, isLocalAddress } from '../config/env.js';
 import { encryptQrToken } from '../utils/tokenCrypto.js';
 import { connectDB, disconnectDB, prisma } from '../config/db.js';
 import { hashPassword } from '../models/User.js';
@@ -12,6 +12,10 @@ const DEV_DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
 async function seed() {
   const env = getEnv();
+  // The demo staff have a password that anyone can read in this repository
+  if (env.nodeEnv === 'production' || !isLocalAddress(env.databaseUrl)) {
+    throw new Error('Demo data can only be added to a development database on this computer.');
+  }
   await connectDB(env.databaseUrl);
 
   // 1. Subscription plans
@@ -348,10 +352,7 @@ async function seed() {
     const area = i <= 12 ? 'Main floor' : 'Patio';
     const seats = i % 2 === 0 ? 4 : 2;
     const status = availableTableNumbers.has(num) ? 'Available' : 'Occupied';
-    const rawSeedQrToken =
-      env.nodeEnv === 'production'
-        ? crypto.randomBytes(24).toString('hex')
-        : `dev-qr-${cafe.slug}-table-${num}`;
+    const rawSeedQrToken = `dev-qr-${cafe.slug}-table-${num}`;
     const qrTokenHash = hashQrToken(rawSeedQrToken);
     const qrConfig = {
       destinationPath: `/customer/welcome?cafe=${cafe.slug}&table=${num}`,

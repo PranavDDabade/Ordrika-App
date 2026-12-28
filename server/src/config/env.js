@@ -3,6 +3,31 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const VALID_ENVS = ['development', 'test', 'production'];
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+/** True when an address points to this computer. */
+export function isLocalAddress(address) {
+  try {
+    return LOCAL_HOSTS.includes(new URL(address).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** On the live server a wrong site address would block every guest, or put dead links in emails. */
+function assertLiveAddress(name, address) {
+  let url;
+  try {
+    url = new URL(address);
+  } catch {
+    url = null;
+  }
+  if (url?.protocol !== 'https:' || isLocalAddress(address) || url.origin !== address) {
+    throw new Error(
+      `Invalid ${name} for the live server. Use the address of the guest app, e.g. https://app.yourcafe.com, without a path.`
+    );
+  }
+}
 
 export function validateEnv() {
   const nodeEnv = process.env.NODE_ENV || 'development';
@@ -36,6 +61,13 @@ export function validateEnv() {
     .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
+  if (nodeEnv === 'production') {
+    if (!process.env.CORS_ORIGIN?.trim()) {
+      throw new Error('CORS_ORIGIN is required on the live server: the address of the guest app.');
+    }
+    corsOrigins.forEach((origin) => assertLiveAddress('CORS_ORIGIN', origin));
+  }
+
   const jwtSecret = (process.env.JWT_SECRET || '').trim();
   if (!jwtSecret) {
     throw new Error(
@@ -44,6 +76,9 @@ export function validateEnv() {
   }
   if (jwtSecret.length < 32) {
     throw new Error('JWT_SECRET must be at least 32 characters long.');
+  }
+  if (nodeEnv === 'production' && jwtSecret.startsWith('replace-with')) {
+    throw new Error('JWT_SECRET still has the example value. Set a random one.');
   }
 
   const jwtExpiresIn = (process.env.JWT_EXPIRES_IN || '7d').trim();
@@ -119,6 +154,8 @@ export function validateEnv() {
 
   // Public URL of the customer app, used in links inside WhatsApp/SMS messages
   const publicAppUrl = (process.env.PUBLIC_APP_URL || corsOrigins[0] || '').trim().replace(/\/+$/, '');
+
+  if (nodeEnv === 'production') assertLiveAddress('PUBLIC_APP_URL', publicAppUrl);
 
   return {
     nodeEnv,

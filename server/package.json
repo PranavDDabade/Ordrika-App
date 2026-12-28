@@ -2,7 +2,7 @@
   "name": "cafeflow-server",
   "version": "0.1.0",
   "private": true,
-  "description": "CafeFlow Node.js + Express + MongoDB backend",
+  "description": "CafeFlow Node.js + Express + PostgreSQL backend",
   "type": "module",
   "main": "src/server.js",
   "scripts": {
@@ -15,6 +15,7 @@
     "prisma:studio": "prisma studio",
     "seed": "node src/seed/seedData.js",
     "create-super-admin": "node src/seed/createSuperAdmin.js",
+    "backup": "node scripts/backup.mjs",
     "seed:e2e": "node src/testing/seedE2ECommand.js",
     "cleanup:e2e": "node src/testing/cleanupE2ECommand.js",
     "test": "node scripts/runAllTests.mjs",
@@ -36,6 +37,7 @@
     "test:staff-orders": "node tests/staffOrders.test.js",
     "test:counter-orders": "node tests/counterOrders.test.js",
     "test:privacy": "node tests/privacy.test.js",
+    "test:production": "node tests/production.test.js",
     "test:upi": "node tests/upi.test.js",
     "test:session": "node tests/tableSession.test.js",
     "test:groups": "node tests/multiGroupSession.test.js",
@@ -51,12 +53,12 @@
     "express": "^4.21.2",
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.3",
+    "prisma": "^6.16.0",
     "razorpay": "^2.9.8",
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
     "nodemon": "^3.1.9",
-    "prisma": "^6.16.0",
     "socket.io-client": "^4.8.4"
   }
 }

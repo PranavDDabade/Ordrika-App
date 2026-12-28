@@ -39,7 +39,7 @@ export function resolveMenuImage(imageUrl) {
   }
 
   // Photos uploaded by the cafe (stored on the API server)
-  if (/^\/api\/assets\/[0-9a-f]{24}$/i.test(trimmed)) {
+  if (/^\/api\/assets\/[0-9a-f-]{36}$/i.test(trimmed)) {
     return resolveServerAssetUrl(trimmed);
   }
 

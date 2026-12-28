@@ -88,6 +88,8 @@ Creates the demo cafe (`Willow & Oak`), menu items, 18 tables, sample orders, su
 npm --prefix server run seed
 ```
 
+This only works for a development database on this computer. To put CafeFlow online, see [GO_LIVE.md](GO_LIVE.md).
+
 ### Step 2 — Start Backend & Frontend Together (One Command from Root)
 
 Run both the Backend (`http://localhost:5000`) and Frontend (`http://localhost:5173`) from the root folder:
@@ -283,6 +285,7 @@ npm --prefix server run test:performance # fewer database round trips, index use
 npm --prefix server run test:safety      # wrong passwords, signing staff out, error log, health check, cafe's day
 npm --prefix server run test:staff-orders # orders a waiter takes: prices, stock, bills, cancelling
 npm --prefix server run test:counter-orders # takeaway and counter orders: paying, handing over, refunds
+npm --prefix server run test:production # live settings, demo data kept out, hosting file
 npm --prefix server run test:upi         # direct UPI: settings, guest claims, staff confirm/reject, waiter scope
 ```
 
