@@ -28,10 +28,12 @@ export function parseDurationToMs(expiresIn) {
 /**
  * Signs a minimal JWT payload containing only userId, role, and sessionId.
  */
-export function signAccessToken({ userId, role, sessionId }, options = {}) {
+export function signAccessToken({ userId, role, sessionId, expiresAt }, options = {}) {
   const env = getEnv();
   const secret = options.secret || env.jwtSecret;
-  const expiresIn = options.expiresIn || env.jwtExpiresIn;
+  const expiresIn = expiresAt
+    ? Math.floor((expiresAt.getTime() - Date.now()) / 1000)
+    : options.expiresIn || env.jwtExpiresIn;
 
   return jwt.sign(
     {

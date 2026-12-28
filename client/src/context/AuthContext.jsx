@@ -2,32 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ApiError, configureApiAuth } from '../services/apiClient';
 import * as authService from '../services/authService';
 import { disconnectSocket } from '../services/socketClient';
-
-const STAFF_TOKEN_STORAGE_KEY = 'cafeflow_staff_token';
+import { clearStoredToken, readStoredToken, writeStoredToken } from '../utils/staffTokenStorage.js';
 
 const RETRY_SIGN_IN_CHECK_MS = 10000;
 
 const AuthContext = createContext(null);
-
-function readStoredToken() {
-  try {
-    return window.sessionStorage.getItem(STAFF_TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredToken(token) {
-  try {
-    if (token) {
-      window.sessionStorage.setItem(STAFF_TOKEN_STORAGE_KEY, token);
-    } else {
-      window.sessionStorage.removeItem(STAFF_TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota / private mode restrictions
-  }
-}
 
 export function AuthProvider({ children }) {
   const [token, setToken] = useState(() => readStoredToken());
@@ -40,7 +19,7 @@ export function AuthProvider({ children }) {
 
   const clearLocalSession = useCallback((errorInfo = null) => {
     disconnectSocket();
-    writeStoredToken(null);
+    clearStoredToken();
     tokenRef.current = null;
     setToken(null);
     setUser(null);
@@ -89,6 +68,9 @@ export function AuthProvider({ children }) {
           type: 'auth',
           message: err?.message || 'Your session expired or was revoked. Please sign in again.',
         });
+        // A tab left open since yesterday can use today's sign-in from another tab
+        const newer = err?.status === 401 ? readStoredToken() : null;
+        if (newer && newer !== activeToken) return validateSessionToken(newer);
         return null;
       } finally {
         setIsLoading(false);
@@ -135,7 +117,8 @@ export function AuthProvider({ children }) {
   }, []);
 
   useEffect(() => {
-    const initialToken = readStoredToken();
+    // Not read again: by now the page may have moved on to the sign-in page
+    const initialToken = tokenRef.current;
     if (!initialToken) {
       setIsLoading(false);
       return;
@@ -161,7 +144,7 @@ export function AuthProvider({ children }) {
       throw new ApiError('Unexpected authentication response from server.', { status: 500 });
     }
 
-    writeStoredToken(result.token);
+    writeStoredToken(result.token, result.user.role);
     tokenRef.current = result.token;
     setToken(result.token);
     setUser(result.user);
@@ -176,7 +159,7 @@ export function AuthProvider({ children }) {
       throw new ApiError('Unexpected registration response from server.', { status: 500 });
     }
 
-    writeStoredToken(result.token);
+    writeStoredToken(result.token, result.user.role);
     tokenRef.current = result.token;
     setToken(result.token);
     setUser(result.user);

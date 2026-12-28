@@ -39,7 +39,7 @@ This guide documents how to run isolated, multi-session browser E2E verification
 
 ## 3. Five Independent Browser Sessions
 
-Each role stores auth/QR context in `sessionStorage`, so open **5 separate browser profiles or Incognito/InPrivate windows** (or 5 distinct Playwright `BrowserContext`s):
+A browser remembers one staff sign-in per area and one guest per table, so open **5 separate browser profiles or Incognito/InPrivate windows** (or 5 distinct Playwright `BrowserContext`s):
 
 1. **Customer (Mobile viewport 390×884)**:
    - Open `http://localhost:5174/customer/welcome?cafe=e2e-cedar-roasters&table=01&token=e2e-qr-e2e-cedar-roasters-table-01`

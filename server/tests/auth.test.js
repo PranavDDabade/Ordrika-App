@@ -502,3 +502,28 @@ test('15. Invitation acceptance: expired token rejected, valid token activates o
   assert.equal(loginAfterAccept.status, 200);
   assert.equal(loginAfterAccept.data.data.user.status, 'Active');
 });
+
+test('Staff sign in once a day: the session ends at 4 am, cafe time', async () => {
+  const { staffSessionExpiry } = await import('../src/utils/staffSession.js');
+  const endsAt = (timezone, now) => staffSessionExpiry(timezone, new Date(now)).toISOString();
+  // 9:00, 15:30 and 18:00 in India; an evening sign-in lasts through the next day
+  assert.equal(endsAt('Asia/Kolkata', '2026-12-28T03:30:00Z'), '2026-12-28T22:30:00.000Z');
+  assert.equal(endsAt('Asia/Kolkata', '2026-12-28T10:00:00Z'), '2026-12-28T22:30:00.000Z');
+  assert.equal(endsAt('Asia/Kolkata', '2026-12-28T12:30:00Z'), '2026-12-29T22:30:00.000Z');
+  // 1:00 at night
+  assert.equal(endsAt('Asia/Kolkata', '2026-12-27T19:30:00Z'), '2026-12-28T22:30:00.000Z');
+  assert.equal(endsAt('America/New_York', '2026-12-28T14:00:00Z'), '2026-12-29T09:00:00.000Z');
+
+  const before = Date.now();
+  const res = await apiRequest('/api/auth/login', {
+    method: 'POST',
+    body: { email: 'waiter@willow-demo.local', password: DEMO_PASSWORD },
+  });
+  assert.equal(res.status, 200);
+  const { token, expiresAt } = res.data.data;
+  const hours = (new Date(expiresAt).getTime() - before) / 3600000;
+  assert.ok(hours >= 12 && hours <= 37, `lasts ${hours} hours`);
+  const cafe = await prisma.cafe.findUnique({ where: { slug: 'willow-and-oak' }, select: { timezone: true } });
+  assert.equal(expiresAt, staffSessionExpiry(cafe.timezone).toISOString());
+  assert.ok(Math.abs(jwt.decode(token).exp * 1000 - new Date(expiresAt).getTime()) <= 2000);
+});

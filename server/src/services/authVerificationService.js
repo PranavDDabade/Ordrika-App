@@ -92,7 +92,7 @@ export async function verifyAuthenticatedAccessToken(token) {
     decoded = verifyAccessToken(token.trim());
   } catch (err) {
     if (err.name === 'TokenExpiredError') {
-      throw createAuthError('Authentication token has expired.', 401);
+      throw createAuthError('Your sign-in has expired. Please sign in again.', 401);
     }
     throw createAuthError('Invalid authentication token.', 401);
   }

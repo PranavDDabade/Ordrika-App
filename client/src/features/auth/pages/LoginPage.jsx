@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { AlertCircle, ArrowLeft, Building2, CheckCircle2, Eye, EyeOff, Lock, Mail } from 'lucide-react';
+import SessionCheckScreen from '../../../components/auth/SessionCheckScreen.jsx';
 import { useAuth } from '../../../context/AuthContext';
 import { formatRoleLabel, resolvePostLoginDestination } from '../../../utils/roleRouting';
 
@@ -10,7 +11,7 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { user, isAuthenticated, isLoading, login, sessionError, clearSessionError } = useAuth();
+  const { user, token, isAuthenticated, isLoading, login, sessionError, clearSessionError } = useAuth();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,6 +38,8 @@ export default function LoginPage() {
     const destination = resolvePostLoginDestination(location.state?.from, user.role);
     return <Navigate to={destination} replace />;
   }
+  // Already signed in, but the server has not answered yet: no need for the password
+  if (token && !user) return <SessionCheckScreen />;
 
   const getMembershipKey = (membership) =>
     `${membership?.cafeId ?? 'platform'}::${membership?.role || ''}`;

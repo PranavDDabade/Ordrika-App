@@ -25,7 +25,7 @@ export async function login({ email, password, cafeId, cafeSlug }) {
     return {
       requiresCafeSelection: false,
       token: response?.data?.token || null,
-      expiresIn: response?.data?.expiresIn || null,
+      expiresAt: response?.data?.expiresAt || null,
       user: response?.data?.user || null,
     };
   } catch (err) {
@@ -121,7 +121,7 @@ export async function registerCafeOwner({
 
   return {
     token: response?.data?.token || null,
-    expiresIn: response?.data?.expiresIn || null,
+    expiresAt: response?.data?.expiresAt || null,
     user: response?.data?.user || null,
   };
 }

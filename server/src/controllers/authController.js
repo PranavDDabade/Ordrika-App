@@ -11,8 +11,8 @@ import {
   removeUserSession,
   sanitizeUser,
 } from '../models/User.js';
-import { getEnv } from '../config/env.js';
-import { parseDurationToMs, signAccessToken } from '../utils/jwt.js';
+import { signAccessToken } from '../utils/jwt.js';
+import { staffSessionExpiry } from '../utils/staffSession.js';
 import { isValidIanaTimezone } from '../utils/timezone.js';
 import { formatBranding } from '../services/brandingService.js';
 import { createSignupSubscription } from '../services/subscription/subscriptionAccessService.js';
@@ -106,7 +106,7 @@ export async function login(req, res, next) {
       where,
       include: {
         cafe: {
-          select: { id: true, name: true, slug: true, status: true, location: true, branding: true },
+          select: { id: true, name: true, slug: true, status: true, location: true, branding: true, timezone: true },
         },
       },
     });
@@ -176,9 +176,8 @@ export async function login(req, res, next) {
       );
     }
 
-    const env = getEnv();
     const sessionId = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtExpiresIn));
+    const expiresAt = staffSessionExpiry(user.cafe?.timezone);
 
     const nextSessions = appendUserSession(user.activeSessions, sessionId, expiresAt);
     const updatedUser = await prisma.user.update({
@@ -198,13 +197,14 @@ export async function login(req, res, next) {
       userId: String(updatedUser.id),
       role: updatedUser.role,
       sessionId,
+      expiresAt,
     });
 
     return res.status(200).json({
       ok: true,
       data: {
         token,
-        expiresIn: env.jwtExpiresIn,
+        expiresAt,
         user: serializeAuthUser(updatedUser, updatedUser.cafe),
       },
     });
@@ -376,10 +376,9 @@ export async function registerCafeOwner(req, res, next) {
       return next(createHttpError(`Invalid timezone "${timezone}".`, 400));
     }
 
-    const env = getEnv();
     const passwordHash = await hashPassword(password);
     const sessionId = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + parseDurationToMs(env.jwtExpiresIn));
+    const expiresAt = staffSessionExpiry(timezone);
     const initialSessions = appendUserSession([], sessionId, expiresAt);
 
     let createdCafe = null;
@@ -472,6 +471,7 @@ export async function registerCafeOwner(req, res, next) {
       userId: String(createdOwner.id),
       role: createdOwner.role,
       sessionId,
+      expiresAt,
     });
 
     const trial = createdSubscription?.trial;
@@ -497,7 +497,7 @@ export async function registerCafeOwner(req, res, next) {
       message: 'Cafe and owner account created successfully.',
       data: {
         token,
-        expiresIn: env.jwtExpiresIn,
+        expiresAt,
         user: serializeAuthUser(createdOwner, createdCafe),
       },
     });

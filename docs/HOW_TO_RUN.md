@@ -144,7 +144,7 @@ When a screen shows "error code 1A2B3C4D", search the server log for that code t
 
 ## 7. Accessing Each Role in the Browser
 
-Because staff authentication tokens (`sessionStorage`) and customer QR sessions are stored per browser window, open **separate Incognito / InPrivate windows (or browser profiles)** for each role you want to test simultaneously.
+Staff sign in once a day: the browser remembers one sign-in for each area (admin, kitchen, waiter) until 4 am in the cafe's timezone. To test two people of the same role, or several guests, open **separate Incognito / InPrivate windows (or browser profiles)** for each role you want to test simultaneously.
 
 ### Demo Mode Accounts (Port `5173` or Preview `5174` against Dev DB)
 Default password (`SEED_DEMO_PASSWORD`): `CafeFlowDev!2026`
