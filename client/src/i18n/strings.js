@@ -426,6 +426,36 @@ export const STRINGS = {
   'refund.failedExtra': ["Your extra payment could not be refunded automatically yet. The cafe has been alerted. Please show this screen to a staff member.", "आपका अतिरिक्त भुगतान अभी अपने-आप नहीं लौट सका। कैफ़े को सूचना दे दी गई है। कृपया यह स्क्रीन स्टाफ़ को दिखाएँ।", "तुमचे जादा पैसे अजून आपोआप परत होऊ शकले नाहीत. कॅफेला कळवले आहे. कृपया ही स्क्रीन कर्मचाऱ्यांना दाखवा."],
   'wait.usual': ["Orders are usually ready in about {n} min right now.", "अभी ऑर्डर आमतौर पर लगभग {n} मिनट में तैयार होते हैं।", "सध्या ऑर्डर साधारण {n} मिनिटांत तयार होतात."],
 
+  // Connection
+  'connection.lost': [
+    'No connection. What you see may be out of date.',
+    'कनेक्शन नहीं है। यहाँ दिख रही जानकारी पुरानी हो सकती है।',
+    'कनेक्शन नाही. येथे दिसणारी माहिती जुनी असू शकते.',
+  ],
+  'screen.failedTitle': ['This page could not be opened', 'यह पेज नहीं खुल सका', 'हे पेज उघडता आले नाही'],
+  'screen.failedBody': [
+    'Check your connection, then try again.',
+    'अपना कनेक्शन जाँचें, फिर कोशिश करें।',
+    'तुमचे कनेक्शन तपासा आणि पुन्हा प्रयत्न करा.',
+  ],
+  'screen.stillOffline': [
+    'There is still no connection. This page will open by itself when it is back.',
+    'अभी भी कनेक्शन नहीं है। कनेक्शन आते ही यह पेज अपने आप खुल जाएगा।',
+    'अजूनही कनेक्शन नाही. कनेक्शन आल्यावर हे पेज आपोआप उघडेल.',
+  ],
+  'unsent.title': ['We’re not sure your order arrived', 'पता नहीं चला कि आपका ऑर्डर पहुँचा या नहीं', 'तुमची ऑर्डर पोहोचली की नाही हे कळले नाही'],
+  'unsent.body': [
+    'The connection broke before we got an answer. Tap below to check: your order can’t be placed twice this way. If it doesn’t work, please ask the staff.',
+    'जवाब मिलने से पहले कनेक्शन टूट गया। जाँचने के लिए नीचे दबाएँ: इससे आपका ऑर्डर दो बार नहीं जाएगा। काम न करे तो स्टाफ़ से पूछें।',
+    'उत्तर मिळण्याआधी कनेक्शन तुटले. तपासण्यासाठी खाली दाबा: यामुळे तुमची ऑर्डर दोनदा जाणार नाही. जमले नाही तर कर्मचाऱ्यांना विचारा.',
+  ],
+  'unsent.button': ['Check and send again', 'जाँचें और फिर भेजें', 'तपासा आणि पुन्हा पाठवा'],
+  'unsent.stillNoAnswer': [
+    'Still no answer. Please try again in a moment.',
+    'अभी भी जवाब नहीं मिला। थोड़ी देर में फिर कोशिश करें।',
+    'अजून उत्तर मिळाले नाही. थोड्या वेळाने पुन्हा प्रयत्न करा.',
+  ],
+
   // Privacy notice
   'privacy.link': ['Privacy', 'गोपनीयता', 'गोपनीयता'],
   'privacy.title': ['Your details and privacy', 'आपकी जानकारी और गोपनीयता', 'तुमची माहिती आणि गोपनीयता'],

@@ -213,6 +213,24 @@ Guests can read how their details are used from **Privacy** on the welcome page 
 
 This needs the database update `20261230000000_add_offer_consents`.
 
+### When the Connection Drops
+A red bar, **No connection. What you see may be out of date**, appears on every screen and goes away by itself when the connection is back. CafeFlow needs the internet to take orders; it does not work offline.
+
+| Screen | What happens | What to do |
+|---|---|---|
+| Guest's phone | An order without an answer is kept, also after a refresh | Tap **Check and send again**. It can't place the order twice |
+| Waiter or counter order | The unanswered order is kept on that screen | Send the same order again from that screen |
+| Payment on a table bill | It is never sent again by itself. If the bill changed, nothing is recorded and the new amount is shown | Check the bill before collecting again |
+| Kitchen, **Auto-print tickets** on | Orders that came in during the break print when it is back. After a reload, unprinted orders are listed first | Press **Print** or **Already done** |
+
+- CafeFlow remembers what was *sent* to the printer, on that device only. It can't tell whether the paper came out, so check the board after a paper jam.
+- Don't reload a page while the bar is showing: the page can't open without a connection.
+
+**Backup for the cafe**
+1. Keep a phone with mobile data ready and connect the kitchen device and one staff device to its hotspot.
+2. If that fails too, write each order on paper with the table number, time, dishes and allergies, and hand it to the kitchen.
+3. When the connection is back, first look at the board for orders that did arrive. Then enter only the missing paper orders and tick them off.
+
 ### Isolated E2E Fixture Accounts (Port `5174` against Test Backend `5050`)
 Password = `<your E2E_FIXTURE_PASSWORD in server/.env.test>`
 

@@ -6,6 +6,7 @@ import { useRejectedOrderAlerts } from '../hooks/useRejectedOrderAlerts.js';
 import WaiterBottomNav from '../components/WaiterBottomNav';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as waiterService from '../../../services/waiterService.js';
+import { useBackOnline } from '../../../utils/connection.js';
 import { playNotificationSound } from '../../../utils/notificationSound.js';
 
 const WAITER_SOCKET_EVENTS = [
@@ -48,6 +49,8 @@ export default function WaiterLayout() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // A live update that could not be loaded is not announced again, so keep trying
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [acknowledgingRequestId, setAcknowledgingRequestId] = useState(null);
   const [servingOrderNumber, setServingOrderNumber] = useState(null);
@@ -77,7 +80,9 @@ export default function WaiterLayout() {
       setAssistanceRequests(assistanceRes.requests);
       setStats(statsRes);
       setErrorMessage('');
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       setErrorMessage(err?.message || 'Unable to load floor updates right now.');
     } finally {
       setIsLoading(false);
@@ -130,14 +135,16 @@ export default function WaiterLayout() {
     },
   });
 
-  // Fallback polling only while disconnected
+  // Fallback polling only while disconnected or the last load failed
   useEffect(() => {
-    if (connectionState === 'connected') return undefined;
+    if (connectionState === 'connected' && !loadFailed) return undefined;
     const timer = window.setInterval(() => {
       loadWaiterWorkspace({ silent: true });
     }, 20000);
     return () => window.clearInterval(timer);
-  }, [connectionState, loadWaiterWorkspace]);
+  }, [connectionState, loadFailed, loadWaiterWorkspace]);
+
+  useBackOnline(() => loadWaiterWorkspace({ silent: true }));
 
   const acknowledgeAssistance = useCallback(
     async (requestId) => {

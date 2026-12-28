@@ -5,6 +5,8 @@ import { disconnectSocket } from '../services/socketClient';
 
 const STAFF_TOKEN_STORAGE_KEY = 'cafeflow_staff_token';
 
+const RETRY_SIGN_IN_CHECK_MS = 10000;
+
 const AuthContext = createContext(null);
 
 function readStoredToken() {
@@ -140,6 +142,13 @@ export function AuthProvider({ children }) {
     }
     validateSessionToken(initialToken);
   }, [validateSessionToken]);
+
+  // Opened without a connection: keep trying, so a kitchen screen comes back by itself
+  useEffect(() => {
+    if (sessionError?.type !== 'network' || !token) return undefined;
+    const timer = window.setTimeout(() => validateSessionToken(tokenRef.current), RETRY_SIGN_IN_CHECK_MS);
+    return () => window.clearTimeout(timer);
+  }, [sessionError, token, validateSessionToken]);
 
   const login = useCallback(async ({ email, password, cafeId, cafeSlug }) => {
     const result = await authService.login({ email, password, cafeId, cafeSlug });

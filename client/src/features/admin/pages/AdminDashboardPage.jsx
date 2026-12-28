@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { useAuth } from '../../../context/AuthContext';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as adminService from '../../../services/adminService.js';
+import { useBackOnline } from '../../../utils/connection.js';
 import { formatPaise } from '../../../utils/currency.js';
 import Sidebar from '../components/Sidebar';
 import TopToolbar from '../components/TopToolbar';
@@ -93,6 +94,8 @@ export default function AdminDashboardPage({ section = 'overview' }) {
     }, 20000);
     return () => window.clearInterval(timer);
   }, [connectionState]);
+
+  useBackOnline(() => setRealtimeTick((t) => t + 1));
 
   const loadDashboardOverview = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {

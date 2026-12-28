@@ -14,6 +14,7 @@ import {
   writeOrderSessions,
   writeTableSitting,
 } from '../utils/customerStorage.js';
+import { useBackOnline } from '../utils/connection.js';
 import { useCustomerSocket } from '../hooks/useCustomerSocket.js';
 import { subscribeBrandingBroadcast, useCafeTheme } from '../theme/useCafeTheme.js';
 import { useI18n } from '../i18n/I18nProvider.jsx';
@@ -824,6 +825,8 @@ export function CustomerSessionProvider({ children }) {
     document.addEventListener('visibilitychange', handleVisible);
     return () => document.removeEventListener('visibilitychange', handleVisible);
   }, [isCustomerRoute, refreshOpenOrders]);
+
+  useBackOnline(refreshOpenOrders);
 
   const hasOpenOrders = openOrderSessions.length > 0;
 

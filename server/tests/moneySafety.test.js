@@ -403,6 +403,31 @@ test('7. Paying a whole bill records each order with its method', async () => {
   }
 });
 
+test('7b. A bill that changed after staff looked at it is not recorded as paid', async () => {
+  const table = await joinTable(await newTable());
+  const first = await placeServed(table);
+  // The waiter's screen shows one tea; another is ordered before they tap Paid
+  const { number: second } = await place(table);
+  const stale = await payParty(table, { paymentMethod: 'cash', amountPaise: PRICE });
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
+  assert.equal(stale.body.error.code, 'BILL_CHANGED');
+  assert.equal(stale.body.error.details.duePaise, 2 * PRICE);
+  for (const number of [first, second]) {
+    const order = await orderRow(number);
+    assert.equal(order.paymentStatus, 'Pending');
+    assert.equal(order.counterPayments.length, 0);
+  }
+  assert.equal((await payParty(table, { paymentMethod: 'cash', amountPaise: '100' })).status, 400);
+
+  const right = { paymentMethod: 'cash', amountPaise: 2 * PRICE };
+  assert.equal((await payParty(table, right)).status, 200);
+  // The answer was lost and staff tap again: refused, and still recorded once
+  assert.notEqual((await payParty(table, right)).status, 200);
+  for (const number of [first, second]) {
+    assert.equal((await orderRow(number)).counterPayments.length, 1);
+  }
+});
+
 test('8. Cancelling a paid counter order leaves a refund to give, recorded once', async () => {
   const table = await joinTable(await newTable());
   const { number } = await place(table);

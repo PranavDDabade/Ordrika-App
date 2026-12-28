@@ -1185,6 +1185,11 @@ export async function getStaffBillingPartyBill({ cafeId, user, tableId, partyId 
 
 export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, partyId, body = {} }) {
   const method = parseCounterMethod(body?.paymentMethod);
+  // What the staff member's screen said is due. Pages opened before this existed don't send it.
+  const seenPaise = body?.amountPaise;
+  if (seenPaise !== undefined && !Number.isInteger(seenPaise)) {
+    throw sessionError('The amount to collect must be a whole number of paise.', 400);
+  }
   const table = await loadStaffTable({ cafeId, user, tableId });
   const session = await findOpenSession({ cafeId, tableId: table.id });
   if (!session) throw sessionError('This table has no open session.', 404, 'NO_OPEN_SESSION');
@@ -1215,6 +1220,15 @@ export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, pa
     });
     if (unpaid.length === 0) {
       throw sessionError('There is nothing left to collect on this bill.', 409, 'NOTHING_TO_COLLECT');
+    }
+    const duePaise = unpaid.reduce((sum, ord) => sum + (ord.totalPaise || 0), 0);
+    if (seenPaise !== undefined && seenPaise !== duePaise) {
+      throw sessionError(
+        `This bill changed: ₹${(duePaise / 100).toFixed(2)} is due now, not ₹${(seenPaise / 100).toFixed(2)}. Nothing was recorded. Check the bill with the guests, then collect again.`,
+        409,
+        'BILL_CHANGED',
+        { duePaise }
+      );
     }
     assertNoUpiClaim(unpaid);
     for (const ord of unpaid) {

@@ -5,6 +5,7 @@ import Modal from '../../../components/ui/Modal.jsx';
 import * as waiterService from '../../../services/waiterService.js';
 import * as adminService from '../../../services/adminService.js';
 import PaymentMethodButtons from '../../../components/staff/PaymentMethodButtons.jsx';
+import { outcomeUnknown } from '../../../hooks/useOrderSending.js';
 
 const APIS = {
   waiter: {
@@ -58,6 +59,8 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const [overrideReason, setOverrideReason] = useState('');
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
+  // Why a payment was not recorded. Unlike `error`, it stays when the bill refreshes
+  const [paymentNotice, setPaymentNotice] = useState('');
   const [blockers, setBlockers] = useState([]);
   const [busy, setBusy] = useState('');
   const [activePartyBill, setActivePartyBill] = useState(null);
@@ -96,6 +99,7 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
   const run = async (kind, action) => {
     setBusy(kind);
     setError('');
+    setPaymentNotice('');
     setBlockers([]);
     try {
       await action();
@@ -109,6 +113,18 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
     } catch (err) {
       const found = err?.data?.error?.details?.blockers;
       if (Array.isArray(found) && found.length) setBlockers(found);
+      // Show the bill as it is now, whatever became of the payment
+      if (kind.startsWith('pay-')) {
+        setPaymentNotice(
+          outcomeUnknown(err)
+            ? 'No clear answer from the server, so this payment may already be recorded. Once you are connected, check the bill again before collecting anything.'
+            : err?.message || 'This payment was not recorded.'
+        );
+        setPayingPartyId('');
+        setActivePartyBill(null);
+        await load();
+        return;
+      }
       setError(err?.message || 'Something went wrong.');
     } finally {
       setBusy('');
@@ -144,7 +160,15 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
 
   return (
       <Modal title={`Table ${table.number}`} onClose={onClose} maxWidth="max-w-[520px]">
-        {!data && !error && <p className="font-sans text-[13px] text-muted">Loading…</p>}
+        {paymentNotice && (
+          <p
+            role="alert"
+            className="sticky top-0 z-10 mb-4 rounded-md bg-warning px-3 py-2.5 font-sans font-semibold text-[13px] leading-[19px] text-text shadow-card"
+          >
+            {paymentNotice}
+          </p>
+        )}
+        {!data && !error && !paymentNotice && <p className="font-sans text-[13px] text-muted">Loading…</p>}
         {!data && error && <p className="font-sans text-[13px] text-danger">{error}</p>}
         {data && (
           <div className="flex flex-col gap-4" data-testid="table-session-sheet">
@@ -339,7 +363,7 @@ export default function TableSessionSheet({ table, onClose, onChanged, area = 'w
                               disabled={Boolean(busy)}
                               onPick={(method) =>
                                 run(`pay-${party.id}`, async () => {
-                                  await api.markPartyPaid(table.id, party.id, method);
+                                  await api.markPartyPaid(table.id, party.id, method, party.totals.outstandingPaise);
                                   setPayingPartyId('');
                                   if (activePartyBill?.billingPartyId === party.id) {
                                     setActivePartyBill(null);

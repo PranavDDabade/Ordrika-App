@@ -1,5 +1,13 @@
 import { io } from 'socket.io-client';
 import { API_BASE_URL } from './apiClient.js';
+import { checkConnection } from '../utils/connection.js';
+
+/** A screen that is only waiting for news learns from this that the connection is gone. */
+function watchConnection(socket) {
+  socket.on('disconnect', checkConnection);
+  socket.on('connect_error', checkConnection);
+  return socket;
+}
 
 function resolveSocketBaseUrl() {
   const explicitUrl = import.meta.env?.VITE_SOCKET_URL;
@@ -54,7 +62,7 @@ export function connectStaffSocket(token) {
     transports: ['websocket', 'polling'],
   });
 
-  return socketInstance;
+  return watchConnection(socketInstance);
 }
 
 /**
@@ -122,7 +130,7 @@ export function connectCustomerSocket({ cafeSlug, qrToken, orderNumber, tracking
     transports: ['websocket', 'polling'],
   });
 
-  return customerSocketInstance;
+  return watchConnection(customerSocketInstance);
 }
 
 /**

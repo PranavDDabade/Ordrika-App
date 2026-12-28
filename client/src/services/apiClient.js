@@ -1,3 +1,5 @@
+import { checkConnection, reportReached, setHealthUrl } from '../utils/connection.js';
+
 const DEFAULT_API_BASE_URL = 'http://localhost:5000/api';
 
 function normalizeBaseUrl(rawUrl, fallbackHost) {
@@ -16,6 +18,13 @@ export const API_BASE_URL = normalizeBaseUrl(
   import.meta.env?.VITE_API_BASE_URL,
   import.meta.env?.VITE_API_HOST
 );
+
+setHealthUrl(`${API_BASE_URL}/health`);
+
+// Give up waiting after this. The server may still have done what was asked, so nothing that
+// changes data is ever sent again by itself.
+const REQUEST_TIMEOUT_MS = 20000;
+const UPLOAD_TIMEOUT_MS = 60000;
 
 /** Origin of the API server (API_BASE_URL without the trailing /api). */
 export const API_ORIGIN = API_BASE_URL.replace(/\/api$/, '');
@@ -120,6 +129,7 @@ async function request(
     auth = true,
     signal,
     skipUnauthorizedHandler = false,
+    timeoutMs,
   } = {}
 ) {
   const requestHeaders = {
@@ -137,7 +147,15 @@ async function request(
     requestHeaders.Authorization = `Bearer ${activeToken}`;
   }
 
+  const isUpload = isBinary || body instanceof FormData;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  if (signal?.aborted) cancel();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const timer = globalThis.setTimeout(cancel, timeoutMs ?? (isUpload ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS));
+
   let response;
+  let data;
   try {
     response = await fetch(resolveUrl(path), {
       method,
@@ -145,22 +163,26 @@ async function request(
       body:
         body === undefined
           ? undefined
-          : body instanceof FormData || isBinary
+          : isUpload
             ? body
             : JSON.stringify(body),
-      signal,
+      signal: controller.signal,
     });
+    // The connection can also break while the answer is coming in
+    data = await parseResponseBody(response);
   } catch (err) {
-    if (err?.name === 'AbortError') {
-      throw err;
-    }
+    // The caller no longer wants the answer
+    if (signal?.aborted) throw err;
+    checkConnection();
     throw new ApiError('Unable to reach the CafeFlow server. Check your connection and try again.', {
       status: 0,
       isNetworkError: true,
     });
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
   }
-
-  const data = await parseResponseBody(response);
+  reportReached();
 
   if (!response.ok) {
     const message = extractErrorMessage(data, response.status);

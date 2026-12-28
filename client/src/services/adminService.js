@@ -126,10 +126,6 @@ export async function recordAdminCounterRefund(orderNumber, paymentMethod) {
 
 // ─── COUNTER (orders without a table) ─────────────────────────────────────────
 
-// Give up waiting after this; the screen then says the outcome is unknown
-const COUNTER_TIMEOUT_MS = 20000;
-const counterTimeout = () => ({ signal: globalThis.AbortSignal?.timeout?.(COUNTER_TIMEOUT_MS) });
-
 export async function getCounterMenu() {
   const res = await apiClient.get('/admin/counter/menu');
   return {
@@ -141,21 +137,20 @@ export async function getCounterMenu() {
 
 /** The exact total for { items, couponCode } right now. Places nothing. */
 export async function getCounterTotal(basket) {
-  const res = await apiClient.post('/admin/counter/total', basket, counterTimeout());
+  const res = await apiClient.post('/admin/counter/total', basket);
   return res.data.total;
 }
 
 /** Sending the same `idempotencyKey` again returns the first order instead of placing another. */
 export async function placeCounterOrder({ idempotencyKey, body }) {
-  const res = await apiClient.post('/admin/counter/orders', { ...body, idempotencyKey }, counterTimeout());
+  const res = await apiClient.post('/admin/counter/orders', { ...body, idempotencyKey });
   return res.data.order;
 }
 
 export async function payCounterOrder(orderNumber, paymentMethod) {
   const res = await apiClient.post(
     `/admin/counter/orders/${encodeURIComponent(String(orderNumber))}/pay`,
-    { paymentMethod },
-    counterTimeout()
+    { paymentMethod }
   );
   return res.data.order;
 }
@@ -167,8 +162,7 @@ export async function payCounterOrder(orderNumber, paymentMethod) {
 export async function handOverCounterOrder(orderNumber, settlement = {}) {
   const res = await apiClient.post(
     `/admin/counter/orders/${encodeURIComponent(String(orderNumber))}/hand-over`,
-    settlement,
-    counterTimeout()
+    settlement
   );
   return res.data.order;
 }
@@ -277,10 +271,10 @@ export async function getAdminBillingPartyBill(tableId, partyId) {
   return res?.data?.bill || null;
 }
 
-export async function markAdminBillingPartyPaid(tableId, partyId, paymentMethod) {
+export async function markAdminBillingPartyPaid(tableId, partyId, paymentMethod, amountPaise) {
   const res = await apiClient.post(
     `/admin/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
-    { paymentMethod }
+    { paymentMethod, amountPaise }
   );
   return res?.data || null;
 }

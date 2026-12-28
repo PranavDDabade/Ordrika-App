@@ -84,7 +84,11 @@ export function writeOrderSessions(sessions) {
   }
 }
 
-/** Remembers the idempotency key across reloads, so a retry never creates a second order. */
+/**
+ * { fingerprint, key } of the cart being checked out, plus { order, lines } from the
+ * moment an order is sent until the server says what became of it. Kept across reloads, so a retry
+ * never creates a second order.
+ */
 export function readCheckoutDraft() {
   return safeGet(CHECKOUT_DRAFT_KEY);
 }

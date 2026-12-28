@@ -1,10 +1,15 @@
+import { useOnline } from '../../../utils/connection.js';
+
 export default function KitchenStatusBar({ connectionState = 'connecting', syncText }) {
-  const isConnected = connectionState === 'connected';
-  const statusCopy = isConnected
+  const online = useOnline();
+  const isConnected = online && connectionState === 'connected';
+  const statusCopy = !online
+    ? 'No connection · New orders are not coming in'
+    : isConnected
     ? 'Connected · Orders sync automatically'
     : connectionState === 'connecting'
       ? 'Connecting to live order stream…'
-      : 'Realtime paused · Auto-refresh fallback active';
+      : 'Live updates paused · Checking every 20 seconds';
 
   return (
     <footer className="sticky bottom-0 z-10 w-full bg-surface px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">

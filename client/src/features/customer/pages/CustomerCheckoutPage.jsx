@@ -24,6 +24,7 @@ import {
   writeGuestDetails,
 } from '../../../utils/customerStorage.js';
 import { isAwaitingOnlinePayment } from '../../../utils/orderDisplay.js';
+import { outcomeUnknown } from '../../../hooks/useOrderSending.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
 import CustomerShell from '../components/CustomerShell.jsx';
@@ -74,6 +75,17 @@ function CheckoutContent() {
   const [startingNewBill, setStartingNewBill] = useState(false);
   const { t, lang } = useI18n();
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  // An order that was sent without a clear answer, also after a refresh. It is only sent again
+  // exactly as it was, so the server can recognise it.
+  const [unsentDraft, setUnsentDraft] = useState(() => {
+    const draft = readCheckoutDraft();
+    return draft?.order ? draft : null;
+  });
+  const unsent =
+    unsentDraft?.order.cafeSlug === qrCredentials?.cafeSlug &&
+    unsentDraft?.order.qrToken === qrCredentials?.qrToken
+      ? unsentDraft
+      : null;
 
   const closePrivacy = useCallback(() => setPrivacyOpen(false), []);
 
@@ -92,6 +104,7 @@ function CheckoutContent() {
     hasUnavailableItems,
     cartReviewNotice,
     clearCart,
+    decrementLine,
     revalidateCartForCheckout,
   } = useCustomerCart();
 
@@ -272,6 +285,88 @@ function CheckoutContent() {
     }
   };
 
+  /** Takes what was ordered out of the cart. Dishes added since then stay for a next order. */
+  const removeOrderedFromCart = (draft) => {
+    if (draft.fingerprint === cartFingerprint) {
+      clearCart();
+      return;
+    }
+    const sameLine = (a, b) =>
+      a.itemId === b.menuItemId &&
+      JSON.stringify(a.selectedAddOns || []) === JSON.stringify(b.selectedAddOns) &&
+      (a.specialInstructions || '') === b.specialInstructions;
+    for (const item of draft.order.items) {
+      const line = cartItems.find((entry) => sameLine(entry, item));
+      for (let i = 0; line && i < Math.min(item.quantity, line.quantity); i += 1) decrementLine(line.lineId);
+    }
+  };
+
+  /** Places the order in `draft`, for the first time or again, and moves on to its next step. */
+  const sendOrder = async (draft, { again = false } = {}) => {
+    const { order } = draft;
+    let participantToken = (await ensureTableParticipant?.()) || undefined;
+    // Saved first: after a refresh or a lost answer the same order is sent, not a second one
+    writeCheckoutDraft(draft);
+
+    let orderResult;
+    try {
+      try {
+        orderResult = await customerService.createPublicOrder({ ...order, participantToken });
+      } catch (err) {
+        // Orders belong to this phone's guest in the table session. If staff closed the session
+        // meanwhile, join the new one and send the same order again (same idempotency key).
+        if (!customerService.isTableSessionEnded(err)) throw err;
+        participantToken = (await ensureTableParticipant?.({ forceNew: true })) || undefined;
+        orderResult = await customerService.createPublicOrder({ ...order, participantToken });
+      }
+    } catch (err) {
+      if (outcomeUnknown(err, again)) {
+        setUnsentDraft(draft);
+        if (again) setErrorMessage(t('unsent.stillNoAnswer'));
+        return;
+      }
+      // The server refused it, so nothing was placed
+      writeCheckoutDraft({ fingerprint: draft.fingerprint, key: draft.key });
+      setUnsentDraft(null);
+      throw err;
+    }
+
+    const createdSession = {
+      cafeSlug: orderResult.order?.cafeSlug || order.cafeSlug,
+      orderNumber: orderResult.order?.orderNumber,
+      trackingToken: orderResult.trackingToken,
+      order: orderResult.order,
+    };
+
+    setActiveOrderSession(createdSession);
+    setPendingOrderNumber(createdSession.orderNumber);
+    removeOrderedFromCart(draft);
+    writeCheckoutDraft(null);
+    setUnsentDraft(null);
+    writeGuestDetails({ name: order.customerName });
+
+    // A retry can return an earlier order that was saved with the other payment method
+    const paysLater = order.paymentMethod === 'pay_at_counter' || order.paymentMethod === 'upi';
+    const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
+    if (needsOnlinePayment && paysLater) {
+      const switched = await customerService.switchOrderToCounter(createdSession);
+      updateActiveOrderSnapshot(switched.order);
+    }
+    if (!needsOnlinePayment || paysLater) {
+      navigate('/customer/order-confirmation', { replace: true });
+      return;
+    }
+
+    await runRazorpayFlow(createdSession);
+  };
+
+  const showOrderError = (err) => {
+    setBillLockedError(err?.data?.error?.code === 'BILLING_PARTY_PAID');
+    setErrorMessage(err?.message || t('checkout.submitFailed'));
+    // A refused payment method usually means the owner changed the options: show the new ones
+    if (err?.status === 409) refreshCafeSettings?.();
+  };
+
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (isSubmitting) return;
@@ -283,6 +378,18 @@ function CheckoutContent() {
       setIsSubmitting(true);
       try {
         await runRazorpayFlow(pendingOrder);
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    if (unsent) {
+      setIsSubmitting(true);
+      try {
+        await sendOrder(unsent, { again: true });
+      } catch (err) {
+        showOrderError(err);
       } finally {
         setIsSubmitting(false);
       }
@@ -354,58 +461,20 @@ function CheckoutContent() {
         })),
       };
 
-      // Orders belong to this phone's guest in the table session. If staff closed the session
-      // meanwhile, join the new one and send the same order again (same idempotency key).
-      let orderResult;
-      try {
-        orderResult = await customerService.createPublicOrder({
-          ...orderPayload,
-          participantToken: (await ensureTableParticipant?.()) || undefined,
-        });
-      } catch (err) {
-        if (!customerService.isTableSessionEnded(err)) throw err;
-        orderResult = await customerService.createPublicOrder({
-          ...orderPayload,
-          participantToken: (await ensureTableParticipant?.({ forceNew: true })) || undefined,
-        });
-      }
-
-      const createdSession = {
-        cafeSlug: orderResult.order?.cafeSlug || qrCredentials.cafeSlug,
-        orderNumber: orderResult.order?.orderNumber,
-        trackingToken: orderResult.trackingToken,
-        order: orderResult.order,
-      };
-
-      setActiveOrderSession(createdSession);
-      setPendingOrderNumber(createdSession.orderNumber);
-      clearCart();
-      writeCheckoutDraft(null);
-      writeGuestDetails({ name: trimmedName });
-
-      // A retry can return an earlier order that was saved with the other payment method
-      const needsOnlinePayment = isAwaitingOnlinePayment(createdSession.order);
-      if (needsOnlinePayment && (paymentMethod === 'pay_at_counter' || paymentMethod === 'upi')) {
-        const switched = await customerService.switchOrderToCounter(createdSession);
-        updateActiveOrderSnapshot(switched.order);
-      }
-      if (!needsOnlinePayment || paymentMethod === 'pay_at_counter' || paymentMethod === 'upi') {
-        navigate('/customer/order-confirmation', { replace: true });
-        return;
-      }
-
-      await runRazorpayFlow(createdSession);
+      await sendOrder({
+        fingerprint: cartFingerprint,
+        key: orderPayload.idempotencyKey,
+        order: orderPayload,
+        lines: cartItems.map((entry) => ({ quantity: entry.quantity, name: entry.item.name })),
+      });
     } catch (err) {
-      setBillLockedError(err?.data?.error?.code === 'BILLING_PARTY_PAID');
-      setErrorMessage(err?.message || t('checkout.submitFailed'));
-      // A refused payment method usually means the owner changed the options: show the new ones
-      if (err?.status === 409) refreshCafeSettings?.();
+      showOrderError(err);
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  if (!pendingOrder && cartItems.length === 0) {
+  if (!pendingOrder && !unsent && cartItems.length === 0) {
     return (
       <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />}>
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-3 py-16">
@@ -465,7 +534,7 @@ function CheckoutContent() {
       <motion.button
         type="submit"
         form="checkout-form"
-        disabled={isSubmitting || (!pendingOrder && (hasUnavailableItems || isOrderingClosed))}
+        disabled={isSubmitting || (!pendingOrder && !unsent && (hasUnavailableItems || isOrderingClosed))}
         whileTap={{ scale: isSubmitting ? 1 : 0.98 }}
         className="w-full h-14 rounded-full bg-primary text-surface shadow-lift px-6 flex items-center justify-center gap-2 font-sans font-semibold text-[15px] disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus-visible:ring-2 focus-visible:ring-mocha focus-visible:ring-offset-2"
       >
@@ -476,6 +545,8 @@ function CheckoutContent() {
           </>
         ) : pendingOrder ? (
           t('checkout.retryPay', { amount: formatPaise(displayedTotalPaise) })
+        ) : unsent ? (
+          t('unsent.button')
         ) : isOrderingClosed ? (
           <>
             <Clock3 className="w-4 h-4" />
@@ -541,7 +612,7 @@ function CheckoutContent() {
         </div>
 
         <AnimatePresence>
-          {isOrderingClosed && !pendingOrder && (
+          {isOrderingClosed && !pendingOrder && !unsent && (
             <motion.p
               key="closed"
               initial={{ opacity: 0, height: 0 }}
@@ -552,7 +623,7 @@ function CheckoutContent() {
               {t('checkout.closedCartSaved')}
             </motion.p>
           )}
-          {cartReviewNotice && !pendingOrder && (
+          {cartReviewNotice && !pendingOrder && !unsent && (
             <motion.p
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: 'auto' }}
@@ -562,7 +633,7 @@ function CheckoutContent() {
               {cartReviewNotice}
             </motion.p>
           )}
-          {(tableSession?.billingParty?.isPaidLocked || billLockedError) && !pendingOrder && (
+          {(tableSession?.billingParty?.isPaidLocked || billLockedError) && !pendingOrder && !unsent && (
             <motion.div
               key="bill-paid-locked"
               initial={{ opacity: 0, height: 0 }}
@@ -638,6 +709,20 @@ function CheckoutContent() {
           </section>
         ) : null}
 
+        {unsent && !pendingOrder && (
+          <section role="alert" className="rounded-lg bg-warning p-4 flex flex-col gap-2.5">
+            <h2 className="font-display font-semibold text-[18px] leading-[24px] text-text">{t('unsent.title')}</h2>
+            <p className="font-sans text-[14px] leading-[21px] text-text">{t('unsent.body')}</p>
+            <ul className="pt-1 flex flex-col gap-1 font-sans font-semibold text-[14px] leading-[20px] text-text">
+              {unsent.lines.map((line, index) => (
+                <li key={index}>
+                  {line.quantity} × {line.name}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         {pendingOrder && !isSubmitting && (
           <OrderActions
             orderSession={pendingOrder}
@@ -645,7 +730,7 @@ function CheckoutContent() {
           />
         )}
 
-        {!pendingOrder && (
+        {!pendingOrder && !unsent && (
           <>
             <section className="flex flex-col gap-2.5" aria-label={t('checkout.details')}>
               <div className="flex items-baseline justify-between">
@@ -909,6 +994,7 @@ function CheckoutContent() {
           </>
         )}
 
+        {(pendingOrder || !unsent) && (
         <section aria-label={t('bill.totalToPay')} className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
           <div className="flex items-center justify-between font-sans text-[13px] text-muted">
             <span>{t('bill.itemTotal')}</span>
@@ -939,6 +1025,7 @@ function CheckoutContent() {
             </span>
           </div>
         </section>
+        )}
       </form>
     </CustomerShell>
   );

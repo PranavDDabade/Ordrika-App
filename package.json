@@ -14,7 +14,7 @@
     "preview:client": "npm --prefix client run preview",
     "start:server": "npm --prefix server start",
     "seed": "npm --prefix server run seed",
-    "test": "node --test tests/cart-lines.test.mjs tests/report-export.test.mjs tests/receipt-bill.test.mjs tests/kitchen-ticket.test.mjs tests/phase11-1-foundation.test.mjs",
+    "test": "node --test tests/cart-lines.test.mjs tests/report-export.test.mjs tests/receipt-bill.test.mjs tests/kitchen-ticket.test.mjs tests/connection.test.mjs tests/phase11-1-foundation.test.mjs",
     "test:foundation": "node --test tests/phase11-1-foundation.test.mjs"
   }
 }

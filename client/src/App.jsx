@@ -7,6 +7,8 @@ import { CustomerSessionProvider } from './context/CustomerSessionContext';
 import { SubscriptionProvider } from './context/SubscriptionContext';
 import CafeRoute from './components/auth/CafeRoute';
 import ProtectedRoute from './components/auth/ProtectedRoute';
+import ConnectionBanner from './components/ui/ConnectionBanner.jsx';
+import ScreenErrorBoundary from './components/ui/ScreenErrorBoundary.jsx';
 import { CustomerCartProvider } from './features/customer/data/CustomerCartContext';
 import CustomerMenuPage from './features/customer/pages/CustomerMenuPage';
 import CustomerWelcomePage from './features/customer/pages/CustomerWelcomePage';
@@ -90,11 +92,13 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <I18nProvider>
     <BrowserRouter>
+      <ConnectionBanner />
       <AuthProvider>
         <SubscriptionProvider>
         <StaffThemeSync />
         <CustomerSessionProvider>
           <CustomerCartProvider>
+            <ScreenErrorBoundary>
             <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<RootRoute />} />
@@ -330,6 +334,7 @@ export default function App() {
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             </Suspense>
+            </ScreenErrorBoundary>
           </CustomerCartProvider>
         </CustomerSessionProvider>
         </SubscriptionProvider>

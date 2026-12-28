@@ -8,6 +8,7 @@ import { connectDB, disconnectDB, prisma } from '../src/config/db.js';
 import { createApp } from '../src/app.js';
 import { User } from '../src/models/User.js';
 import { Order } from '../src/models/Order.js';
+import { resolveIanaTimezone } from '../src/utils/timezone.js';
 
 const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD || 'CafeFlowDev!2026';
 
@@ -692,8 +693,11 @@ test('25. Order history pagination and date filtering (newest first)', async () 
   assert.equal(page2.data.data.orders.length, 1);
   assert.equal(page2.data.data.orders[0].orderNumber, 2009);
 
-  // Filter by yesterday's UTC date -> returns only #2009
-  const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  // Filter by yesterday's date in the cafe's own timezone -> returns only #2009
+  const { timezone } = await prisma.cafe.findUnique({ where: { id: cafeA.id } });
+  const yesterdayStr = new Intl.DateTimeFormat('en-CA', { timeZone: resolveIanaTimezone(timezone) }).format(
+    new Date(Date.now() - 24 * 60 * 60 * 1000)
+  );
   const byDate = await apiRequest(`/api/kitchen/orders/history?date=${yesterdayStr}`, {
     token: cafeAKitchenToken,
   });

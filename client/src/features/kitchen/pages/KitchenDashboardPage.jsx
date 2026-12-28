@@ -8,6 +8,7 @@ import KitchenStatusBar from '../components/KitchenStatusBar';
 import KitchenRejectDialog from '../components/KitchenRejectDialog';
 import KitchenStockPanel from '../components/KitchenStockPanel';
 import { printKitchenTicket } from '../utils/printKitchenTicket';
+import { readHandledTickets, withoutTicket, writeHandledTickets } from '../utils/printedTickets.js';
 import { useAuth } from '../../../context/AuthContext';
 import { useStaffSocket } from '../../../hooks/useStaffSocket.js';
 import * as kitchenService from '../../../services/kitchenService.js';
@@ -15,6 +16,7 @@ import {
   KITCHEN_COLUMNS,
   ORDER_STATUSES,
 } from '../data/kitchenOrdersData';
+import { useBackOnline } from '../../../utils/connection.js';
 import { playNotificationSound } from '../../../utils/notificationSound.js';
 
 const KITCHEN_SOCKET_EVENTS = [
@@ -28,6 +30,8 @@ const KITCHEN_SOCKET_EVENTS = [
 ];
 
 const AUTO_PRINT_KEY = 'cafeflow.kitchen.autoPrint';
+// Time between tickets, so each print finishes before the next one starts
+const PRINT_GAP_MS = 1500;
 
 function formatSyncLabel() {
   return `All stations  /  Synced ${new Date().toLocaleTimeString([], {
@@ -38,6 +42,7 @@ function formatSyncLabel() {
 
 export default function KitchenDashboardPage() {
   const { user } = useAuth();
+  const cafeId = String(user?.cafe?.id || user?.cafe?._id || user?.cafeId || '');
   const [view, setView] = useState('orders');
   const [stockTick, setStockTick] = useState(0);
   const [rejectTarget, setRejectTarget] = useState(null);
@@ -50,6 +55,10 @@ export default function KitchenDashboardPage() {
     }
   });
   const [orders, setOrders] = useState([]);
+  // False until the server has answered once: an empty board says nothing about earlier orders
+  const [hasOrders, setHasOrders] = useState(false);
+  // Order numbers that arrived while this page was closed; staff decide whether they still need a ticket
+  const [missedIds, setMissedIds] = useState([]);
   const [stats, setStats] = useState({
     newOrdersCount: 0,
     acceptedOrdersCount: 0,
@@ -62,6 +71,8 @@ export default function KitchenDashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  // A live update that could not be loaded is not announced again, so keep trying
+  const [loadFailed, setLoadFailed] = useState(false);
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [transitioningOrderId, setTransitioningOrderId] = useState(null);
@@ -74,6 +85,8 @@ export default function KitchenDashboardPage() {
 
   const prevNewIdsRef = useRef(new Set());
   const hasLoadedInitialRef = useRef(false);
+  const handledTicketsRef = useRef(null);
+  const queuedTicketsRef = useRef(new Set());
 
   const loadKitchenBoard = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
@@ -87,10 +100,13 @@ export default function KitchenDashboardPage() {
       ]);
 
       setOrders(ordersResult.orders);
+      setHasOrders(true);
       setStats(statsResult);
       setErrorMessage('');
+      setLoadFailed(false);
       setSyncText(formatSyncLabel());
     } catch (err) {
+      setLoadFailed(true);
       setErrorMessage(err?.message || 'Unable to load kitchen orders. Please try again.');
     } finally {
       setIsLoading(false);
@@ -102,9 +118,28 @@ export default function KitchenDashboardPage() {
     loadKitchenBoard({ silent: false });
   }, [loadKitchenBoard]);
 
+  const markTickets = useCallback(
+    (ids) => {
+      handledTicketsRef.current = new Set([...(handledTicketsRef.current || []), ...ids]);
+      writeHandledTickets(cafeId, handledTicketsRef.current);
+    },
+    [cafeId]
+  );
+
+  /** Prints one ticket after the other. Each is remembered only once it goes to the printer. */
+  const printTickets = (list) => {
+    list.forEach((order, i) => {
+      queuedTicketsRef.current.add(order.id);
+      window.setTimeout(() => {
+        printKitchenTicket(order, { cafeName: user?.cafe?.name });
+        markTickets([order.id]);
+      }, i * PRINT_GAP_MS);
+    });
+  };
+
   // Play chime only when genuinely new orders arrive after initial load
   useEffect(() => {
-    if (isLoading) return;
+    if (!hasOrders) return;
     const currentNewIds = orders
       .filter((o) => o.status === ORDER_STATUSES.NEW)
       .map((o) => o.id);
@@ -121,12 +156,38 @@ export default function KitchenDashboardPage() {
     if (arrivals.length > 0 && soundEnabled) {
       playNotificationSound();
     }
-    if (arrivals.length > 0 && autoPrint) {
-      orders
-        .filter((o) => arrivals.includes(o.id))
-        .forEach((o, i) => setTimeout(() => printKitchenTicket(o, { cafeName: user?.cafe?.name }), i * 1500));
+  }, [orders, hasOrders, soundEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-print: new orders print at once, also those that came in while the connection was down.
+  // After a reload staff are asked first, because the cooks may already know about an order.
+  useEffect(() => {
+    if (!hasOrders || !autoPrint) return;
+    if (!handledTicketsRef.current) {
+      handledTicketsRef.current = readHandledTickets(cafeId);
+      if (handledTicketsRef.current) {
+        setMissedIds(withoutTicket(orders, handledTicketsRef.current).map((o) => o.id));
+      } else {
+        // Just switched on: what is on the board now is already known
+        markTickets(orders.map((o) => o.id));
+      }
+      return;
     }
-  }, [orders, isLoading, soundEnabled]); // eslint-disable-line react-hooks/exhaustive-deps
+    printTickets(
+      withoutTicket(orders, handledTicketsRef.current).filter(
+        (o) => !missedIds.includes(o.id) && !queuedTicketsRef.current.has(o.id)
+      )
+    );
+  }, [orders, hasOrders, autoPrint]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const missedOrders = autoPrint
+    ? withoutTicket(orders, handledTicketsRef.current || new Set()).filter((o) => missedIds.includes(o.id))
+    : [];
+
+  const settleMissed = (print) => {
+    if (print) printTickets(missedOrders);
+    else markTickets(missedOrders.map((o) => o.id));
+    setMissedIds([]);
+  };
 
   const { connectionState } = useStaffSocket({
     events: KITCHEN_SOCKET_EVENTS,
@@ -140,14 +201,16 @@ export default function KitchenDashboardPage() {
     },
   });
 
-  // Fallback polling only while Socket.IO is disconnected
+  // Fallback polling only while Socket.IO is disconnected or the last load failed
   useEffect(() => {
-    if (connectionState === 'connected') return undefined;
+    if (connectionState === 'connected' && !loadFailed) return undefined;
     const timer = window.setInterval(() => {
       loadKitchenBoard({ silent: true });
     }, 20000);
     return () => window.clearInterval(timer);
-  }, [connectionState, loadKitchenBoard]);
+  }, [connectionState, loadFailed, loadKitchenBoard]);
+
+  useBackOnline(() => loadKitchenBoard({ silent: true }));
 
   const ordersByStatus = useMemo(() => {
     const grouped = {
@@ -215,11 +278,20 @@ export default function KitchenDashboardPage() {
   );
 
   const handlePrint = useCallback(
-    (order) => printKitchenTicket(order, { cafeName: user?.cafe?.name, reprint: true }),
-    [user]
+    (order) => {
+      printKitchenTicket(order, { cafeName: user?.cafe?.name, reprint: true });
+      if (handledTicketsRef.current) markTickets([order.id]);
+      setMissedIds((ids) => ids.filter((id) => id !== order.id));
+    },
+    [user, markTickets]
   );
 
   const toggleAutoPrint = () => {
+    // Starts afresh each time it is switched on
+    handledTicketsRef.current = null;
+    queuedTicketsRef.current = new Set();
+    setMissedIds([]);
+    writeHandledTickets(cafeId, null);
     setAutoPrint((prev) => {
       const next = !prev;
       try {
@@ -301,6 +373,39 @@ export default function KitchenDashboardPage() {
             </button>
           )}
         </div>
+
+        {missedOrders.length > 0 && (
+          <div
+            role="alert"
+            className="w-full rounded-md bg-warning px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          >
+            <p className="font-sans text-[14px] leading-[20px] text-text">
+              <span className="font-semibold">
+                {missedOrders.length === 1
+                  ? '1 ticket may not have printed'
+                  : `${missedOrders.length} tickets may not have printed`}
+              </span>
+              {` · ${missedOrders.map((o) => `#${o.orderNumber}`).join(', ')}`}
+            </p>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => settleMissed(true)}
+                className="h-10 px-4 rounded-md bg-primary text-surface font-sans font-semibold text-[13px] inline-flex items-center gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+              >
+                <Printer className="w-4 h-4" aria-hidden="true" />
+                Print
+              </button>
+              <button
+                type="button"
+                onClick={() => settleMissed(false)}
+                className="h-10 px-4 rounded-md bg-surface text-text font-sans font-semibold text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                Already done
+              </button>
+            </div>
+          </div>
+        )}
 
         <AnimatePresence>
           {notice && (

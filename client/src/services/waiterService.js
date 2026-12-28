@@ -169,15 +169,11 @@ export async function getWaiterMenu() {
   };
 }
 
-// A request that hangs on bad Wi-Fi ends here, so the waiter can send the same order again
-const PLACE_ORDER_TIMEOUT_MS = 20000;
-
 /** Sending the same `idempotencyKey` again returns the first order instead of placing another. */
 export async function placeWaiterOrder(tableId, { idempotencyKey, body }) {
   const res = await apiClient.post(
     `/waiter/tables/${encodeURIComponent(tableId)}/orders`,
-    { ...body, idempotencyKey },
-    { signal: globalThis.AbortSignal?.timeout?.(PLACE_ORDER_TIMEOUT_MS) }
+    { ...body, idempotencyKey }
   );
   return res.data.order;
 }
@@ -270,10 +266,10 @@ export async function getWaiterBillingPartyBill(tableId, partyId) {
   return res?.data?.bill || null;
 }
 
-export async function markWaiterBillingPartyPaid(tableId, partyId, paymentMethod) {
+export async function markWaiterBillingPartyPaid(tableId, partyId, paymentMethod, amountPaise) {
   const res = await apiClient.post(
     `/waiter/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/pay`,
-    { paymentMethod }
+    { paymentMethod, amountPaise }
   );
   return res?.data || null;
 }
