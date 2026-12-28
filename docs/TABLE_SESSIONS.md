@@ -51,6 +51,8 @@ orders, bill and 8-character join code.
   QR) it joins that bill instead. A code only works in the session that created it.
 - **Privacy:** a phone sees and pays only its own group's bill. Without a guest credential, the bill
   endpoints cover only orders that belong to no group, and never include names.
+- **Calling the waiter:** a call belongs to the caller's group. Only that group's phones see the answer,
+  the waiter sees which bill is calling, and other groups can call at the same time.
 - **Locking:** a bill locks when the *whole bill* is paid (online, by confirmed UPI, or settled by
   staff) and nothing on it is unpaid. Paying for one order does not lock it. To order more after a
   bill locks, guests start a new bill.

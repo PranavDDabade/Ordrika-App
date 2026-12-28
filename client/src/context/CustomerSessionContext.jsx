@@ -516,6 +516,9 @@ export function CustomerSessionProvider({ children }) {
           setParticipantToken(nextToken);
         }
         if (data?.session) setTableSession(data.session);
+        // Waiter calls belong to the group this phone just left
+        setAssistanceByType({});
+        setAssistanceNotice('');
         await recoverSessionOrders(qrCredentials, nextToken, { replaceForCafe: true });
         return { ok: true, session: data?.session || null };
       } catch (err) {
@@ -701,6 +704,7 @@ export function CustomerSessionProvider({ children }) {
           cafeSlug: qrCredentials.cafeSlug,
           qrToken: qrCredentials.qrToken,
           tableNumber: table?.number || qrCredentials.tableNumber,
+          participantToken,
           requestType,
           message,
         });
@@ -718,8 +722,13 @@ export function CustomerSessionProvider({ children }) {
         return { ok: false, reason: 'error' };
       }
     },
-    [assistanceByType, qrCredentials, table?.number]
+    [assistanceByType, participantToken, qrCredentials, table?.number]
   );
+
+  // A call without a group is answered to the whole table: only the phone that is waiting shows it
+  const isOwnCall = (payload) =>
+    Boolean(payload?.billingPartyId) ||
+    assistanceByType[payload?.requestType || 'waiter_assistance'] === 'pending';
 
   const handleAssistanceAcknowledged = useCallback((payload) => {
     const type = payload?.requestType || 'waiter_assistance';
@@ -762,6 +771,7 @@ export function CustomerSessionProvider({ children }) {
       refreshCafeSettings();
     },
     participantToken: qrStatus === 'valid' ? participantToken : '',
+    billingPartyId: tableSession?.billingParty?.id || '',
     onTableSessionJoined: (ack) => {
       if (ack?.ok && ack.session) {
         setTableSession(ack.session);
@@ -784,7 +794,9 @@ export function CustomerSessionProvider({ children }) {
           : prev
       );
     },
-    onAssistanceAcknowledged: handleAssistanceAcknowledged,
+    onAssistanceAcknowledged: (payload) => {
+      if (isOwnCall(payload)) handleAssistanceAcknowledged(payload);
+    },
     onTableStatus: (payload) => {
       // The table was freed while this phone was open: the next guests start a new visit
       if (payload?.status === 'Available' && payload.sittingStartedAt) {

@@ -27,6 +27,7 @@ export function useCustomerSocket({
   onCafeSettingsUpdated,
   onReconnect,
   participantToken = '',
+  billingPartyId = '',
   onTableSessionJoined,
   onTableSessionEvent,
 }) {
@@ -239,12 +240,13 @@ export function useCustomerSocket({
     }
   }, [extraKey, enabled, connectionState]);
 
-  // A new credential (first join, or a fresh session after the last one closed)
+  // A new credential (first join, or a fresh session after the last one closed) or another group's
+  // bill: the server moves this phone to that group's live updates
   useEffect(() => {
     if (!enabled || connectionState !== 'connected' || !participantToken) return;
     joinTableSessionRooms(getCustomerSocket());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [participantToken, enabled, connectionState, cafeSlug, qrToken]);
+  }, [participantToken, billingPartyId, enabled, connectionState, cafeSlug, qrToken]);
 
   return {
     connectionState,

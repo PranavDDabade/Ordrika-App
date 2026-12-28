@@ -504,10 +504,19 @@ export async function requestAssistance(req, res, next) {
     const message =
       typeof req.body?.message === 'string' ? req.body.message.trim().slice(0, 120) : '';
 
+    // Each group at the table has its own calls. A phone that is in no open session can still call.
+    const { participant } = await resolveParticipant({
+      cafe,
+      table,
+      rawParticipantToken: extractParticipantToken(req),
+    });
+    const billingPartyId = participant?.billingPartyId || null;
+
     const existingPending = await prisma.assistanceRequest.findFirst({
       where: {
         cafeId: cafe.id,
         tableId: table.id,
+        billingPartyId,
         requestType,
         status: 'pending',
       },
@@ -525,6 +534,7 @@ export async function requestAssistance(req, res, next) {
         cafeId: cafe.id,
         tableId: table.id,
         tableNumber: table.number,
+        billingPartyId,
         requestType,
         message,
         status: 'pending',

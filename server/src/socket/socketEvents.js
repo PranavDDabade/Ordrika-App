@@ -304,6 +304,17 @@ export function emitRefundUpdated({ cafeId, order }) {
   safeEmitToRoom(getAdminRoom(cafeId), 'payment:refund_updated', payload);
 }
 
+/** The answer to a waiter call goes only to the group that called, not to the whole table. */
+function emitToCallingGuests(cafeId, request, eventName, payload) {
+  const room = request.billingParty
+    ? getBillingPartyRoom(cafeId, request.billingParty.tableSessionId, request.billingPartyId)
+    : getTableRoom(cafeId, request.tableNumber);
+  safeEmitToRoom(room, eventName, {
+    ...payload,
+    billingPartyId: request.billingParty ? String(request.billingPartyId) : null,
+  });
+}
+
 export function emitAssistanceCreated({ cafeId, request }) {
   const payload = {
     requestId: String(request.id || request._id),
@@ -331,11 +342,7 @@ export function emitAssistanceAcknowledged({ cafeId, request }) {
 
   safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_acknowledged', payload);
   emitToTableWaiters(cafeId, request.tableId, 'waiter:assistance_acknowledged', payload);
-  safeEmitToRoom(
-    getTableRoom(cafeId, request.tableNumber),
-    'waiter:assistance_acknowledged',
-    payload
-  );
+  emitToCallingGuests(cafeId, request, 'waiter:assistance_acknowledged', payload);
 }
 
 export function emitAssistanceResolved({ cafeId, request }) {
@@ -348,7 +355,7 @@ export function emitAssistanceResolved({ cafeId, request }) {
   };
   safeEmitToRoom(getAdminRoom(cafeId), 'waiter:assistance_resolved', payload);
   emitToTableWaiters(cafeId, request.tableId, 'waiter:assistance_resolved', payload);
-  safeEmitToRoom(getTableRoom(cafeId, request.tableNumber), 'waiter:assistance_resolved', payload);
+  emitToCallingGuests(cafeId, request, 'waiter:assistance_resolved', payload);
 }
 
 export function emitTableStatusUpdated({ cafeId, table }) {

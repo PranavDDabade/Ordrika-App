@@ -198,6 +198,7 @@ export async function requestWaiterAssistance({
   cafeSlug,
   qrToken,
   tableNumber,
+  participantToken,
   requestType = 'waiter_assistance',
   message = '',
 }) {
@@ -215,6 +216,8 @@ export async function requestWaiterAssistance({
       skipUnauthorizedHandler: true,
       headers: {
         'x-qr-token': String(qrToken || '').trim(),
+        // Tells the server which group is calling
+        ...(participantToken ? { 'x-table-participant': String(participantToken) } : {}),
       },
     }
   );

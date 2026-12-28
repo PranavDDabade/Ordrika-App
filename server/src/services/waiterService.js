@@ -196,6 +196,7 @@ function formatAssistanceRequest(reqDoc) {
     tableNumber: reqDoc.tableNumber,
     requestType: reqDoc.requestType || 'waiter_assistance',
     message: reqDoc.message || '',
+    billName: reqDoc.billingParty?.name || '',
     status: reqDoc.status,
     acknowledgedBy: formatWaiterUserRef(reqDoc.acknowledger),
     acknowledgedAt: reqDoc.acknowledgedAt || null,
@@ -510,7 +511,10 @@ export async function listWaiterAssistance({ cafeId, user, query = {} }) {
       orderBy: [{ status: 'desc' }, { createdAt: 'asc' }],
       skip,
       take: limit,
-      include: { acknowledger: { select: { id: true, name: true, status: true } } },
+      include: {
+        acknowledger: { select: { id: true, name: true, status: true } },
+        billingParty: { select: { name: true } },
+      },
     }),
     prisma.assistanceRequest.count({ where }),
   ]);
@@ -567,7 +571,10 @@ export async function acknowledgeWaiterAssistance({ cafeId, cafeName, user, requ
 
   const updated = await prisma.assistanceRequest.findUnique({
     where: { id: existing.id },
-    include: { acknowledger: { select: { id: true, name: true, status: true } } },
+    include: {
+      acknowledger: { select: { id: true, name: true, status: true } },
+      billingParty: { select: { name: true, tableSessionId: true } },
+    },
   });
 
   await prisma.securityEvent.create({

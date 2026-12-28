@@ -461,6 +461,7 @@ async function resolveAssistance({ cafeId, where }) {
     const updated = await prisma.assistanceRequest.update({
       where: { id: request.id },
       data: { status: 'resolved', resolvedAt: new Date() },
+      include: { billingParty: { select: { name: true, tableSessionId: true } } },
     });
     emitAssistanceResolved({ cafeId, request: updated });
     resolvedList.push(updated);

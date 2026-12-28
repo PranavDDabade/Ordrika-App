@@ -89,7 +89,8 @@ export function normalizeAssistanceRequest(reqDoc) {
   if (!reqDoc) return null;
   const elapsed = formatElapsedLabel(reqDoc.createdAt);
   const clock = formatClockTime(reqDoc.createdAt);
-  const timeDetail = elapsed || clock || 'Requested';
+  // Several groups can share a table: say whose call it is
+  const timeDetail = [reqDoc.billName, elapsed || clock || 'Requested'].filter(Boolean).join(' · ');
   const acknowledged = reqDoc.status === 'acknowledged' || reqDoc.status === 'resolved';
 
   return {
@@ -108,7 +109,9 @@ export function normalizeAssistanceRequest(reqDoc) {
           ASSISTANCE_TITLES[reqDoc.requestType] || ASSISTANCE_TITLES.waiter_assistance
         }`,
     subtitle: acknowledged
-      ? `Acknowledged${reqDoc.acknowledgedBy?.name ? ` by ${reqDoc.acknowledgedBy.name}` : ''}`
+      ? [reqDoc.billName, `Acknowledged${reqDoc.acknowledgedBy?.name ? ` by ${reqDoc.acknowledgedBy.name}` : ''}`]
+          .filter(Boolean)
+          .join(' · ')
       : reqDoc.message
         ? `${reqDoc.message} · ${timeDetail}`
         : `Guest requested assistance · ${timeDetail}`,

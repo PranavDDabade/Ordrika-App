@@ -737,3 +737,72 @@ test('11. Settling and ordering at the same moment never leaves an unpaid order 
     if (party.isPaidLocked) assert.equal(party.totals.outstandingPaise, 0);
   }
 });
+
+test('12. A waiter call is answered only to the group that called, and never blocks another group', async () => {
+  const entry = await makeExtraTable('H');
+  const caller = await joinAs(entry);
+  const friend = await joinAs(entry, { joinCode: caller.party.joinCode });
+  const other = await joinAs(entry);
+  const mover = await joinAs(entry);
+
+  const seen = {};
+  const listen = async (name, guest) => {
+    const socket = await connectSocket();
+    const join = () =>
+      emitWithAck(socket, 'customer:join_table_session', {
+        cafeSlug: SLUG,
+        qrToken: entry.qrToken,
+        participantToken: guest.token,
+      });
+    assert.equal((await join()).ok, true);
+    seen[name] = [];
+    for (const step of ['acknowledged', 'resolved']) {
+      socket.on(`waiter:assistance_${step}`, (p) => seen[name].push(`${p.requestType} ${step}`));
+    }
+    return join;
+  };
+  await listen('caller', caller);
+  await listen('friend', friend);
+  await listen('other', other);
+  const rejoin = await listen('mover', mover);
+
+  // This guest moves to the caller's bill, so the caller's calls are theirs too
+  const moved = await guestPost(entry, mover, '/table-session/party', { joinCode: caller.party.joinCode });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  await rejoin();
+
+  const call = (guest) =>
+    guestPost(entry, guest, '/assistance', { requestType: 'water', tableNumber: entry.table.number });
+  const first = await call(caller);
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  assert.equal((await call(friend)).status, 409, 'the same group already called');
+  const second = await call(other);
+  assert.equal(second.status, 201, 'another group can call at the same time');
+
+  const list = await api('/api/waiter/assistance?limit=100', { token: tokens.waiter });
+  const billOf = (res) =>
+    list.body.data.requests.find((r) => r.id === res.body.data.request.id)?.billName;
+  assert.equal(billOf(first), caller.party.name);
+  assert.equal(billOf(second), other.party.name);
+
+  const answer = async (res, step) => {
+    const done = await api(`/api/waiter/assistance/${res.body.data.request.id}/${step}`, {
+      method: 'PATCH',
+      token: tokens.waiter,
+      body: {},
+    });
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  };
+  await answer(first, 'acknowledge');
+  await answer(first, 'resolve');
+  const both = ['water acknowledged', 'water resolved'];
+  assert.deepEqual(seen, { caller: both, friend: both, mover: both, other: [] });
+
+  await answer(second, 'acknowledge');
+  assert.deepEqual(seen.other, ['water acknowledged']);
+  assert.deepEqual(seen.caller, both);
+
+  // A phone whose session has ended can still reach the waiter
+  assert.equal((await call({ token: 'a'.repeat(64) })).status, 201);
+});
