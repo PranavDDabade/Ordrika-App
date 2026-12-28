@@ -1136,51 +1136,101 @@ export async function getStaffBillingPartyBill({ cafeId, user, tableId, partyId 
   const party = (session.billingParties || []).find((bp) => String(bp.id) === String(partyId).trim());
   if (!party) throw sessionError('Billing group not found in this table session.', 404);
 
+  const bill = await loadPartyBill({ cafeId, party, tableNumber: table.number });
+  return { bill: { ...bill, joinCode: decryptBillingPartyCode(party) } };
+}
+
+/** The orders one group pays for together. */
+const partyBillOrdersWhere = (cafeId, billingPartyId) => ({
+  cafeId: String(cafeId),
+  billingPartyId,
+  status: { notIn: ['cancelled', 'rejected'] },
+  paymentStatus: { not: NOT_COLLECTED },
+  OR: [{ paymentMethod: 'pay_at_counter' }, { paymentStatus: { in: SETTLED_PAYMENT_STATUSES } }],
+});
+
+async function loadPartyBill({ cafeId, party, tableNumber }) {
   const [cafe, orders] = await Promise.all([
     prisma.cafe.findUnique({
       where: { id: String(cafeId) },
       select: { name: true, address: true, location: true, phone: true, gstin: true, taxRateBps: true },
     }),
     prisma.order.findMany({
-      where: {
-        cafeId: String(cafeId),
-        tableSessionId: session.id,
-        billingPartyId: party.id,
-        status: { notIn: ['cancelled', 'rejected'] },
-        paymentStatus: { not: NOT_COLLECTED },
-        OR: [
-          { paymentMethod: 'pay_at_counter' },
-          { paymentStatus: { in: SETTLED_PAYMENT_STATUSES } },
-        ],
-      },
+      where: { ...partyBillOrdersWhere(cafeId, party.id), tableSessionId: party.tableSessionId },
       orderBy: [{ createdAt: 'asc' }, { orderNumber: 'asc' }],
+      include: { counterPayments: { where: { kind: 'payment' }, select: { method: true } } },
     }),
   ]);
   const summary = summarizeSessionOrders(orders);
   const sum = (field) => orders.reduce((t, o) => t + (o[field] || 0), 0);
+  const paidWith = orders
+    .filter((o) => SETTLED_PAYMENT_STATUSES.includes(o.paymentStatus))
+    .map((o) =>
+      o.paymentMethod === 'razorpay' || o.billPaymentId
+        ? 'online'
+        : o.counterPayments[0]?.method || 'unspecified'
+    );
 
   return {
+    tableNumber,
+    billingPartyId: String(party.id),
+    billingPartyName: partyDisplayName(party),
+    paymentStatus: partyPaymentStatus(party, summary),
+    isPaidLocked: Boolean(party.isPaidLocked),
+    cafeName: cafe?.name || '',
+    cafeAddress: cafe?.address || cafe?.location || '',
+    cafePhone: cafe?.phone || '',
+    cafeGstin: cafe?.gstin || '',
+    taxRateBps: Number.isInteger(cafe?.taxRateBps) ? cafe.taxRateBps : 0,
+    orders: orders.map(formatStaffOrderItem),
+    paidWith: [...new Set(paidWith)],
+    subtotalPaise: sum('subtotalPaise'),
+    discountPaise: sum('discountPaise') + sum('loyaltyDiscountPaise'),
+    taxPaise: sum('taxPaise'),
+    totalPaise: sum('totalPaise'),
+    paidPaise: summary.totals.paidPaise,
+    outstandingPaise: summary.totals.outstandingPaise,
+  };
+}
+
+/** A group's combined bill for owners and managers, also after its table was closed. */
+export async function getAdminGroupBill({ cafeId, partyId }) {
+  if (!isValidId(String(partyId || ''))) throw sessionError('Invalid billing party ID.', 400);
+  const party = await prisma.billingParty.findFirst({
+    where: { id: String(partyId).trim(), cafeId: String(cafeId) },
+    include: { table: { select: { number: true } }, tableSession: { select: { isOpen: true } } },
+  });
+  if (!party) throw sessionError('This bill was not found.', 404);
+
+  const bill = await loadPartyBill({ cafeId, party, tableNumber: party.table.number });
+  // The cafe's tax rate may have changed since. Then the bill works it out from the amounts.
+  const isSameTaxRate = bill.orders.every(
+    (o) => Math.round(((o.subtotalPaise - o.discountPaise) * bill.taxRateBps) / 10000) === o.taxPaise
+  );
+  return {
     bill: {
-      tableNumber: table.number,
-      billingPartyId: String(party.id),
-      billingPartyName: partyDisplayName(party),
-      joinCode: decryptBillingPartyCode(party),
-      paymentStatus: partyPaymentStatus(party, summary),
-      isPaidLocked: Boolean(party.isPaidLocked),
-      cafeName: cafe?.name || '',
-      cafeAddress: cafe?.address || cafe?.location || '',
-      cafePhone: cafe?.phone || '',
-      cafeGstin: cafe?.gstin || '',
-      taxRateBps: Number.isInteger(cafe?.taxRateBps) ? cafe.taxRateBps : 0,
-      orders: orders.map(formatStaffOrderItem),
-      subtotalPaise: sum('subtotalPaise'),
-      discountPaise: sum('discountPaise') + sum('loyaltyDiscountPaise'),
-      taxPaise: sum('taxPaise'),
-      totalPaise: sum('totalPaise'),
-      paidPaise: summary.totals.paidPaise,
-      outstandingPaise: summary.totals.outstandingPaise,
+      ...bill,
+      taxRateBps: isSameTaxRate ? bill.taxRateBps : 0,
+      tableId: String(party.tableId),
+      isOpen: Boolean(party.tableSession.isOpen),
     },
   };
+}
+
+/** The combined totals of several groups' bills, by billing party id. */
+export async function getPartyBillTotals({ cafeId, partyIds }) {
+  const ids = [...new Set(partyIds.filter(Boolean).map(String))];
+  if (ids.length === 0) return new Map();
+  const orders = await prisma.order.findMany({
+    where: partyBillOrdersWhere(cafeId, { in: ids }),
+    select: { billingPartyId: true, status: true, paymentStatus: true, totalPaise: true },
+  });
+  return new Map(
+    ids.map((id) => {
+      const own = orders.filter((o) => String(o.billingPartyId) === id);
+      return [id, { orderCount: own.length, ...summarizeSessionOrders(own).totals }];
+    })
+  );
 }
 
 export async function markBillingPartyPaid({ cafeId, cafeName, user, tableId, partyId, body = {} }) {

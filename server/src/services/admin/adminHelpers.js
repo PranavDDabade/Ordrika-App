@@ -119,6 +119,9 @@ export function formatAdminOrder(order) {
     },
     source: order.source || 'guest',
     placedByName: order.placedByName || '',
+    // The group that pays for this order; empty for takeaway and counter orders
+    billingPartyId: order.billingPartyId ? String(order.billingPartyId) : null,
+    billingPartyLabel: order.billingPartyLabel || '',
     items: (order.items || []).map((item) => ({
       menuItemId: item.menuItemId ? String(item.menuItemId) : null,
       name: item.nameSnapshot,

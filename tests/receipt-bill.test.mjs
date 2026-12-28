@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  buildGroupBillHtml,
   buildReceiptHtml,
   buildTableBillHtml,
   canPrintOrderBill,
+  combineBillItems,
   computeGstSplit,
 } from '../client/src/utils/receipt.js';
 
@@ -115,4 +117,36 @@ test('A takeaway or counter bill shows the order type and how it was paid', () =
   assert.equal(canPrintOrderBill({ ...order, status: 'rejected' }), false);
   assert.equal(canPrintOrderBill({ ...order, paymentStatus: 'Not collected' }), false);
   assert.equal(canPrintOrderBill({ ...order, orderType: 'dine_in' }), false);
+});
+
+test('A group bill adds up the same dishes from all its orders', () => {
+  const tea = (quantity, extra = {}) => ({
+    name: 'Tea',
+    unitPricePaise: 5000,
+    quantity,
+    lineTotalPaise: 5000 * quantity,
+    selectedAddOns: [],
+    ...extra,
+  });
+  const orders = [
+    { orderNumber: 7, items: [tea(2), tea(1, { unitPricePaise: 6000, lineTotalPaise: 6000, selectedAddOns: [{ label: 'Ginger' }] })] },
+    { orderNumber: 9, items: [tea(1)] },
+  ];
+  const lines = combineBillItems(orders);
+  assert.deepEqual(lines.map((l) => [l.quantity, l.lineTotalPaise]), [[3, 15000], [1, 6000]]);
+  assert.equal(orders[0].items[0].quantity, 2, 'the orders themselves stay as they were');
+
+  const bill = {
+    tableNumber: '05',
+    billingPartyName: 'Bill 2',
+    orders,
+    subtotalPaise: 21000,
+    taxPaise: 0,
+    totalPaise: 21000,
+  };
+  const paid = buildGroupBillHtml({ ...bill, paymentStatus: 'paid', paidWith: ['cash', 'online'] });
+  assert.equal(paid.split('<div class="item-name">TEA</div>').length - 1, 2);
+  assert.ok(paid.includes('Mode: Cash + Online (Paid)'));
+  assert.ok(paid.includes('Total: ₹210.00'));
+  assert.ok(buildGroupBillHtml({ ...bill, paymentStatus: 'unpaid', paidWith: [] }).includes('Mode: Pay at Counter (Pending)'));
 });

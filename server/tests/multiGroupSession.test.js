@@ -852,3 +852,60 @@ test('13. Every guest on a bill gives their own feedback, once per order', async
   const listed = summary.body.data.recent.filter((f) => f.orderNumber === order.orderNumber);
   assert.deepEqual(listed.map((f) => f.comment).sort(), ['', 'Host liked it', 'Too cold for me']);
 });
+
+test('14. Admin gets one combined bill per group, also after the table is closed', async () => {
+  const entry = await makeExtraTable('J');
+  const first = await joinAs(entry);
+  const second = await joinAs(entry);
+  const a = await orderFor(entry, first);
+  const b = await orderFor(entry, first);
+  const other = await orderFor(entry, second);
+  const numbers = (bill) => bill.orders.map((o) => o.orderNumber);
+  const billOf = (partyId, token = tokens.owner) => api(`/api/admin/bills/${partyId}`, { token });
+
+  const open = await billOf(first.party.id);
+  assert.equal(open.status, 200, JSON.stringify(open.body));
+  const { bill } = open.body.data;
+  assert.deepEqual(numbers(bill), [a.orderNumber, b.orderNumber]);
+  assert.equal(bill.totalPaise, a.totalPaise + b.totalPaise);
+  assert.equal(bill.outstandingPaise, bill.totalPaise);
+  assert.equal(bill.isOpen, true);
+  assert.equal(bill.tableId, String(entry.table.id));
+  assert.equal(bill.joinCode, undefined);
+  assert.deepEqual(numbers((await billOf(second.party.id)).body.data.bill), [other.orderNumber]);
+
+  // One order is finished first: the bill in the order list still counts it
+  await finishOrderInKitchenAndServe(a.orderNumber);
+  const done = await api(`/api/admin/orders/${a.orderNumber}/status`, {
+    method: 'PATCH',
+    token: tokens.owner,
+    body: { status: 'completed', paymentCollected: true, paymentMethod: 'cash' },
+  });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const list = await api(`/api/admin/orders?status=active&tableNumber=${entry.table.number}`, { token: tokens.owner });
+  const listed = new Map(list.body.data.orders.map((o) => [o.orderNumber, o]));
+  assert.deepEqual([...listed.keys()].sort(), [b.orderNumber, other.orderNumber].sort());
+  assert.equal(listed.get(b.orderNumber).billingPartyId, first.party.id);
+  assert.deepEqual(listed.get(b.orderNumber).groupBill, {
+    orderCount: 2,
+    totalPaise: a.totalPaise + b.totalPaise,
+    paidPaise: a.totalPaise,
+    outstandingPaise: b.totalPaise,
+  });
+  assert.equal(listed.get(other.orderNumber).groupBill.totalPaise, other.totalPaise);
+
+  for (const order of [b, other]) await finishOrderInKitchenAndServe(order.orderNumber);
+  assert.equal((await payParty(entry, first.party)).status, 200);
+  assert.equal((await payParty(entry, second.party)).status, 200);
+  assert.equal(await prisma.tableSession.count({ where: { tableId: entry.table.id, isOpen: true } }), 0);
+  const closed = (await billOf(first.party.id)).body.data.bill;
+  assert.equal(closed.isOpen, false);
+  assert.equal(closed.paymentStatus, 'paid');
+  assert.equal(closed.outstandingPaise, 0);
+  assert.deepEqual(numbers(closed), [a.orderNumber, b.orderNumber]);
+  assert.ok(closed.paidWith.includes('cash'));
+
+  assert.equal((await billOf(first.party.id, tokens.waiter)).status, 403);
+  assert.equal((await billOf(crypto.randomUUID())).status, 404);
+  assert.equal((await billOf('not-an-id')).status, 400);
+});

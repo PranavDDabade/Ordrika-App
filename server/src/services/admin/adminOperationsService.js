@@ -24,7 +24,11 @@ import {
   emitRefundUpdated,
   emitTableStatusUpdated,
 } from '../../socket/socketEvents.js';
-import { lockBillingParties, syncBillingPartyPaymentState } from '../tableSessionService.js';
+import {
+  getPartyBillTotals,
+  lockBillingParties,
+  syncBillingPartyPaymentState,
+} from '../tableSessionService.js';
 import {
   ACTIVE_ORDER_STATUSES,
   ELIGIBLE_REVENUE_WHERE,
@@ -275,9 +279,17 @@ export async function listAdminOrders({ cafeId, query = {} }) {
     }),
     prisma.order.count({ where }),
   ]);
+  const billTotals = await getPartyBillTotals({
+    cafeId: cafeUuid,
+    partyIds: orders.map((order) => order.billingPartyId),
+  });
 
   return {
-    orders: orders.map(formatAdminOrder),
+    orders: orders.map((order) => ({
+      ...formatAdminOrder(order),
+      // The whole bill this order is part of, including its orders outside this list
+      groupBill: billTotals.get(String(order.billingPartyId)) || null,
+    })),
     pagination: {
       page,
       limit,

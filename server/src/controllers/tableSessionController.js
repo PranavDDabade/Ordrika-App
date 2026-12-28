@@ -1,4 +1,5 @@
 import {
+  getAdminGroupBill,
   getStaffBillingPartyBill,
   getStaffTableSession,
   markBillingPartyPaid,
@@ -27,6 +28,7 @@ function sessionAction(run) {
 
 export const getTableSession = sessionAction(getStaffTableSession);
 export const getBillingPartyBill = sessionAction(getStaffBillingPartyBill);
+export const getGroupBill = sessionAction(getAdminGroupBill);
 export const postMarkPartyPaid = sessionAction(markBillingPartyPaid);
 export const postCloseTableSession = sessionAction(staffCloseTableSession);
 export const postTableSessionClosing = sessionAction(setTableSessionClosing);

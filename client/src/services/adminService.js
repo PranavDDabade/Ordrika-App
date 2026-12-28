@@ -264,6 +264,12 @@ export async function setAdminTableSessionClosing(tableId, closing) {
   return res?.data || null;
 }
 
+/** One group's combined bill, open or already closed. */
+export async function getAdminGroupBill(partyId) {
+  const res = await apiClient.get(`/admin/bills/${encodeURIComponent(partyId)}`);
+  return res?.data?.bill || null;
+}
+
 export async function getAdminBillingPartyBill(tableId, partyId) {
   const res = await apiClient.get(
     `/admin/tables/${encodeURIComponent(tableId)}/parties/${encodeURIComponent(partyId)}/bill`

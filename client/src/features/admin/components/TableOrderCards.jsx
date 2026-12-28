@@ -43,6 +43,25 @@ function minutesAgo(iso) {
 const tableSort = (a, b) =>
   String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 
+/** Splits one table's orders into the groups that pay together, each with its combined total. */
+function groupOrdersByBill(orders) {
+  const bills = new Map();
+  for (const order of orders) {
+    const partyId = order.groupBill ? order.billingPartyId : null;
+    if (!bills.has(partyId)) bills.set(partyId, []);
+    bills.get(partyId).push(order);
+  }
+  return [...bills.entries()].map(([partyId, list]) => {
+    const { groupBill } = list[0];
+    // The bill also counts the group's orders that are no longer active
+    const totalPaise = groupBill ? groupBill.totalPaise : list.reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+    const unpaidPaise = groupBill
+      ? groupBill.outstandingPaise
+      : list.filter((o) => o.paymentStatus !== 'Paid').reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+    return { partyId, name: list[0].billingPartyLabel || 'Bill', orders: list, totalPaise, unpaidPaise };
+  });
+}
+
 /** Groups open orders into one card per table, and one each for takeaway and counter orders. */
 export function groupOrdersByTable(orders) {
   const groups = new Map();
@@ -55,24 +74,73 @@ export function groupOrdersByTable(orders) {
     .map(([place, list]) => {
       const sorted = [...list].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       const top = URGENCY.find((status) => sorted.some((o) => o.status === status)) || 'served';
-      const unpaidPaise = sorted
-        .filter((o) => o.paymentStatus !== 'Paid')
-        .reduce((sum, o) => sum + (o.totalPaise || 0), 0);
+      const bills = groupOrdersByBill(sorted);
       return {
         place,
         // Empty for orders without a table
         tableNumber: ORDER_TYPE_NAMES[sorted[0].orderType] ? '' : sorted[0].tableNumber || '—',
         orders: sorted,
+        bills,
         top,
-        totalPaise: sorted.reduce((sum, o) => sum + (o.totalPaise || 0), 0),
-        unpaidPaise,
+        totalPaise: bills.reduce((sum, bill) => sum + bill.totalPaise, 0),
+        unpaidPaise: bills.reduce((sum, bill) => sum + bill.unpaidPaise, 0),
         since: sorted[0]?.createdAt,
       };
     })
     .sort((a, b) => URGENCY.indexOf(a.top) - URGENCY.indexOf(b.top) || tableSort(a.place, b.place));
 }
 
-export default function TableOrderCards({ orders, busyOrderNumber, onComplete, onView, isLoading }) {
+function OrderRow({ order, busyOrderNumber, onComplete, onView }) {
+  const busy = busyOrderNumber === order.orderNumber;
+  const items = (order.items || [])
+    .map((it) => `${it.quantity}× ${it.name}`)
+    .join(', ');
+  return (
+    <li className="bg-surface rounded-md p-3 flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-sans font-semibold text-[13px] text-text tabular">
+          #{order.orderNumber}
+          <span className="font-normal text-muted"> · {shortTime(order.createdAt)}</span>
+        </span>
+        <span
+          className={`px-2 py-0.5 rounded-full font-sans font-semibold text-[11px] ${STATUS_STYLE[order.status] || 'bg-background text-muted'}`}
+        >
+          {formatOrderStatusLabel(order.status)}
+        </span>
+      </div>
+      <p className="font-sans text-[12px] leading-[17px] text-text line-clamp-2">{items}</p>
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-sans text-[11px] text-muted">
+          {/* Its price is on the group's bill. An unfinished online payment is not on that bill yet */}
+          {(!order.groupBill || (order.paymentMethod === 'razorpay' && order.paymentStatus !== 'Paid')) &&
+            `${formatPaise(order.totalPaise)} · `}
+          {order.paymentMethod === 'razorpay' ? 'Online' : 'Counter'} · {order.paymentStatus}
+        </span>
+        <span className="flex items-center gap-3">
+          {order.status === 'served' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onComplete(order)}
+              className="font-sans font-semibold text-[12px] text-primary hover:underline disabled:opacity-50"
+            >
+              {busy ? 'Saving…' : 'Complete'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onView(order)}
+            className="font-sans text-[12px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+          >
+            View
+          </button>
+        </span>
+      </div>
+    </li>
+  );
+}
+
+export default function TableOrderCards({ orders, busyOrderNumber, onComplete, onView, onViewBill, isLoading }) {
   const tables = groupOrdersByTable(orders);
 
   if (isLoading && orders.length === 0) {
@@ -137,55 +205,52 @@ export default function TableOrderCards({ orders, busyOrderNumber, onComplete, o
                 </div>
               </header>
 
-              <ul className="flex flex-col gap-2">
-                {table.orders.map((order) => {
-                  const busy = busyOrderNumber === order.orderNumber;
-                  const items = (order.items || [])
-                    .map((it) => `${it.quantity}× ${it.name}`)
-                    .join(', ');
-                  return (
-                    <li key={order.id} className="bg-surface rounded-md p-3 flex flex-col gap-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-sans font-semibold text-[13px] text-text tabular">
-                          #{order.orderNumber}
-                          <span className="font-normal text-muted"> · {shortTime(order.createdAt)}</span>
-                        </span>
-                        <span
-                          className={`px-2 py-0.5 rounded-full font-sans font-semibold text-[11px] ${STATUS_STYLE[order.status] || 'bg-background text-muted'}`}
+              {table.bills.map((bill) => {
+                const rows = (
+                  <ul className="flex flex-col gap-2">
+                    {bill.orders.map((order) => (
+                      <OrderRow
+                        key={order.id}
+                        order={order}
+                        busyOrderNumber={busyOrderNumber}
+                        onComplete={onComplete}
+                        onView={onView}
+                      />
+                    ))}
+                  </ul>
+                );
+                if (!bill.partyId) return <div key="no-group">{rows}</div>;
+                return (
+                  <section
+                    key={bill.partyId}
+                    aria-label={`${table.place}, ${bill.name}`}
+                    className="rounded-md border border-border p-3 flex flex-col gap-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="font-heading font-semibold text-[14px] leading-[20px] text-text">{bill.name}</h3>
+                        <button
+                          type="button"
+                          onClick={() => onViewBill(bill.partyId)}
+                          aria-label={`View bill for ${table.place}, ${bill.name}`}
+                          className="py-1 font-sans font-semibold text-[12px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
                         >
-                          {formatOrderStatusLabel(order.status)}
-                        </span>
+                          View bill
+                        </button>
                       </div>
-                      <p className="font-sans text-[12px] leading-[17px] text-text line-clamp-2">{items}</p>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-sans text-[11px] text-muted">
-                          {formatPaise(order.totalPaise)} ·{' '}
-                          {order.paymentMethod === 'razorpay' ? 'Online' : 'Counter'} · {order.paymentStatus}
-                        </span>
-                        <span className="flex items-center gap-3">
-                          {order.status === 'served' && (
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => onComplete(order)}
-                              className="font-sans font-semibold text-[12px] text-primary hover:underline disabled:opacity-50"
-                            >
-                              {busy ? 'Saving…' : 'Complete'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => onView(order)}
-                            className="font-sans text-[12px] text-text hover:text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
-                          >
-                            View
-                          </button>
-                        </span>
+                      <div className="text-right">
+                        <p className="font-heading font-semibold text-[14px] leading-[20px] text-text tabular">
+                          {formatPaise(bill.totalPaise)}
+                        </p>
+                        <p className={`font-sans text-[11px] ${bill.unpaidPaise > 0 ? 'text-danger' : 'text-success'}`}>
+                          {bill.unpaidPaise > 0 ? `${formatPaise(bill.unpaidPaise)} unpaid` : 'Paid'}
+                        </p>
                       </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                    </div>
+                    {rows}
+                  </section>
+                );
+              })}
             </motion.article>
           );
         })}

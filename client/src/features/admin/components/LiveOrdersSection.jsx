@@ -17,12 +17,13 @@ import PaymentMethodButtons, {
   PAYMENT_METHOD_NAMES,
 } from '../../../components/staff/PaymentMethodButtons.jsx';
 import OrderNote from '../../../shared/components/OrderNote.jsx';
+import GroupBillModal from './GroupBillModal.jsx';
 import TableOrderCards from './TableOrderCards';
 import { formatPaise } from '../../../utils/currency';
 import { DeleteOrderGuest } from './PrivacyPanel';
 import { useAuth } from '../../../context/AuthContext';
 import PrintBillButton from '../../../components/staff/PrintBillButton.jsx';
-import { describeOrderPlace } from '../../../utils/orderDisplay.js';
+import { describeOrderBill } from '../../../utils/orderDisplay.js';
 
 const REFUND_LABELS = {
   pending: 'Refund in progress',
@@ -106,6 +107,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
 
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [isLoadingDetails, setIsLoadingDetails] = useState(false);
+  const [billPartyId, setBillPartyId] = useState('');
 
   // Confirmation + required reason modal for cancel / reject / complete
   const [confirmState, setConfirmState] = useState(null); // { orderNumber, nextStatus, selectedReason, reason }
@@ -461,6 +463,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
             isLoading={isLoading}
             busyOrderNumber={updatingOrderNum}
             onView={(order) => handleOpenDetails(order.orderNumber)}
+            onViewBill={setBillPartyId}
             onComplete={(order) =>
               setConfirmState({ orderNumber: order.orderNumber, nextStatus: 'completed', reason: '' })
             }
@@ -512,7 +515,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                     <span>
                       #{order.orderNumber} · {formatShortTime(order.createdAt)}
                     </span>
-                    <span>{describeOrderPlace(order)}</span>
+                    <span>{describeOrderBill(order)}</span>
                     <span>
                       {itemCount} {itemCount === 1 ? 'item' : 'items'}
                     </span>
@@ -554,6 +557,16 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                       >
                         View order
                       </button>
+                      {order.billingPartyId && (
+                        <button
+                          type="button"
+                          onClick={() => setBillPartyId(order.billingPartyId)}
+                          aria-label={`View group bill for order ${order.orderNumber}`}
+                          className="font-sans font-semibold text-[13px] text-primary hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                        >
+                          View bill
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -592,6 +605,18 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
       </motion.section>
 
       <AnimatePresence>
+        {billPartyId && (
+          <GroupBillModal
+            key={billPartyId}
+            partyId={billPartyId}
+            refreshKey={realtimeTick}
+            onClose={() => setBillPartyId('')}
+            onPaid={() => loadData({ silent: true })}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
         {selectedOrder && (
           <div
             className="fixed inset-0 z-50 flex items-center justify-center px-4"
@@ -615,7 +640,7 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-sans text-[12px] leading-[18px] text-primary">
-                    {describeOrderPlace(selectedOrder)} · {formatOrderStatusLabel(selectedOrder.status)} ·{' '}
+                    {describeOrderBill(selectedOrder)} · {formatOrderStatusLabel(selectedOrder.status)} ·{' '}
                     {selectedOrder.customerDetails?.name || 'Guest'}
                   </p>
                   <h3 className="font-heading font-bold text-[20px] leading-[28px] text-text">
@@ -752,6 +777,19 @@ export default function LiveOrdersSection({ realtimeTick = 0 }) {
                   </span>
                 </div>
               </div>
+
+              {selectedOrder.billingPartyId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedOrder(null);
+                    setBillPartyId(selectedOrder.billingPartyId);
+                  }}
+                  className="w-full rounded-md border border-border bg-surface text-text px-4 py-2.5 font-sans font-semibold text-[13px] hover:bg-background focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  View {selectedOrder.billingPartyLabel || 'group'} combined bill
+                </button>
+              )}
 
               <PrintBillButton
                 key={selectedOrder.orderNumber}

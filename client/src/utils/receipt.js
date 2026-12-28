@@ -58,6 +58,7 @@ function formatBillTime(dateInput) {
 }
 
 const COUNTER_METHOD_LABELS = { cash: 'Cash', card: 'Card', upi: 'UPI' };
+const GROUP_BILL_STATUS_LABELS = { paid: 'Paid', partial: 'Partly paid', unpaid: 'Pending' };
 
 function resolvePaymentModeLabel(entity) {
   // Staff screens know what the customer really paid with
@@ -413,6 +414,23 @@ export function buildReceiptHtml(order, cafe = null) {
   });
 }
 
+/** One line per dish across a group's orders; different prices or add-ons stay apart. */
+export function combineBillItems(orders = []) {
+  const lines = new Map();
+  for (const item of orders.flatMap((order) => order.items || [])) {
+    const addOns = (item.selectedAddOns || []).map((a) => a.label);
+    const key = JSON.stringify([item.name, item.unitPricePaise, [...addOns].sort()]);
+    const line = lines.get(key);
+    if (line) {
+      line.quantity += item.quantity;
+      line.lineTotalPaise += item.lineTotalPaise;
+    } else {
+      lines.set(key, { ...item, selectedAddOns: item.selectedAddOns || [], key });
+    }
+  }
+  return [...lines.values()];
+}
+
 export function buildTableBillHtml(bill, cafe = null) {
   const cafeName = bill?.cafeName || cafe?.name || 'CafeFlow';
   const cafeAddress = bill?.cafeAddress || cafe?.address || cafe?.location || '';
@@ -426,7 +444,7 @@ export function buildTableBillHtml(bill, cafe = null) {
         ? cafe.taxRateBps
         : 0;
   const orders = bill?.orders || [];
-  const allItems = orders.flatMap((o) => o.items || []);
+  const allItems = bill?.items || orders.flatMap((o) => o.items || []);
   const invoiceNo =
     orders.length === 1
       ? String(orders[0].orderNumber)
@@ -453,9 +471,27 @@ export function buildTableBillHtml(bill, cafe = null) {
     taxPaise: bill?.taxPaise || 0,
     taxRateBps,
     totalPaise: bill?.totalPaise || 0,
-    paymentMode: bill?.upiPayment?.status === 'confirmed' ? 'UPI' : 'Pay at Counter',
-    paymentStatus: bill?.upiPayment?.status === 'confirmed' ? 'Paid' : 'Pending',
+    paymentMode: bill?.paymentMode || (bill?.upiPayment?.status === 'confirmed' ? 'UPI' : 'Pay at Counter'),
+    paymentStatus:
+      bill?.paymentStatusLabel || (bill?.upiPayment?.status === 'confirmed' ? 'Paid' : 'Pending'),
   });
+}
+
+/** The combined bill staff print for one group: its dishes added up, and how it was paid. */
+export function buildGroupBillHtml(bill) {
+  const methods = (bill.paidWith || []).map(
+    (method) => (method === 'online' ? 'Online' : COUNTER_METHOD_LABELS[method] || 'Counter')
+  );
+  return buildTableBillHtml({
+    ...bill,
+    items: combineBillItems(bill.orders),
+    paymentMode: [...new Set(methods)].join(' + ') || 'Pay at Counter',
+    paymentStatusLabel: GROUP_BILL_STATUS_LABELS[bill.paymentStatus] || '',
+  });
+}
+
+export function printGroupBill(bill) {
+  printHtml(buildGroupBillHtml(bill));
 }
 
 function triggerHtmlDownload(html, filename) {

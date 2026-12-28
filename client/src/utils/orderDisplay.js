@@ -39,6 +39,10 @@ export function describeWait(order, t) {
 
 export const ORDER_TYPE_NAMES = Object.freeze({ takeaway: 'Takeaway', counter: 'Counter sale' });
 
+/** The same, with the group that pays for it: "Table 05 · Bill 2". */
+export const describeOrderBill = (order) =>
+  [describeOrderPlace(order), order?.billingPartyId && order.billingPartyLabel].filter(Boolean).join(' · ');
+
 /** Where an order belongs, for staff: "Table 05", "Takeaway" or "Counter sale". */
 export const describeOrderPlace = (order) =>
   ORDER_TYPE_NAMES[order?.orderType] || `Table ${order?.tableNumber || '—'}`;
