@@ -54,6 +54,7 @@ npm --prefix server run prisma:deploy
    - `GUEST_ONLINE_PAYMENTS=off` (default) or `on` to let guests pay through the Razorpay checkout. Off leaves cash, card at the counter and the cafe's own UPI ID
    - `RAZORPAY_KEY_ID=` / `RAZORPAY_KEY_SECRET=` / `RAZORPAY_WEBHOOK_SECRET=` / `RAZORPAY_CURRENCY=INR`
    - `UNPAID_ORDER_TTL_MINUTES=20` (optional, 5-720: unpaid online orders are cancelled after this many minutes)
+   - `INVITE_LIFETIME_MINUTES=120` (optional, 5-720: how long a group's invitation link works)
    - `PUBLIC_APP_URL=` (optional) the guest app address used in message links; defaults to the first `CORS_ORIGIN`
    - `TWILIO_ACCOUNT_SID=` / `TWILIO_AUTH_TOKEN=` / `TWILIO_SMS_FROM=` / `TWILIO_WHATSAPP_FROM=` (optional) — WhatsApp/SMS order updates and loyalty codes. Without them, messages are only logged in development, and in development the loyalty code is shown on screen so the flow can be tried
    - `RESEND_API_KEY=` / `EMAIL_FROM=` / `EMAIL_REPLY_TO=` (optional) — emails through Resend: password reset links, staff invitations and the welcome email. Without a key, development builds print each email, links included, to the server console, so “Forgot password” can be tried locally. See [EMAIL.md](EMAIL.md)

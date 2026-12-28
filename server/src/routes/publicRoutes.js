@@ -25,6 +25,8 @@ import {
   verifyLoyaltyCodeHandler,
   joinTableSessionHandler,
   manageBillingPartyHandler,
+  recoverGroupHandler,
+  createGroupInviteHandler,
   getTableSessionHandler,
   extractParticipantToken,
 } from '../controllers/publicController.js';
@@ -113,9 +115,25 @@ export function createPublicRoutes(
     ...(rateLimitOverrides.sessionView || {}),
   });
 
+  // Guessing group codes: only wrong ones count, together for everyone at the table
+  const wrongCodeLimiter = createRateLimiter({
+    windowMs: 10 * 60 * 1000,
+    max: 10,
+    message: 'Too many wrong codes at this table. Please wait 10 minutes or ask a staff member.',
+    keyGenerator: (req) => `code:${crypto.createHash('sha256').update(extractQrToken(req)).digest('hex')}`,
+    countWhen: (res) => res.statusCode === 404 || res.statusCode === 400,
+    ...(rateLimitOverrides.groupCode || {}),
+  });
+  const limitWrongCodes = (req, res, next) =>
+    req.body?.joinCode || req.body?.accessCode
+      ? wrongCodeLimiter(req, res, next)
+      : next();
+
   router.get('/welcome', getWelcome);
-  router.post('/table-session/join', sessionJoinLimiter, joinTableSessionHandler);
-  router.post('/table-session/party', sessionJoinLimiter, manageBillingPartyHandler);
+  router.post('/table-session/join', sessionJoinLimiter, limitWrongCodes, joinTableSessionHandler);
+  router.post('/table-session/recover', sessionJoinLimiter, limitWrongCodes, recoverGroupHandler);
+  router.post('/table-session/invite', sessionJoinLimiter, createGroupInviteHandler);
+  router.post('/table-session/party', sessionJoinLimiter, limitWrongCodes, manageBillingPartyHandler);
   router.get('/table-session', sessionViewLimiter, getTableSessionHandler);
   router.get('/menu', getPublicMenu);
   router.get('/menu/:itemId', getPublicMenuItem);

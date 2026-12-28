@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import QRCode from 'qrcode';
-import { Check, Copy, PlusCircle, QrCode, Users, X } from 'lucide-react';
+import { Check, Copy, Link2, PlusCircle, RefreshCw, Users, X } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
+import { useT } from '../../../i18n/I18nProvider.jsx';
+import { cleanGroupCode } from '../../../utils/groupCode.js';
 
 export default function BillingPartyModal({ open, onClose, initialTab = 'current' }) {
-  const { cafe, table, qrCredentials, tableSession, switchBillingParty } = useCustomerSession();
+  const { cafe, table, qrCredentials, tableSession, participantToken, switchBillingParty, createGroupInvite } =
+    useCustomerSession();
+  const t = useT();
   const [tab, setTab] = useState(initialTab);
   const [joinCode, setJoinCode] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -15,13 +19,38 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
   const [qrDataUrl, setQrDataUrl] = useState('');
+  // { partyId, inviteToken, expiresAt } of the link on screen
+  const [invite, setInvite] = useState(null);
+  const [inviteState, setInviteState] = useState('idle');
 
   const party = tableSession?.billingParty || null;
   const code = party?.joinCode || '';
+  const canInvite = Boolean(code && participantToken && !party?.isPaidLocked);
+  const activeInvite =
+    invite && invite.partyId === party?.id && new Date(invite.expiresAt).getTime() > Date.now()
+      ? invite
+      : null;
   const shareUrl =
-    qrCredentials?.cafeSlug && qrCredentials?.qrToken && code && typeof window !== 'undefined'
-      ? `${window.location.origin}/customer/menu?cafe=${encodeURIComponent(qrCredentials.cafeSlug)}&table=${encodeURIComponent(table?.number || qrCredentials.tableNumber || '')}&token=${encodeURIComponent(qrCredentials.qrToken)}&group=${encodeURIComponent(code)}`
+    qrCredentials?.cafeSlug && qrCredentials?.qrToken && activeInvite && typeof window !== 'undefined'
+      ? `${window.location.origin}/customer/menu?cafe=${encodeURIComponent(qrCredentials.cafeSlug)}&table=${encodeURIComponent(table?.number || qrCredentials.tableNumber || '')}&token=${encodeURIComponent(qrCredentials.qrToken)}&invite=${encodeURIComponent(activeInvite.inviteToken)}`
       : '';
+
+  const makeInvite = async ({ replace = false } = {}) => {
+    if (inviteState === 'busy') return;
+    setInviteState('busy');
+    try {
+      const next = await createGroupInvite({ replace });
+      setInvite({ ...next, partyId: party.id });
+      setInviteState('idle');
+    } catch {
+      setInviteState('error');
+    }
+  };
+
+  useEffect(() => {
+    if (open && tab === 'current' && canInvite && !activeInvite) void makeInvite();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, tab, canInvite, party?.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -57,7 +86,7 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
     setError('');
     const res = await switchBillingParty({
       mode: 'join_group',
-      joinCode: joinCode.trim().toUpperCase(),
+      joinCode,
       displayName: displayName.trim(),
     });
     setBusy(false);
@@ -187,47 +216,73 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
                   )}
                 </div>
 
-                {code && !party?.isPaidLocked && (
-                  <div className="rounded-lg border border-border p-4 flex flex-col items-center gap-3 text-center">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="font-sans text-[11px] uppercase tracking-wider text-muted">
-                        Group joining code
-                      </span>
-                      <span
-                        data-testid="billing-party-join-code"
-                        className="font-mono font-bold text-[22px] tracking-[0.16em] text-primary"
-                      >
-                        {code}
-                      </span>
-                    </div>
+                {code && (
+                  <div className="rounded-lg border border-border p-4 flex flex-col items-center gap-2 text-center">
+                    <span className="font-sans text-[12px] text-muted">{t('group.code')}</span>
+                    <span
+                      data-testid="billing-party-join-code"
+                      className="font-mono font-bold text-[22px] tracking-[0.16em] text-primary"
+                    >
+                      {code}
+                    </span>
+                    <p className="font-sans text-[12px] leading-[18px] text-muted">{t('group.codeHint')}</p>
+                    <button
+                      type="button"
+                      onClick={() => copyText('code', code)}
+                      className="w-full h-11 rounded-full bg-secondary text-primary font-sans font-semibold text-[13px] inline-flex items-center justify-center gap-1.5"
+                    >
+                      {copied === 'code' ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                      {copied === 'code' ? t('group.copied') : t('group.copy')}
+                    </button>
+                  </div>
+                )}
 
-                    {qrDataUrl && (
+                {canInvite && (
+                  <div className="rounded-lg border border-border p-4 flex flex-col items-center gap-3 text-center">
+                    <h3 className="font-sans font-semibold text-[14px] text-text">{t('group.invite')}</h3>
+                    {inviteState === 'error' && (
+                      <p role="alert" className="font-sans text-[12px] text-danger">{t('group.inviteError')}</p>
+                    )}
+                    {qrDataUrl && shareUrl ? (
                       <img
                         src={qrDataUrl}
                         alt={`QR code to join ${party?.name || 'this bill'}`}
                         className="w-[152px] h-[152px] rounded-md border border-border bg-surface p-1.5"
                       />
+                    ) : (
+                      inviteState === 'busy' && <div className="w-[152px] h-[152px] rounded-md skeleton" aria-hidden="true" />
                     )}
-
+                    {activeInvite && (
+                      <p className="font-sans text-[12px] leading-[18px] text-muted">
+                        {t('group.inviteHint', {
+                          time: new Date(activeInvite.expiresAt).toLocaleTimeString([], {
+                            hour: 'numeric',
+                            minute: '2-digit',
+                          }),
+                        })}
+                      </p>
+                    )}
                     <div className="w-full grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => copyText('code', code)}
-                        className="h-10 rounded-full bg-secondary text-primary font-sans font-semibold text-[12px] inline-flex items-center justify-center gap-1.5"
-                      >
-                        {copied === 'code' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                        {copied === 'code' ? 'Copied code' : 'Copy code'}
-                      </button>
                       <button
                         type="button"
                         disabled={!shareUrl}
                         onClick={() => copyText('link', shareUrl)}
-                        className="h-10 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                        className="h-11 rounded-full bg-primary text-surface font-sans font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                       >
-                        {copied === 'link' ? <Check className="w-3.5 h-3.5" /> : <QrCode className="w-3.5 h-3.5" />}
-                        {copied === 'link' ? 'Copied link' : 'Share link'}
+                        {copied === 'link' ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                        {copied === 'link' ? t('group.copied') : t('group.copyLink')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={inviteState === 'busy'}
+                        onClick={() => makeInvite({ replace: true })}
+                        className="h-11 rounded-full bg-secondary text-primary font-sans font-semibold text-[13px] inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-4 h-4" />
+                        {t('group.newLink')}
                       </button>
                     </div>
+                    <p className="font-sans text-[11px] text-muted">{t('group.newLinkHint')}</p>
                   </div>
                 )}
 
@@ -247,12 +302,12 @@ export default function BillingPartyModal({ open, onClose, initialTab = 'current
             {tab === 'join' && (
               <form onSubmit={handleJoinGroup} className="flex flex-col gap-3">
                 <label className="flex flex-col gap-1">
-                  <span className="font-sans text-[12px] text-muted">Group joining code</span>
+                  <span className="font-sans text-[12px] text-muted">{t('group.code')}</span>
                   <input
                     type="text"
                     required
                     value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                    onChange={(e) => setJoinCode(cleanGroupCode(e.target.value))}
                     placeholder="e.g. K7M9P2WX"
                     className="h-11 rounded-md bg-background border border-border px-3 font-mono text-[15px] tracking-wider uppercase text-text focus:outline-none focus:ring-2 focus:ring-primary"
                   />

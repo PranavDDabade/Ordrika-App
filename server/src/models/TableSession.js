@@ -16,6 +16,15 @@ export function generateParticipantCredential() {
   };
 }
 
+/** The secret in a group's invitation link. Never the group's access code. */
+export function generateInviteToken() {
+  return crypto.randomBytes(24).toString('hex');
+}
+
+export function hashInviteToken(rawToken) {
+  return crypto.createHash('sha256').update(`invite:${String(rawToken)}`).digest('hex');
+}
+
 export function normalizeJoinCode(raw) {
   const cleaned = String(raw || '')
     .toUpperCase()

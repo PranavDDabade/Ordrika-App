@@ -45,10 +45,29 @@ Sessions close at the same moments, so the two always agree.
 ### Groups and independent bills
 
 One table session can hold several **billing parties** (groups or single guests). Each has its own
-orders, bill and 8-character join code.
+orders, bill and 8-character access code.
 
-- **Joining:** a new phone starts its own bill. With a friend's join code (or their share link or
-  QR) it joins that bill instead. A code only works in the session that created it.
+- **New phone:** starts its own, empty group.
+- **Phone that was in a group at this table and scans again:** nothing opens by itself, because
+  someone else may be holding it. The phone asks "Start a New Group" or "Continue My Earlier Order".
+- **Group cookie:** holds this phone's own participant credential for one table, never the access
+  code. It lasts 3 hours from the last use of the app (`GROUP_COOKIE_HOURS` in
+  `client/src/utils/customerStorage.js`). While it lasts, the question shows the group's orders and
+  total, and one tap continues them. The server checks the credential each time and refuses it once
+  the table is closed. "Start a New Group" replaces it. After it expires, or on another phone,
+  no details are shown and continuing takes the access code, which gives a fresh credential. The app reads the
+  cookie itself; an HttpOnly cookie needs the app and the API on one domain.
+- **Reloading** the page keeps the same guest without a question. Scanning another table leaves the
+  first table's group on the server, and its cookie runs out by itself.
+- **Access code:** kept as a hash plus an encrypted copy, so the group's phones and the staff
+  screens can show it. It works for open groups, with payment pending or partly paid, and also for a
+  paid group (to look at it) until the table is closed or was unused for 12 hours. Every failure gets
+  the same answer. Ten wrong codes at a table stop further codes for 10 minutes.
+- **Invitations:** a link or QR with its own secret, not the access code. It joins the group
+  directly. It works for `INVITE_LIFETIME_MINUTES` (default 120) and ends early when a member makes a
+  new link, or when the bill is paid or the table closes. If the friend's phone was in another group, that
+  group keeps its orders and bill.
+- **Names:** when a phone joins, other groups at the table hear only the new number of guests.
 - **Privacy:** a phone sees and pays only its own group's bill. Without a guest credential, the bill
   endpoints cover only orders that belong to no group, and never include names.
 - **Calling the waiter:** a call belongs to the caller's group. Only that group's phones see the answer,
@@ -66,11 +85,14 @@ orders, bill and 8-character join code.
 
 | Method & path | Who | What |
 |---|---|---|
-| `POST /api/public/:cafeSlug/table-session/party` | Guest | Body `{ joinCode }` joins a group; `{ mode: 'new_bill', kind, partyName }` starts a new bill. **404 `INVALID_JOIN_CODE`**, **409 `BILLING_PARTY_PAID`**, **409 `UPI_CHECK_PENDING`**. |
+| `POST /api/public/:cafeSlug/table-session/party` | Guest | Body `{ joinCode }` joins a group; `{ mode: 'new_bill', kind, partyName }` starts a new bill. **404 `INVALID_JOIN_CODE`** (also for a paid group), **409 `UPI_CHECK_PENDING`**. |
+| `POST /api/public/:cafeSlug/table-session/recover` | Guest | Body `{ accessCode }` opens an earlier group: `{ session, participantToken }`. **404 `INVALID_JOIN_CODE`**, **429** after ten wrong codes. |
+| `POST /api/public/:cafeSlug/table-session/invite` | Guest in the group | `{ inviteToken, expiresAt }`; body `{ replace: true }` ends earlier links. **409 `GROUP_NOT_OPEN`**. |
+| `POST /api/public/:cafeSlug/table-session/join` | Guest | Body `{ inviteToken }` follows an invitation. **404 `INVITE_INVALID`**. |
 | `GET /api/waiter/tables/:tableId/parties/:partyId/bill` | Waiter (also under `/api/admin`) | One group's bill. |
 | `POST /api/waiter/tables/:tableId/parties/:partyId/pay` | Waiter (also under `/api/admin`) | Marks everything unpaid on the bill as collected. **409 `UPI_CHECK_PENDING`**, **409 `NOTHING_TO_COLLECT`**. |
 
-Data: table `billing_parties`, plus `billing_party_id` on `table_session_participants`, `orders`,
+Data: tables `billing_parties` and `billing_party_invites`, plus `billing_party_id` on `table_session_participants`, `orders`,
 `bill_payments` and `upi_payments`.
 
 ## 2. Database schema
@@ -180,6 +202,7 @@ covers all 22 scenarios in 15 tests, over real HTTP and Socket.IO:
 - cross-cafe and cross-table isolation
 - unauthorised socket subscriptions
 
+`server/tests/groupAccess.test.js` covers access codes, invitations and isolation between groups.
 `server/tests/multiGroupSession.test.js` (`npm run test:groups`) covers groups, join codes, separate
 bills, locking, switching bills and settling.
 

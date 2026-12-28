@@ -26,6 +26,36 @@ function safeSet(key, value) {
   }
 }
 
+/*
+ * What this phone remembers about a guest. localStorage keeps the latest guest for when the tab was
+ * closed; each tab also keeps its own copy, so two groups using one browser stay apart.
+ */
+function readRemembered(key) {
+  try {
+    let own = window.sessionStorage.getItem(key);
+    if (own === null) {
+      own = window.localStorage.getItem(key) ?? 'null';
+      window.sessionStorage.setItem(key, own);
+    }
+    return JSON.parse(own);
+  } catch {
+    return null;
+  }
+}
+
+function writeRemembered(key, value) {
+  try {
+    const text = JSON.stringify(value ?? null);
+    const own = window.sessionStorage.getItem(key);
+    window.sessionStorage.setItem(key, text);
+    if (text !== 'null') window.localStorage.setItem(key, text);
+    // Another tab's guest may have been remembered since
+    else if (window.localStorage.getItem(key) === own) window.localStorage.removeItem(key);
+  } catch {
+    // Private browsing can block storage; the guest is then remembered until the page is closed
+  }
+}
+
 export function readCustomerSession() {
   return safeGet(CUSTOMER_SESSION_KEY);
 }
@@ -60,28 +90,20 @@ export function writeCustomerCart(scopeKey, entries) {
  * Each one is forgotten 12 hours after it was placed.
  */
 export function readOrderSessions() {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(CUSTOMER_ORDERS_KEY) || '[]');
-    if (!Array.isArray(stored)) return [];
-    return stored.filter(
-      (s) =>
-        s?.cafeSlug &&
-        s.orderNumber &&
-        s.trackingToken &&
-        Date.now() - Number(s.savedAt || 0) < ORDER_LIFETIME_MS
-    );
-  } catch {
-    return [];
-  }
+  const stored = readRemembered(CUSTOMER_ORDERS_KEY);
+  if (!Array.isArray(stored)) return [];
+  return stored.filter(
+    (s) =>
+      s?.cafeSlug &&
+      s.orderNumber &&
+      s.trackingToken &&
+      Date.now() - Number(s.savedAt || 0) < ORDER_LIFETIME_MS
+  );
 }
 
 export function writeOrderSessions(sessions) {
-  try {
-    const list = Array.isArray(sessions) ? sessions.slice(0, MAX_STORED_ORDERS) : [];
-    window.localStorage.setItem(CUSTOMER_ORDERS_KEY, JSON.stringify(list));
-  } catch {
-    // Private browsing can block storage; orders then last until the page is closed
-  }
+  const list = Array.isArray(sessions) ? sessions.slice(0, MAX_STORED_ORDERS) : [];
+  writeRemembered(CUSTOMER_ORDERS_KEY, list.length > 0 ? list : null);
 }
 
 /**
@@ -104,47 +126,27 @@ const GUEST_DETAILS_KEY = 'cafeflow_guest_details';
  * Kept in localStorage on this phone only; never sent anywhere except with an order.
  */
 export function readGuestDetails() {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(GUEST_DETAILS_KEY) || 'null');
-    const name = typeof stored?.name === 'string' ? stored.name.slice(0, 80) : '';
-    // Earlier versions also kept an email address, which nothing uses
-    if (stored?.email !== undefined) writeGuestDetails({ name });
-    return { name };
-  } catch {
-    return { name: '' };
-  }
+  const stored = readRemembered(GUEST_DETAILS_KEY);
+  const name = typeof stored?.name === 'string' ? stored.name.slice(0, 80) : '';
+  // Earlier versions also kept an email address, which nothing uses
+  if (stored?.email !== undefined) writeGuestDetails({ name });
+  return { name };
 }
 
 export function writeGuestDetails({ name = '' } = {}) {
-  try {
-    if (!name) {
-      window.localStorage.removeItem(GUEST_DETAILS_KEY);
-      return;
-    }
-    window.localStorage.setItem(GUEST_DETAILS_KEY, JSON.stringify({ name }));
-  } catch {
-    // Storage can be blocked in private browsing; the guest simply types them again
-  }
+  writeRemembered(GUEST_DETAILS_KEY, name ? { name } : null);
 }
 
 const TABLE_SITTING_KEY = 'cafeflow_table_sitting';
 
 /** Which table visit this phone last took part in: { cafeSlug, tableNumber, sittingStartedAt }. */
 export function readTableSitting() {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(TABLE_SITTING_KEY) || 'null');
-    return stored && typeof stored === 'object' ? stored : null;
-  } catch {
-    return null;
-  }
+  const stored = readRemembered(TABLE_SITTING_KEY);
+  return stored && typeof stored === 'object' ? stored : null;
 }
 
 export function writeTableSitting(sitting) {
-  try {
-    window.localStorage.setItem(TABLE_SITTING_KEY, JSON.stringify(sitting));
-  } catch {
-    // Without storage the phone simply cannot tell visits apart across reloads
-  }
+  writeRemembered(TABLE_SITTING_KEY, sitting);
 }
 
 const TABLE_PARTICIPANT_KEY = 'cafeflow_table_participant';
@@ -155,33 +157,88 @@ const TABLE_PARTICIPANT_KEY = 'cafeflow_table_participant';
  * works with the table's QR code and only while that session is open.
  */
 export function readTableParticipant(cafeSlug, tableNumber) {
-  try {
-    const stored = JSON.parse(window.localStorage.getItem(TABLE_PARTICIPANT_KEY) || 'null');
-    if (
-      stored &&
-      stored.cafeSlug === cafeSlug &&
-      String(stored.tableNumber) === String(tableNumber) &&
-      /^[a-f0-9]{64}$/.test(String(stored.token || ''))
-    ) {
-      return stored.token;
-    }
-  } catch {
-    // fall through
-  }
-  return '';
+  const stored = readRemembered(TABLE_PARTICIPANT_KEY);
+  return stored &&
+    stored.cafeSlug === cafeSlug &&
+    String(stored.tableNumber) === String(tableNumber) &&
+    /^[a-f0-9]{64}$/.test(String(stored.token || ''))
+    ? stored.token
+    : '';
 }
 
 export function writeTableParticipant(cafeSlug, tableNumber, token) {
+  writeRemembered(
+    TABLE_PARTICIPANT_KEY,
+    token ? { cafeSlug, tableNumber: String(tableNumber), token } : null
+  );
+}
+
+/** How long a guest who closed the page gets back into their group without its access code. */
+export const GROUP_COOKIE_HOURS = 3;
+
+const groupCookieName = (cafeSlug, tableNumber) =>
+  `cafeflow_group_${encodeURIComponent(cafeSlug)}_${encodeURIComponent(tableNumber)}`;
+
+/** This phone's own key to its group at a table, never the group's access code. Empty once expired. */
+export function readGroupCookie(cafeSlug, tableNumber) {
   try {
-    if (!token) {
-      window.localStorage.removeItem(TABLE_PARTICIPANT_KEY);
-      return;
-    }
-    window.localStorage.setItem(
-      TABLE_PARTICIPANT_KEY,
-      JSON.stringify({ cafeSlug, tableNumber: String(tableNumber), token })
-    );
+    const start = `${groupCookieName(cafeSlug, tableNumber)}=`;
+    const found = document.cookie.split('; ').find((part) => part.startsWith(start));
+    const token = found ? found.slice(start.length) : '';
+    return /^[a-f0-9]{64}$/.test(token) ? token : '';
   } catch {
-    // Without storage the phone joins as a new guest after a reload
+    return '';
   }
+}
+
+/** Saves the key for another GROUP_COOKIE_HOURS; without a token the cookie is deleted. */
+export function writeGroupCookie(cafeSlug, tableNumber, token) {
+  try {
+    const maxAge = token ? GROUP_COOKIE_HOURS * 60 * 60 : 0;
+    const secure = window.location.protocol === 'https:' ? '; Secure' : '';
+    document.cookie = `${groupCookieName(cafeSlug, tableNumber)}=${token || ''}; Max-Age=${maxAge}; Path=/; SameSite=Lax${secure}`;
+  } catch {
+    // Without cookies the guest uses the group's access code
+  }
+}
+
+const GUEST_CHECK_KEY = 'cafeflow_guest_check';
+
+/**
+ * From a QR scan until it is clear whose phone this is, also across a reload: 'checking', 'ask'
+ * (the phone was in a group) or 'invite' (the invitation did not work). Empty once it is known.
+ */
+export function readGuestCheck() {
+  const stored = safeGet(GUEST_CHECK_KEY);
+  return ['checking', 'ask', 'invite'].includes(stored) ? stored : '';
+}
+export const writeGuestCheck = (state) => safeSet(GUEST_CHECK_KEY, state === 'known' ? null : state);
+
+const PENDING_INVITE_KEY = 'cafeflow_pending_invite';
+
+/** The invitation of a link that was just opened, until the server has answered. */
+export const readPendingInvite = () => String(safeGet(PENDING_INVITE_KEY) || '');
+export const writePendingInvite = (token) => safeSet(PENDING_INVITE_KEY, token || null);
+
+/** A different guest uses this phone now: nothing of the previous one stays in this tab,
+ * and nothing is left for a new one. Orders on the server are not touched.
+ * The group cookie stays, for "Continue My Earlier Order". */
+export function forgetGuest() {
+  writeOrderSessions([]);
+  writeGuestDetails({});
+  writeTableParticipant('', '', '');
+  safeSet(CUSTOMER_CART_KEY, null);
+  safeSet(CHECKOUT_DRAFT_KEY, null);
+}
+
+/** Orders placed at this table before its current visit began belong to earlier guests. */
+export function keepOrdersOfVisit(sessions, { cafeSlug, tableNumber, sittingStartedAt }) {
+  if (!sittingStartedAt) return sessions;
+  const startedAt = new Date(sittingStartedAt).getTime();
+  return sessions.filter((s) => {
+    const sameTable =
+      s.cafeSlug === cafeSlug && String(s.order?.tableNumber ?? '') === String(tableNumber);
+    if (!sameTable) return true;
+    return new Date(s.order?.createdAt || s.savedAt || 0).getTime() >= startedAt;
+  });
 }

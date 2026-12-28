@@ -413,8 +413,9 @@ test('3. Paying one billing party does not pay others, keeps table occupied, and
     qrToken: mainTable.qrToken,
     body: { joinCode: state.g1.party.joinCode },
   });
-  assert.equal(joinPaid.status, 409);
-  assert.equal(joinPaid.body.error.code, 'BILLING_PARTY_PAID');
+  // The answer is the same as for a wrong code
+  assert.equal(joinPaid.status, 404);
+  assert.equal(joinPaid.body.error.code, 'INVALID_JOIN_CODE');
 
   // Starting a NEW billing party inside the same active session succeeds and allows new orders
   const newParty = await api(`/api/public/${SLUG}/table-session/party`, {
@@ -908,4 +909,52 @@ test('14. Admin gets one combined bill per group, also after the table is closed
   assert.equal((await billOf(first.party.id, tokens.waiter)).status, 403);
   assert.equal((await billOf(crypto.randomUUID())).status, 404);
   assert.equal((await billOf('not-an-id')).status, 400);
+});
+
+test('15. A second group that scans the same table sees nothing of the first, and guests get no staff sign-in', async () => {
+  await setUpi(true);
+  try {
+    const entry = await makeExtraTable('S');
+    const a = await joinAs(entry);
+    const placed = await orderFor(entry, a, { customerName: 'Group A Person' });
+    const b = await joinAs(entry);
+    assert.notEqual(b.party.id, a.party.id);
+
+    const view = await api(`/api/public/${SLUG}/table-session`, { qrToken: entry.qrToken, participant: b.token });
+    assert.deepEqual(view.body.data.orders, []);
+    assert.deepEqual((await guestBill(entry, b)).orders, []);
+    const scan = await api(`/api/public/${SLUG}/welcome`, { qrToken: entry.qrToken });
+    for (const seen of [view.body, scan.body]) {
+      const text = JSON.stringify(seen);
+      assert.ok(!text.includes('Group A Person') && !text.includes(a.party.joinCode) && !text.includes(a.party.id));
+    }
+
+    // Live news of a UPI payment, with its amount and reference, goes to the paying group only
+    const heard = { a: [], b: [] };
+    for (const [key, guest] of Object.entries({ a, b })) {
+      const socket = await connectSocket();
+      socket.on('upi:updated', (payload) => heard[key].push(payload));
+      const joined = await emitWithAck(socket, 'customer:join_table_session', {
+        cafeSlug: SLUG,
+        qrToken: entry.qrToken,
+        participantToken: guest.token,
+      });
+      assert.equal(joined.ok, true, JSON.stringify(joined));
+    }
+    const claim = await guestPost(entry, a, '/bill/upi');
+    assert.equal(claim.status, 201, JSON.stringify(claim.body));
+    assert.equal((await decideUpi(claim.body.data.upiPayment.id, 'confirm')).status, 200);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.deepEqual(heard.a.map((p) => p.status), ['claimed', 'confirmed']);
+    assert.deepEqual(heard.b, []);
+
+    // The one-day sign-in is for staff: what a guest holds opens no staff page
+    for (const token of [a.token, placed.trackingToken]) {
+      for (const path of ['/api/auth/me', '/api/admin/orders', '/api/waiter/tables']) {
+        assert.equal((await api(path, { token })).status, 401, path);
+      }
+    }
+  } finally {
+    await setUpi(false);
+  }
 });

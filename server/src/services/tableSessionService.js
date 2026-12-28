@@ -6,6 +6,7 @@ import {
   decryptBillingPartyCode,
   generateBillingPartyCode,
   generateParticipantCredential,
+  hashInviteToken,
   hashJoinCode,
   hashParticipantToken,
   normalizeJoinCode,
@@ -47,6 +48,29 @@ export function sessionEndedError() {
     401,
     'TABLE_SESSION_ENDED'
   );
+}
+
+/** The same answer whether a group code is wrong, of another table, or of a group that has closed. */
+function groupCodeError() {
+  return sessionError(
+    'This code is not valid or has expired. Check it with your group or ask a staff member.',
+    404,
+    'INVALID_JOIN_CODE'
+  );
+}
+
+function inviteLinkError() {
+  return sessionError(
+    'This invitation link has expired or was replaced. Ask your friend for a new one.',
+    404,
+    'INVITE_INVALID'
+  );
+}
+
+/** Nobody has used the table for 12 hours: its groups and their codes can no longer be reopened. */
+function isSessionExpired(session, table) {
+  const idleFor = Date.now() - new Date(session.lastActivityAt || session.startedAt).getTime();
+  return idleFor > TABLE_SESSION_IDLE_MS && !table.activeOrderId;
 }
 
 export function participantLabel(session, participant) {
@@ -281,9 +305,7 @@ export async function getOrOpenSession({ cafe, table }) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const existing = await findOpenSession({ cafeId, tableId });
     if (existing) {
-      const idleFor = Date.now() - new Date(existing.lastActivityAt || existing.startedAt).getTime();
-      const tableIsFree = !table.activeOrderId;
-      if (idleFor > TABLE_SESSION_IDLE_MS && tableIsFree) {
+      if (isSessionExpired(existing, table)) {
         await closeSessionRecord(existing, { reason: 'expired' });
         continue;
       }
@@ -346,7 +368,7 @@ export async function resolveParticipant({ cafe, table, rawParticipantToken }) {
     },
   });
 
-  if (!participantRow?.session) return { session: null, participant: null };
+  if (!participantRow?.session || isSessionExpired(participantRow.session, table)) return { session: null, participant: null };
   const session = participantRow.session;
   const participant =
     session.participants.find((p) => p.participantId === participantRow.participantId) || null;
@@ -403,20 +425,127 @@ function assertPartyOpen(party) {
   }
 }
 
-async function findPartyByJoinCode({ cafeId, sessionId, joinCode }, tx) {
+async function findPartyByCode({ cafeId, sessionId, joinCode }, tx) {
   const normalized = normalizeJoinCode(joinCode);
-  if (!normalized) {
-    throw sessionError('Enter a valid group joining code (6–12 characters).', 400, 'INVALID_JOIN_CODE');
-  }
-  const codeHash = hashJoinCode({ cafeId, sessionId, joinCode: normalized });
-  const party = await tx.billingParty.findFirst({
-    where: { tableSessionId: String(sessionId), joinCodeHash: codeHash },
-  });
-  if (!party) {
-    throw sessionError('Group joining code was not found for this table.', 404, 'INVALID_JOIN_CODE');
-  }
-  assertPartyOpen(party);
+  const party = normalized
+    ? await tx.billingParty.findFirst({
+        where: {
+          tableSessionId: String(sessionId),
+          joinCodeHash: hashJoinCode({ cafeId, sessionId, joinCode: normalized }),
+        },
+      })
+    : null;
+  if (!party) throw groupCodeError();
   return party;
+}
+
+async function findPartyByInvite({ sessionId, inviteToken }, tx) {
+  const invite = await tx.billingPartyInvite.findFirst({
+    where: {
+      tokenHash: hashInviteToken(inviteToken),
+      revokedAt: null,
+      expiresAt: { gt: new Date() },
+      billingParty: { tableSessionId: String(sessionId), isPaidLocked: false },
+    },
+    include: { billingParty: true },
+  });
+  if (!invite) throw inviteLinkError();
+  return invite.billingParty;
+}
+
+/** The existing group a guest asks to join, by its code or an invitation. A paid one takes nobody. */
+async function findPartyToJoin({ cafeId, sessionId, joinCode, inviteToken }, tx) {
+  if (inviteToken) return findPartyByInvite({ sessionId, inviteToken }, tx);
+  const party = await findPartyByCode({ cafeId, sessionId, joinCode }, tx);
+  if (party.isPaidLocked) throw groupCodeError();
+  return party;
+}
+
+/**
+ * Someone follows an invitation on a phone that is in another group. That group keeps its orders and
+ * its bill, because the phone may have changed hands; only a group nobody used is tidied away.
+ */
+async function leaveUnusedGroup(participant, tx) {
+  const partyId = participant?.billingPartyId;
+  if (!partyId) return;
+  const [members, orders] = await Promise.all([
+    tx.tableSessionParticipant.count({ where: { billingPartyId: String(partyId) } }),
+    tx.order.count({ where: { billingPartyId: String(partyId) } }),
+  ]);
+  if (members !== 1 || orders !== 0) return;
+  await tx.tableSessionParticipant.deleteMany({ where: { id: participant.id } });
+  await cleanupUnusedParty(partyId, tx);
+}
+
+/** Gives a phone a fresh credential in one group. Returns null when the table is full. */
+async function addParticipant({ session, party, displayName = '' }, tx) {
+  const count = await tx.tableSessionParticipant.count({ where: { sessionId: session.id } });
+  if (count >= MAX_SESSION_PARTICIPANTS) return null;
+  const credential = generateParticipantCredential();
+  const now = new Date();
+  await tx.tableSessionParticipant.create({
+    data: {
+      sessionId: session.id,
+      cafeId: session.cafeId,
+      billingPartyId: party.id,
+      participantId: credential.participantId,
+      tokenHash: credential.tokenHash,
+      displayName,
+      joinedAt: now,
+      lastSeenAt: now,
+    },
+  });
+  const updated = await tx.tableSession.update({
+    where: { id: session.id },
+    data: { lastActivityAt: now },
+    include: {
+      participants: { orderBy: { joinedAt: 'asc' } },
+      billingParties: { orderBy: { partyNumber: 'asc' } },
+    },
+  });
+  return { session: updated, party, credential };
+}
+
+function announceNewParticipant({ cafeId, tableId, added }) {
+  if (!added) {
+    throw sessionError(
+      'This table already has the most phones that can join. Please ask a staff member.',
+      409,
+      'TABLE_SESSION_FULL'
+    );
+  }
+  const { session, party, credential } = added;
+  const participant = session.participants.find(
+    (p) => p.participantId === credential.participantId
+  );
+  emitTableParticipantJoined({ cafeId, tableId, session, participant });
+  emitTableSessionUpdated({ cafeId, tableId, session });
+  return {
+    session,
+    participant,
+    billingParty: party,
+    participantToken: credential.rawToken,
+    rejoined: false,
+  };
+}
+
+/**
+ * Opens an earlier group again with its access code, on any phone at the table. The phone gets a
+ * fresh credential. Works until the table is closed, also when the bill was paid (to look at it).
+ */
+export async function recoverGroup({ cafe, table, accessCode }) {
+  const cafeId = String(cafe.id || cafe._id);
+  const tableId = String(table.id || table._id);
+  const open = await findOpenSession({ cafeId, tableId });
+  if (!open || isSessionExpired(open, table)) throw groupCodeError();
+
+  const added = await withTransaction(async (tx) => {
+    const session = await tx.tableSession.findFirst({ where: { id: open.id, isOpen: true } });
+    if (!session) throw groupCodeError();
+    const party = await findPartyByCode({ cafeId, sessionId: session.id, joinCode: accessCode }, tx);
+    return addParticipant({ session, party }, tx);
+  });
+  return announceNewParticipant({ cafeId, tableId, added });
 }
 
 export async function joinTableSession({
@@ -426,19 +555,30 @@ export async function joinTableSession({
   displayName,
   mode = '',
   joinCode = '',
+  inviteToken = '',
   partyName = '',
   kind = 'group',
 }) {
   const name = normalizeDisplayName(displayName);
   const cleanJoinCode = typeof joinCode === 'string' ? joinCode.trim() : '';
-  const wantNewBill = mode === 'new_bill';
+  const cleanInvite = typeof inviteToken === 'string' ? inviteToken.trim() : '';
+  const joinsExisting = Boolean(cleanJoinCode || cleanInvite);
+  const wantNewBill = mode === 'new_bill' && !joinsExisting;
   const cafeId = String(cafe.id || cafe._id);
   const tableId = String(table.id || table._id);
 
-  const known = await resolveParticipant({ cafe, table, rawParticipantToken });
+  let known = await resolveParticipant({ cafe, table, rawParticipantToken });
+  let leaving = null;
+  if (cleanInvite && known.participant) {
+    const party = await findPartyByInvite({ sessionId: known.session.id, inviteToken: cleanInvite }, prisma);
+    if (String(party.id) !== String(known.participant.billingPartyId)) {
+      leaving = known.participant;
+      known = { session: null, participant: null };
+    }
+  }
   if (known.session && known.participant) {
     const now = new Date();
-    const switchingParty = Boolean(cleanJoinCode || wantNewBill);
+    const switchingParty = Boolean(joinsExisting || wantNewBill);
     if (switchingParty && known.session.status !== 'active') {
       throw sessionError(
         'Staff are closing this table. Please ask them if you would like to order.',
@@ -458,9 +598,9 @@ export async function joinTableSession({
       const previousPartyId = targetPartyId;
       let targetParty = null;
 
-      if (cleanJoinCode) {
-        const found = await findPartyByJoinCode(
-          { cafeId, sessionId: open.id, joinCode: cleanJoinCode },
+      if (joinsExisting) {
+        const found = await findPartyToJoin(
+          { cafeId, sessionId: open.id, joinCode: cleanJoinCode, inviteToken: cleanInvite },
           tx
         );
         targetParty = found;
@@ -549,6 +689,14 @@ export async function joinTableSession({
     }
   }
 
+  if (joinsExisting) {
+    // A wrong code or an old link never opens a table session
+    const open = await findOpenSession({ cafeId, tableId });
+    if (!open || isSessionExpired(open, table)) {
+      throw cleanInvite ? inviteLinkError() : groupCodeError();
+    }
+  }
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const { session } = await getOrOpenSession({ cafe, table });
     if (session.status !== 'active') {
@@ -559,76 +707,28 @@ export async function joinTableSession({
       );
     }
 
-    const credential = generateParticipantCredential();
-    const now = new Date();
-
     const outcome = await withTransaction(async (tx) => {
       const current = await tx.tableSession.findFirst({
         where: { id: session.id, isOpen: true, status: 'active' },
-        include: { participants: { orderBy: { joinedAt: 'asc' } } },
       });
       if (!current) return { retry: true };
-      if (current.participants.length >= MAX_SESSION_PARTICIPANTS) {
-        return { full: true };
-      }
 
-      const party = cleanJoinCode
-        ? await findPartyByJoinCode({ cafeId, sessionId: current.id, joinCode: cleanJoinCode }, tx)
+      const party = joinsExisting
+        ? await findPartyToJoin(
+            { cafeId, sessionId: current.id, joinCode: cleanJoinCode, inviteToken: cleanInvite },
+            tx
+          )
         : await createBillingPartyRecord(
             { cafeId, tableId, sessionId: current.id, kind, name: partyName || name },
             tx
           );
-
-      await tx.tableSessionParticipant.create({
-        data: {
-          sessionId: current.id,
-          cafeId,
-          billingPartyId: party.id,
-          participantId: credential.participantId,
-          tokenHash: credential.tokenHash,
-          displayName: name,
-          joinedAt: now,
-          lastSeenAt: now,
-        },
-      });
-
-      const updated = await tx.tableSession.update({
-        where: { id: current.id },
-        data: { lastActivityAt: now },
-        include: {
-          participants: { orderBy: { joinedAt: 'asc' } },
-          billingParties: { orderBy: { partyNumber: 'asc' } },
-        },
-      });
-      return { updated, party };
+      if (leaving) await leaveUnusedGroup(leaving, tx);
+      const added = await addParticipant({ session: current, party, displayName: name }, tx);
+      if (!added && !joinsExisting) await tx.billingParty.delete({ where: { id: party.id } });
+      return { added };
     });
 
-    if (outcome.full) {
-      throw sessionError(
-        'This table already has the most phones that can join. Please ask a staff member.',
-        409,
-        'TABLE_SESSION_FULL'
-      );
-    }
-    if (outcome.updated) {
-      const participant = outcome.updated.participants.find(
-        (p) => p.participantId === credential.participantId
-      );
-      emitTableParticipantJoined({
-        cafeId,
-        tableId,
-        session: outcome.updated,
-        participant,
-      });
-      emitTableSessionUpdated({ cafeId, tableId, session: outcome.updated });
-      return {
-        session: outcome.updated,
-        participant,
-        billingParty: outcome.party,
-        participantToken: credential.rawToken,
-        rejoined: false,
-      };
-    }
+    if (!outcome.retry) return announceNewParticipant({ cafeId, tableId, added: outcome.added });
   }
   throw sessionError('Could not join the table session. Please try again.', 503);
 }
@@ -800,6 +900,9 @@ async function closeSessionRecord(session, { reason, user = null, overrideReason
       },
     });
     if (claimed.count !== 1) return null;
+    await innerTx.billingPartyInvite.deleteMany({
+      where: { billingParty: { tableSessionId: sid } },
+    });
     return innerTx.tableSession.findUnique({
       where: { id: sid },
       include: {

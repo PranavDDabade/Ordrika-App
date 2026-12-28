@@ -20,7 +20,14 @@ import {
   verifyCustomerOrderTracking,
   getParticipantSessionView,
 } from '../services/orderService.js';
-import { formatSessionForGuest, joinTableSession, resolveParticipant, sessionEndedError } from '../services/tableSessionService.js';
+import {
+  formatSessionForGuest,
+  joinTableSession,
+  recoverGroup,
+  resolveParticipant,
+  sessionEndedError,
+} from '../services/tableSessionService.js';
+import { createGroupInvite } from '../services/groupInviteService.js';
 import {
   createRazorpayOrderForCustomer,
   verifyRazorpayCheckoutPayment,
@@ -242,6 +249,7 @@ export async function joinTableSessionHandler(req, res, next) {
       displayName: req.body?.displayName,
       mode: req.body?.mode,
       joinCode: req.body?.joinCode,
+      inviteToken: req.body?.inviteToken,
       partyName: req.body?.partyName,
       kind: req.body?.kind,
     });
@@ -253,6 +261,38 @@ export async function joinTableSessionHandler(req, res, next) {
         ...(result.participantToken ? { participantToken: result.participantToken } : {}),
       },
     });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+/** Opens an earlier group on this phone with the group's access code. */
+export async function recoverGroupHandler(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const result = await recoverGroup({ cafe, table, accessCode: req.body?.accessCode });
+    return res.status(201).json({
+      ok: true,
+      data: {
+        session: formatSessionForGuest(result.session, result.participant, result.billingParty),
+        participantToken: result.participantToken,
+      },
+    });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function createGroupInviteHandler(req, res, next) {
+  try {
+    const { cafe, table } = await resolveTableByQrToken(req.params.cafeSlug, extractQrToken(req));
+    const invite = await createGroupInvite({
+      cafe,
+      table,
+      rawParticipantToken: extractParticipantToken(req),
+      replace: req.body?.replace === true,
+    });
+    return res.status(201).json({ ok: true, data: invite });
   } catch (err) {
     return next(err);
   }

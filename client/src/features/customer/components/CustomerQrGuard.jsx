@@ -4,27 +4,40 @@ import { motion } from 'framer-motion';
 import { QrCode, ReceiptText, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useCustomerSession } from '../../../context/CustomerSessionContext.jsx';
 import CustomerShell from './CustomerShell.jsx';
+import GroupChoiceScreen from './GroupChoiceScreen.jsx';
 import SteamingCup from './SteamingCup.jsx';
 import { useT } from '../../../i18n/I18nProvider.jsx';
 
 export default function CustomerQrGuard({ children }) {
-  const { qrStatus, qrError, revalidateQrSession, orderSessions } = useCustomerSession();
+  const {
+    qrStatus,
+    qrError,
+    revalidateQrSession,
+    orderSessions,
+    guestCheck,
+    earlierGroup,
+  } = useCustomerSession();
+  const isAskReady = guestCheck !== 'ask' || earlierGroup !== undefined;
+  const isLoading =
+    qrStatus === 'loading' || (qrStatus === 'valid' && (guestCheck === 'checking' || !isAskReady));
   const t = useT();
   const [isSlow, setIsSlow] = useState(false);
 
   // A sleeping server can take a while to wake up, so say so instead of looking stuck
   useEffect(() => {
-    if (qrStatus !== 'loading') return undefined;
+    if (!isLoading) return undefined;
     setIsSlow(false);
     const timer = window.setTimeout(() => setIsSlow(true), 4000);
     return () => window.clearTimeout(timer);
-  }, [qrStatus]);
+  }, [isLoading]);
 
-  if (qrStatus === 'valid') {
+  if (qrStatus === 'valid' && guestCheck === 'known') {
     return children;
   }
 
-  if (qrStatus === 'loading') {
+  if (qrStatus === 'valid' && !isLoading) return <GroupChoiceScreen />;
+
+  if (isLoading) {
     return (
       <CustomerShell>
         <div className="flex-1 flex flex-col items-center justify-center text-center gap-4 py-16">

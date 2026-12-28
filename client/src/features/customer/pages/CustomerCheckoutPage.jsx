@@ -305,7 +305,21 @@ function CheckoutContent() {
   /** Places the order in `draft`, for the first time or again, and moves on to its next step. */
   const sendOrder = async (draft, { again = false } = {}) => {
     const { order } = draft;
-    let participantToken = (await ensureTableParticipant?.()) || undefined;
+    // Every order belongs to a group. Without one it would land on nobody's bill, so nothing is sent
+    const joinGroup = async (options) => {
+      const token = await ensureTableParticipant(options);
+      if (!token) throw new Error(t('guest.joinFirst'));
+      return token;
+    };
+    let participantToken;
+    try {
+      participantToken = await joinGroup();
+    } catch (err) {
+      // An order that may already have gone through stays on screen, to be asked about again
+      if (!again) throw err;
+      setErrorMessage(t('unsent.stillNoAnswer'));
+      return;
+    }
     // Saved first: after a refresh or a lost answer the same order is sent, not a second one
     writeCheckoutDraft(draft);
 
@@ -317,7 +331,7 @@ function CheckoutContent() {
         // Orders belong to this phone's guest in the table session. If staff closed the session
         // meanwhile, join the new one and send the same order again (same idempotency key).
         if (!customerService.isTableSessionEnded(err)) throw err;
-        participantToken = (await ensureTableParticipant?.({ forceNew: true })) || undefined;
+        participantToken = await joinGroup({ forceNew: true });
         orderResult = await customerService.createPublicOrder({ ...order, participantToken });
       }
     } catch (err) {

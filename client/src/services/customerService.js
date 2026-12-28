@@ -337,14 +337,14 @@ export async function joinTableSession({
   participantToken,
   displayName,
   mode,
-  joinCode,
+  inviteToken,
   partyName,
   kind,
 }) {
   const body = {};
   if (displayName) body.displayName = displayName;
   if (mode) body.mode = mode;
-  if (joinCode) body.joinCode = joinCode;
+  if (inviteToken) body.inviteToken = inviteToken;
   if (partyName) body.partyName = partyName;
   if (kind) body.kind = kind;
 
@@ -357,6 +357,37 @@ export async function joinTableSession({
       headers: {
         'x-qr-token': String(qrToken || '').trim(),
         ...(participantToken ? { 'x-table-participant': participantToken } : {}),
+      },
+    }
+  );
+  return res?.data || null;
+}
+
+/** Opens an earlier group with its access code: { session, participantToken } on success. */
+export async function recoverGroup({ cafeSlug, qrToken, accessCode }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/table-session/recover`,
+    { accessCode },
+    {
+      auth: false,
+      skipUnauthorizedHandler: true,
+      headers: { 'x-qr-token': String(qrToken || '').trim() },
+    }
+  );
+  return res?.data || null;
+}
+
+/** A new invitation for this phone's group: { inviteToken, expiresAt }. `replace` ends older ones. */
+export async function createGroupInvite({ cafeSlug, qrToken, participantToken, replace = false }) {
+  const res = await apiClient.post(
+    `/public/${normalizeSlug(cafeSlug)}/table-session/invite`,
+    { replace },
+    {
+      auth: false,
+      skipUnauthorizedHandler: true,
+      headers: {
+        'x-qr-token': String(qrToken || '').trim(),
+        'x-table-participant': participantToken,
       },
     }
   );

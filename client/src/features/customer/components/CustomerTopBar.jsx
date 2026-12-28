@@ -36,7 +36,7 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
   const sessionText = sessionActive
     ? [
         party?.name || t('session.you', { label: tableSession.participant.label }),
-        party?.joinCode ? `Code: ${party.joinCode}` : null,
+        party?.joinCode ? `${t('group.code')}: ${party.joinCode}` : null,
         tableSession.participantCount > 1
           ? t('session.people', { n: tableSession.participantCount })
           : t('session.onePerson'),

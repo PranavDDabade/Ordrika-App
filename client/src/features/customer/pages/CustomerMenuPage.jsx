@@ -152,7 +152,7 @@ function MenuContent() {
                   <p className="font-sans text-[11px] text-muted truncate">
                     {tableSession.billingParty.isPaidLocked
                       ? 'This bill is settled — start a new bill to order more'
-                      : `Join code: ${tableSession.billingParty.joinCode || '—'} · ${
+                      : `${t('group.code')}: ${tableSession.billingParty.joinCode || '—'} · ${
                           tableSession.billingParty.participantCount || 1
                         } in group`}
                   </p>

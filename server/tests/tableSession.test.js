@@ -313,7 +313,7 @@ test('2 & 3. A second and third phone join the same session; a phone that rejoin
     participantId: resB.body.data.session.participant.participantId,
   });
   const joined = await joinedSeen;
-  assert.equal(joined.label, 'Guest 2');
+  assert.equal(joined.label, undefined, 'other groups do not get the name');
   assert.equal(JSON.stringify(joined).includes('participantId'), false, 'guests never see ids of others');
 
   const resC = await join('main');

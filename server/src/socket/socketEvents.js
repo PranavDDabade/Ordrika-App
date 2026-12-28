@@ -480,12 +480,19 @@ function serializeUpiPayment(payment) {
   };
 }
 
+/** A group's payment is only for that group; without a group it is the whole table's. */
+function getPayingGuestsRoom(cafeId, payment) {
+  return payment.billingPartyId && payment.tableSessionId
+    ? getBillingPartyRoom(cafeId, payment.tableSessionId, payment.billingPartyId)
+    : getTableRoom(cafeId, payment.tableNumber);
+}
+
 /** A guest says they paid by UPI: staff of that table (and admins) must check it. */
 export function emitUpiPaymentClaimed({ cafeId, payment }) {
   const payload = serializeUpiPayment(payment);
   safeEmitToRoom(getAdminRoom(cafeId), 'upi:claimed', payload);
   emitToTableWaiters(cafeId, payment.tableId, 'upi:claimed', payload);
-  safeEmitToRoom(getTableRoom(cafeId, payment.tableNumber), 'upi:updated', payload);
+  safeEmitToRoom(getPayingGuestsRoom(cafeId, payment), 'upi:updated', payload);
 }
 
 /** Staff confirmed or rejected a UPI payment: update staff screens and the guest's screens. */
@@ -493,7 +500,7 @@ export function emitUpiPaymentDecided({ cafeId, payment, orders = [] }) {
   const payload = serializeUpiPayment(payment);
   safeEmitToRoom(getAdminRoom(cafeId), 'upi:decided', payload);
   emitToTableWaiters(cafeId, payment.tableId, 'upi:decided', payload);
-  safeEmitToRoom(getTableRoom(cafeId, payment.tableNumber), 'upi:updated', payload);
+  safeEmitToRoom(getPayingGuestsRoom(cafeId, payment), 'upi:updated', payload);
 
   const at = new Date().toISOString();
   for (const order of orders) {
@@ -589,7 +596,7 @@ export function emitTableSessionUpdated({ cafeId, tableId, session, closeRequest
   }
 }
 
-/** Another phone joined the table: guests see only how many are at the table. */
+/** Another phone joined the table: guests of other groups see only how many are there, no name. */
 export function emitTableParticipantJoined({ cafeId, tableId, session, participant }) {
   const index = (session.participants || []).findIndex(
     (p) => p.participantId === participant?.participantId
@@ -597,7 +604,6 @@ export function emitTableParticipantJoined({ cafeId, tableId, session, participa
   const label = participant?.displayName || `Guest ${index + 1}`;
   safeEmitToRoom(getTableSessionRoom(cafeId, session.id || session._id), 'table:participant_joined', {
     ...formatGuestSessionPayload(session),
-    label,
   });
   emitSessionToStaff(cafeId, tableId, 'table:participant_joined', {
     ...serializeStaffSession(session, tableId),

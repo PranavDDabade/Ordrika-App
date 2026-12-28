@@ -45,6 +45,7 @@ function BillContent() {
     requestAssistance,
     refreshCafeSettings,
     switchBillingParty,
+    ensureTableParticipant,
   } = useCustomerSession();
 
   const t = useT();
@@ -75,6 +76,15 @@ function BillContent() {
   const loadBill = useCallback(async () => {
     if (!billCreds?.cafeSlug || !billCreds?.qrToken) return;
     setLoading(true);
+    // The bill is the group's, so this phone needs its place in the group first
+    if (!billCreds.participantToken && tableSession?.status !== 'closed') {
+      const token = await ensureTableParticipant();
+      if (!token) {
+        setError(t('billPage.loadError'));
+        setLoading(false);
+      }
+      return;
+    }
     try {
       const next = await getTableBill(billCreds);
       setBill(next);
@@ -98,7 +108,7 @@ function BillContent() {
 
   // A payment made just before the page was closed shows up here when the guest comes back
   useEffect(() => {
-    if (!razorpayOnline || !billCreds?.qrToken) return;
+    if (!razorpayOnline || !billCreds?.qrToken || !billCreds.participantToken) return;
     refreshBillPayment(billCreds)
       .then((result) => {
         if (result?.changed) {

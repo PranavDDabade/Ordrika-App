@@ -4,14 +4,22 @@ import { ApiError } from '../services/apiClient.js';
 import * as customerService from '../services/customerService.js';
 import {
   clearCustomerSessionStorage,
+  forgetGuest,
+  keepOrdersOfVisit,
   readCustomerSession,
+  readGroupCookie,
+  readGuestCheck,
   readOrderSessions,
+  readPendingInvite,
   readTableParticipant,
   readTableSitting,
   writeCustomerSession,
   writeTableParticipant,
+  writeGroupCookie,
+  writeGuestCheck,
   writeGuestDetails,
   writeOrderSessions,
+  writePendingInvite,
   writeTableSitting,
 } from '../utils/customerStorage.js';
 import { useBackOnline } from '../utils/connection.js';
@@ -112,6 +120,12 @@ function classifyQrError(err) {
   };
 }
 
+/** The page was opened by scanning the table's code, or from a friend's invitation link. */
+function isScan(search) {
+  const params = new URLSearchParams(search);
+  return ['token', 'qrToken'].some((name) => (params.get(name) || '').trim());
+}
+
 export function CustomerSessionProvider({ children }) {
   const location = useLocation();
   const isCustomerRoute = isCustomerPath(location.pathname);
@@ -145,10 +159,27 @@ export function CustomerSessionProvider({ children }) {
   // participant: { label } }, or { status: 'closed' } after staff closed it
   const [tableSession, setTableSession] = useState(null);
   const [participantToken, setParticipantToken] = useState('');
+  // Whose phone is this? 'checking' after a scan, 'ask' when it was already in a group at this
+  // table, 'invite' when an invitation did not work, 'known' once settled. Until then no earlier
+  // orders are shown and no group is joined.
+  const [guestCheck, setGuestCheckState] = useState(() =>
+    isCustomerRoute && isScan(location.search) ? 'checking' : readGuestCheck() || 'known'
+  );
+  const [inviteError, setInviteError] = useState('');
+  // While asking: { token, session, orders } of the group this phone's cookie still opens, null
+  // when only the access code does, undefined until that is clear
+  const [earlierGroup, setEarlierGroup] = useState();
+  // Goes up when a different guest takes over this phone
+  const [guestNumber, setGuestNumber] = useState(0);
   const joiningRef = useRef(null);
-  const pendingGroupCodeRef = useRef('');
+  const joinErrorRef = useRef('');
 
   const validatingRef = useRef(false);
+
+  const setGuestCheck = useCallback((next) => {
+    writeGuestCheck(next);
+    setGuestCheckState(next);
+  }, []);
 
   const refreshMenu = useCallback(async (targetSlug) => {
     const slug = targetSlug || qrCredentials?.cafeSlug;
@@ -210,22 +241,98 @@ export function CustomerSessionProvider({ children }) {
       setAssistanceNotice('');
     }
 
-    // Orders placed at this table before the visit began always belong to earlier guests
-    if (!current.sittingStartedAt) return;
-    const startedAt = new Date(current.sittingStartedAt).getTime();
     setOrderSessionsState((prev) => {
-      const next = prev.filter((s) => {
-        const sameTable =
-          s.cafeSlug === cafeSlug && String(s.order?.tableNumber ?? '') === current.tableNumber;
-        if (!sameTable) return true;
-        const placedAt = new Date(s.order?.createdAt || s.savedAt || 0).getTime();
-        return placedAt >= startedAt;
-      });
+      const next = keepOrdersOfVisit(prev, current);
       if (next.length === prev.length) return prev;
       writeOrderSessions(next);
       return next;
     });
   }, []);
+
+  /** Empties this phone's memory of its group. The group itself, on the server, is not changed. */
+  const resetGuest = useCallback(() => {
+    forgetGuest();
+    setOrderSessionsState([]);
+    setFocusedOrderNumber(null);
+    setParticipantToken('');
+    setTableSession(null);
+    setAssistanceByType({});
+    setAssistanceNotice('');
+    setGuestNumber((n) => n + 1);
+  }, []);
+
+  /**
+   * After a scan. A phone that was in a group at this table may be in someone else's hands now, so
+   * nothing is opened by itself: the guest is asked. While the group cookie lasts, the question
+   * shows the earlier order and one tap continues it; after that it takes the group's access code.
+   */
+  const checkGuest = useCallback(
+    async (creds) => {
+      const cookie = readGroupCookie(creds.cafeSlug, creds.tableNumber);
+      const stored = cookie || readTableParticipant(creds.cafeSlug, creds.tableNumber);
+      let wasInGroup = Boolean(stored) || readGuestCheck() === 'ask';
+      let earlier = null;
+      if (stored) {
+        try {
+          const data = await customerService.getTableSession({ ...creds, participantToken: stored });
+          if (cookie) earlier = { token: cookie, session: data.session, orders: data.orders || [] };
+        } catch (err) {
+          if (customerService.isTableSessionEnded(err)) {
+            wasInGroup = false;
+            writeGroupCookie(creds.cafeSlug, creds.tableNumber, '');
+          } else if (cookie) {
+            // Not answered: "Try again" asks once more
+            setQrStatus('offline');
+            setQrError(err?.message || '');
+            return;
+          }
+        }
+      }
+      resetGuest();
+      setEarlierGroup(earlier);
+      setGuestCheck(wasInGroup ? 'ask' : 'known');
+    },
+    [resetGuest, setGuestCheck]
+  );
+
+  /** Follows a friend's invitation straight into their group, without the question above. */
+  const acceptInvite = useCallback(
+    async (creds, inviteToken) => {
+      const stored =
+        readTableParticipant(creds.cafeSlug, creds.tableNumber) ||
+        readGroupCookie(creds.cafeSlug, creds.tableNumber);
+      try {
+        const data = await customerService.joinTableSession({
+          ...creds,
+          participantToken: stored,
+          inviteToken,
+        });
+        // Without a new credential this phone was already in the friend's group
+        if (data?.participantToken) {
+          resetGuest();
+        }
+        writeTableParticipant(
+          creds.cafeSlug,
+          creds.tableNumber,
+          data?.participantToken || stored
+        );
+        writePendingInvite('');
+        setGuestCheck('known');
+      } catch (err) {
+        if (!err?.status || err.status >= 500) {
+          // Not answered: "Try again" follows the invitation once more
+          setQrStatus('offline');
+          setQrError(err?.message || '');
+          return;
+        }
+        writePendingInvite('');
+        resetGuest();
+        setInviteError(err.message || '');
+        setGuestCheck('invite');
+      }
+    },
+    [resetGuest, setGuestCheck]
+  );
 
   const validateAndStoreQr = useCallback(async ({ cafeSlug, qrToken, tableNumber }) => {
     if (!cafeSlug || !qrToken) {
@@ -269,6 +376,10 @@ export function CustomerSessionProvider({ children }) {
         tableNumber: data.table.number,
         sittingStartedAt: data.table.sittingStartedAt,
       });
+      if (['checking', 'ask'].includes(readGuestCheck())) {
+        const invite = readPendingInvite();
+        void (invite ? acceptInvite(normalizedCreds, invite) : checkGuest(normalizedCreds));
+      }
       setQrStatus('valid');
       setQrError('');
 
@@ -287,7 +398,7 @@ export function CustomerSessionProvider({ children }) {
     } finally {
       validatingRef.current = false;
     }
-  }, [applyTableSitting]);
+  }, [applyTableSitting, checkGuest, acceptInvite]);
 
   // Capture QR params from URL or restore & revalidate sessionStorage on customer routes
   useEffect(() => {
@@ -297,20 +408,20 @@ export function CustomerSessionProvider({ children }) {
     const urlSlug = (params.get('cafeSlug') || params.get('cafe') || '').trim().toLowerCase();
     const urlToken = (params.get('token') || params.get('qrToken') || '').trim();
     const urlTable = (params.get('table') || '').trim();
-    const urlGroup = (params.get('group') || params.get('joinCode') || '').trim();
-
-    if (urlGroup) {
-      pendingGroupCodeRef.current = urlGroup;
-      params.delete('group');
-      params.delete('joinCode');
-      if (!urlToken) {
-        const remaining = params.toString();
-        const nextUrl = `${location.pathname}${remaining ? `?${remaining}` : ''}${location.hash || ''}`;
-        window.history.replaceState(null, '', nextUrl);
-      }
-    }
+    const urlInvite = (params.get('invite') || '').trim();
+    params.delete('invite');
 
     if (urlToken) {
+      setEarlierGroup(undefined);
+      writePendingInvite(urlInvite);
+      // Scanning again while the question is on screen does not answer it
+      const asked = readCustomerSession();
+      const stillAsking =
+        readGuestCheck() === 'ask' &&
+        !urlInvite &&
+        asked?.cafeSlug === urlSlug &&
+        asked?.tableNumber === urlTable;
+      setGuestCheck(stillAsking ? 'ask' : 'checking');
       // Strip sensitive QR token from browser address bar immediately
       params.delete('token');
       params.delete('qrToken');
@@ -451,32 +562,26 @@ export function CustomerSessionProvider({ children }) {
    * Returns the participant token, or '' when the session could not be joined.
    */
   const joinTableSession = useCallback(
-    (creds, { forceNew = false, joinCode = '', mode = '', partyName = '', kind = '' } = {}) => {
+    (creds, { forceNew = false } = {}) => {
       if (!creds?.cafeSlug || !creds?.qrToken || !creds?.tableNumber) return Promise.resolve('');
       if (joiningRef.current) return joiningRef.current;
       const stored = forceNew ? '' : readTableParticipant(creds.cafeSlug, creds.tableNumber);
-      const effectiveJoinCode = joinCode || pendingGroupCodeRef.current || '';
-      if (effectiveJoinCode) pendingGroupCodeRef.current = '';
+      joinErrorRef.current = '';
       const run = (async () => {
         try {
           const data = await customerService.joinTableSession({
             cafeSlug: creds.cafeSlug,
             qrToken: creds.qrToken,
             participantToken: stored,
-            ...(effectiveJoinCode ? { joinCode: effectiveJoinCode } : {}),
-            ...(mode ? { mode } : {}),
-            ...(partyName ? { partyName } : {}),
-            ...(kind ? { kind } : {}),
           });
           const token = data?.participantToken || stored;
           writeTableParticipant(creds.cafeSlug, creds.tableNumber, token);
           setParticipantToken(token);
           setTableSession(data?.session || null);
-          if (data?.rejoined || effectiveJoinCode) {
-            void recoverSessionOrders(creds, token, { replaceForCafe: Boolean(effectiveJoinCode) });
-          }
+          if (data?.rejoined) void recoverSessionOrders(creds, token);
           return token;
         } catch (err) {
+          joinErrorRef.current = err?.message || '';
           if (err?.data?.error?.code === 'TABLE_SESSION_CLOSING') {
             setTableSession((prev) => ({ ...(prev || {}), status: 'closing' }));
           }
@@ -489,6 +594,74 @@ export function CustomerSessionProvider({ children }) {
       return run;
     },
     [recoverSessionOrders]
+  );
+
+  /** A new, empty group for whoever holds this phone now. */
+  const startAsNewGuest = useCallback(async () => {
+    resetGuest();
+    const token = await joinTableSession(qrCredentials, { forceNew: true });
+    if (!token) return { ok: false, error: joinErrorRef.current };
+    // The new key takes the place of the earlier group's
+    writeGroupCookie(qrCredentials.cafeSlug, qrCredentials.tableNumber, token);
+    setGuestCheck('known');
+    return { ok: true };
+  }, [joinTableSession, qrCredentials, resetGuest, setGuestCheck]);
+
+  const openEarlierGroup = useCallback(
+    async (token, session) => {
+      resetGuest();
+      writeTableParticipant(qrCredentials.cafeSlug, qrCredentials.tableNumber, token);
+      setParticipantToken(token);
+      setTableSession(session);
+      await recoverSessionOrders(qrCredentials, token);
+      setGuestCheck('known');
+      return { ok: true };
+    },
+    [qrCredentials, recoverSessionOrders, resetGuest, setGuestCheck]
+  );
+
+  /** Opens an earlier group on this phone. The server checks the code and gives a fresh credential. */
+  const recoverGroup = useCallback(
+    async (accessCode) => {
+      try {
+        const data = await customerService.recoverGroup({ ...qrCredentials, accessCode });
+        if (!data?.participantToken) return { ok: false };
+        return await openEarlierGroup(data.participantToken, data.session);
+      } catch (err) {
+        return { ok: false, error: err?.message };
+      }
+    },
+    [qrCredentials, openEarlierGroup]
+  );
+
+  /**
+   * One tap back into the group of this phone's cookie. `needsCode` when the cookie has run out
+   * while the question was on screen.
+   */
+  const continueEarlierGroup = useCallback(async () => {
+    const { cafeSlug, tableNumber } = qrCredentials;
+    const token = readGroupCookie(cafeSlug, tableNumber);
+    if (!token || token !== earlierGroup?.token) {
+      setEarlierGroup(null);
+      return { ok: false, needsCode: true };
+    }
+    try {
+      const data = await customerService.getTableSession({ ...qrCredentials, participantToken: token });
+      return await openEarlierGroup(token, data.session);
+    } catch (err) {
+      if (!customerService.isTableSessionEnded(err)) return { ok: false, error: err?.message };
+      writeGroupCookie(cafeSlug, tableNumber, '');
+      setEarlierGroup(null);
+      // The group is gone, so the next scan or reload has nothing left to ask about
+      writeGuestCheck('checking');
+      return { ok: false, error: err.message };
+    }
+  }, [qrCredentials, earlierGroup, openEarlierGroup]);
+
+  const createGroupInvite = useCallback(
+    ({ replace = false } = {}) =>
+      customerService.createGroupInvite({ ...qrCredentials, participantToken, replace }),
+    [qrCredentials, participantToken]
   );
 
   /** Switches this phone to a new individual/group bill or joins a friend's group by code. */
@@ -551,16 +724,36 @@ export function CustomerSessionProvider({ children }) {
 
   // Join the table session as soon as the table QR code checks out
   useEffect(() => {
-    if (!isCustomerRoute || qrStatus !== 'valid' || !qrCredentials?.qrToken) return;
+    if (!isCustomerRoute || qrStatus !== 'valid' || !qrCredentials?.qrToken || guestCheck !== 'known') return;
     void joinTableSession(qrCredentials);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isCustomerRoute, qrStatus, qrCredentials?.cafeSlug, qrCredentials?.qrToken, qrCredentials?.tableNumber]);
+  }, [isCustomerRoute, qrStatus, qrCredentials?.cafeSlug, qrCredentials?.qrToken, qrCredentials?.tableNumber, guestCheck]);
+
+  // Every use of the app starts the group cookie's time again
+  useEffect(() => {
+    const { cafeSlug, tableNumber } = qrCredentials || {};
+    if (!isCustomerRoute || guestCheck !== 'known' || !participantToken || !cafeSlug) return undefined;
+    const save = () => writeGroupCookie(cafeSlug, tableNumber, participantToken);
+    save();
+    document.addEventListener('visibilitychange', save);
+    return () => document.removeEventListener('visibilitychange', save);
+  }, [
+    isCustomerRoute,
+    guestCheck,
+    participantToken,
+    qrCredentials?.cafeSlug,
+    qrCredentials?.tableNumber,
+    location.pathname,
+    tableSession,
+    orderSessions,
+  ]);
 
   // Orders visible for the current cafe (or all, when no QR session is active)
   const scopedOrderSessions = useMemo(() => {
+    if (guestCheck !== 'known') return [];
     const slug = qrCredentials?.cafeSlug;
     return slug ? orderSessions.filter((s) => s.cafeSlug === slug) : orderSessions;
-  }, [orderSessions, qrCredentials?.cafeSlug]);
+  }, [orderSessions, qrCredentials?.cafeSlug, guestCheck]);
 
   const activeOrderSession = useMemo(() => {
     if (scopedOrderSessions.length === 0) return null;
@@ -909,6 +1102,14 @@ export function CustomerSessionProvider({ children }) {
       qrCredentials,
       qrStatus,
       qrError,
+      guestCheck,
+      guestNumber,
+      inviteError,
+      earlierGroup,
+      continueEarlierGroup,
+      startAsNewGuest,
+      recoverGroup,
+      createGroupInvite,
       cafe,
       table,
       taxRateBps,
@@ -945,6 +1146,14 @@ export function CustomerSessionProvider({ children }) {
       qrCredentials,
       qrStatus,
       qrError,
+      guestCheck,
+      guestNumber,
+      inviteError,
+      earlierGroup,
+      continueEarlierGroup,
+      startAsNewGuest,
+      recoverGroup,
+      createGroupInvite,
       cafe,
       table,
       taxRateBps,

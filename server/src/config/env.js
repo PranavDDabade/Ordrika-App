@@ -120,6 +120,15 @@ export function validateEnv() {
     throw new Error('Invalid UNPAID_ORDER_TTL_MINUTES. Must be a whole number from 5 to 720.');
   }
 
+  const inviteLifetimeMinutes = Number(process.env.INVITE_LIFETIME_MINUTES || '120');
+  if (
+    !Number.isInteger(inviteLifetimeMinutes) ||
+    inviteLifetimeMinutes < 5 ||
+    inviteLifetimeMinutes > 720
+  ) {
+    throw new Error('Invalid INVITE_LIFETIME_MINUTES. Must be a whole number from 5 to 720.');
+  }
+
   // Guests paying through the Razorpay checkout. Off unless switched on; cash, card at the counter,
   // the cafe's own UPI ID and CafeFlow subscriptions never depend on it.
   const guestOnlinePayments = (process.env.GUEST_ONLINE_PAYMENTS || 'off').trim().toLowerCase();
@@ -170,6 +179,7 @@ export function validateEnv() {
     razorpayWebhookSecret: isPlaceholder(razorpayWebhookSecret) ? '' : razorpayWebhookSecret,
     razorpayCurrency,
     unpaidOrderTtlMinutes,
+    inviteLifetimeMinutes,
     guestOnlinePayments: guestOnlinePayments === 'on',
     razorpayConfigured,
     razorpayWebhookConfigured,

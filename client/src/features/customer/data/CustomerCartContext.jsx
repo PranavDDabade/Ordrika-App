@@ -19,6 +19,7 @@ const CustomerCartContext = createContext(null);
 export function CustomerCartProvider({ children }) {
   const {
     qrCredentials,
+    guestNumber,
     table,
     menuItems,
     taxRateBps,
@@ -41,7 +42,7 @@ export function CustomerCartProvider({ children }) {
     }
     setEntries(readCustomerCart(scopeKey));
     setCartReviewNotice('');
-  }, [scopeKey]);
+  }, [scopeKey, guestNumber]);
 
   // Persist cart changes for the active cafe+table scope
   useEffect(() => {
