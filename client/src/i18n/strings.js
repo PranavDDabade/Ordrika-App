@@ -219,6 +219,7 @@ export const STRINGS = {
   'food.add': ['Add', 'जोड़ें', 'घाला'],
   'food.addAria': ['Add {name} to cart', '{name} कार्ट में जोड़ें', '{name} कार्टमध्ये घाला'],
   'food.viewAria': ['View details for {name}', '{name} की जानकारी देखें', '{name} चा तपशील पाहा'],
+  'food.browseAria': ['Browse dishes', 'व्यंजन देखें', 'पदार्थ पाहा'],
   'food.inCart': ['{n} in cart', 'कार्ट में {n}', 'कार्टमध्ये {n}'],
   'food.fewLeft': ['Only {n} left', 'सिर्फ़ {n} बचे', 'फक्त {n} शिल्लक'],
   'food.dishUnavailable': ['Dish unavailable', 'व्यंजन उपलब्ध नहीं', 'पदार्थ उपलब्ध नाही'],

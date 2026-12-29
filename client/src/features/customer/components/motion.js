@@ -14,6 +14,12 @@ export const listContainer = {
   animate: { transition: { staggerChildren: 0.05, delayChildren: 0.06 } },
 };
 
+/** Slides in from the right (1) or left (-1); 0 rises from below like `listItem`. */
+export const slideFrom = (side) => ({
+  initial: { opacity: 0, x: side * 90, y: side ? 0 : 12 },
+  animate: { opacity: 1, x: 0, y: 0, transition: { type: 'spring', stiffness: 120, damping: 17 } },
+});
+
 export const listItem = {
   initial: { opacity: 0, y: 12 },
   animate: { opacity: 1, y: 0, transition: { duration: 0.36, ease: EASE_OUT } },

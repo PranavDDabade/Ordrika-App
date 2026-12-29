@@ -7,21 +7,24 @@ import { getPublicMenuItem } from '../../../services/customerService.js';
 import { formatPaise } from '../../../utils/currency.js';
 import { useCustomerCart } from '../data/CustomerCartContext';
 import CustomerQrGuard from '../components/CustomerQrGuard.jsx';
-import MenuImage from '../../../shared/components/MenuImage.jsx';
 import DietMark from '../components/DietMark.jsx';
+import DishWheel from '../components/DishWheel.jsx';
 import QuantityStepper from '../components/QuantityStepper.jsx';
-import { EASE_OUT, listContainer, listItem } from '../components/motion.js';
+import { listContainer, listItem, slideFrom } from '../components/motion.js';
 import { useT } from '../../../i18n/I18nProvider.jsx';
 
 const DIET_TEXT_KEYS = { veg: 'diet.vegFull', egg: 'diet.eggFull', non_veg: 'diet.nonVegFull' };
 
+const nameContainer = { initial: {}, animate: { transition: { staggerChildren: 0.07 } } };
+
 const ROUND_BUTTON =
   'relative w-11 h-11 rounded-full bg-surface text-text shadow-card flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary';
 
-function FoodDetailsContent({ itemId }) {
+/** Everything below the plates. It draws the plate itself only for a dish that is not on the wheel. */
+function FoodDetailsContent({ itemId, onWheel, enterFrom }) {
   const navigate = useNavigate();
   const { qrCredentials, menuItems } = useCustomerSession();
-  const { addItem, totalItems } = useCustomerCart();
+  const { addItem } = useCustomerCart();
   const t = useT();
 
   const cachedItem = useMemo(
@@ -54,7 +57,8 @@ function FoodDetailsContent({ itemId }) {
       .then((fetched) => {
         if (!active) return;
         setItem(fetched);
-        setSelectedAddOns([]);
+        // Keep extras the guest already picked while this was loading
+        setSelectedAddOns((prev) => prev.filter((id) => fetched.addOns?.some((a) => a.id === id)));
       })
       .catch((err) => {
         if (active && !cachedItem) {
@@ -70,6 +74,8 @@ function FoodDetailsContent({ itemId }) {
     };
   }, [qrCredentials?.cafeSlug, itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const slideIn = useMemo(() => slideFrom(enterFrom), [enterFrom]);
+
   const addOnsTotalPaise = useMemo(
     () =>
       (item?.addOns || [])
@@ -81,13 +87,6 @@ function FoodDetailsContent({ itemId }) {
   const unitPricePaise = (item?.pricePaise || 0) + addOnsTotalPaise;
   const totalLinePaise = unitPricePaise * quantity;
   const isSoldOut = !item || item.availability !== 'Available';
-
-  // The dishes before and after this one in its category, shown at the edges of the screen
-  const neighbours = useMemo(() => {
-    const dishes = (menuItems || []).filter((entry) => entry.categoryId === item?.categoryId);
-    const index = dishes.findIndex((entry) => entry.id === item?.id);
-    return index < 0 ? [] : [dishes[index - 1], dishes[index + 1]];
-  }, [menuItems, item?.categoryId, item?.id]);
 
   const toggleAddOn = (addOnId) => {
     if (isSoldOut) return;
@@ -106,14 +105,12 @@ function FoodDetailsContent({ itemId }) {
 
   if (loading) {
     return (
-      <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[440px] flex flex-col" aria-label={t('aria.loading')}>
-          <div className="w-[70%] max-w-[300px] aspect-square mx-auto mt-16 rounded-full skeleton" />
-          <div className="px-5 py-6 flex flex-col gap-3">
-            <div className="h-7 w-2/3 rounded-sm skeleton" />
-            <div className="h-4 w-full rounded-sm skeleton" />
-            <div className="h-4 w-4/5 rounded-sm skeleton" />
-          </div>
+      <div className="w-full max-w-[440px] flex flex-col" aria-label={t('aria.loading')}>
+        <div className="w-[70%] max-w-[300px] aspect-square mx-auto mt-4 rounded-full skeleton" />
+        <div className="px-5 py-6 flex flex-col gap-3">
+          <div className="h-7 w-2/3 rounded-sm skeleton" />
+          <div className="h-4 w-full rounded-sm skeleton" />
+          <div className="h-4 w-4/5 rounded-sm skeleton" />
         </div>
       </div>
     );
@@ -121,79 +118,30 @@ function FoodDetailsContent({ itemId }) {
 
   if (errorMessage || !item) {
     return (
-      <div className="min-h-dvh w-full bg-background flex justify-center">
-        <div className="w-full max-w-[440px] px-5 py-16 flex flex-col items-center text-center gap-3">
-          <h1 className="font-display font-semibold text-[26px] text-text">{t('food.dishUnavailable')}</h1>
-          <p className="font-sans text-[14px] leading-[22px] text-muted">
-            {errorMessage || t('food.notFound')}
-          </p>
-          <Link to="/customer/menu" className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]">
-            {t('common.backToMenu')}
-          </Link>
-        </div>
+      <div className="w-full max-w-[440px] px-5 py-16 flex flex-col items-center text-center gap-3">
+        <h1 className="font-display font-semibold text-[26px] text-text">{t('food.dishUnavailable')}</h1>
+        <p className="font-sans text-[14px] leading-[22px] text-muted">
+          {errorMessage || t('food.notFound')}
+        </p>
+        <Link to="/customer/menu" className="mt-2 h-12 px-6 inline-flex items-center rounded-full bg-primary text-surface font-sans font-semibold text-[14px]">
+          {t('common.backToMenu')}
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh w-full bg-background flex justify-center">
-      <div className="relative w-full max-w-[440px] min-h-dvh bg-background flex flex-col">
-        <header className="relative z-10 w-full px-5 pt-4 flex items-center justify-between">
-          <Link to="/customer/menu" aria-label={t('common.backToMenu')} className={ROUND_BUTTON}>
-            <ChevronLeft className="w-5 h-5" />
-          </Link>
-          <Link to="/customer/cart" aria-label={t('cart.view')} className={ROUND_BUTTON}>
-            <ShoppingBag className="w-[18px] h-[18px]" />
-            {totalItems > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-surface font-sans font-bold text-[10px] leading-[18px] text-center">
-                {totalItems}
-              </span>
-            )}
-          </Link>
-        </header>
-
-        <div className="relative w-full py-4 flex justify-center overflow-x-clip">
-          {neighbours.map(
-            (dish, side) =>
-              dish && (
-                <Link
-                  key={dish.id}
-                  replace
-                  to={`/customer/menu/${dish.id}`}
-                  aria-label={t('food.viewAria', { name: dish.name })}
-                  className={`absolute top-1/2 -translate-y-1/2 w-[112px] h-[112px] p-3 rounded-full bg-surface shadow-plate focus:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
-                    side === 0 ? '-left-[78px]' : '-right-[78px]'
-                  }`}
-                >
-                  <MenuImage src={dish.image} alt="" className="w-full h-full rounded-full object-cover" />
-                </Link>
-              )
-          )}
-          {/* The plate: a white rim around the round dish photo */}
-          <motion.div
-            initial={{ scale: 0.86, rotate: -10, opacity: 0 }}
-            animate={{ scale: 1, rotate: 0, opacity: 1 }}
-            transition={{ duration: 0.6, ease: EASE_OUT }}
-            className="relative w-[70%] max-w-[300px] aspect-square p-[9%] rounded-full bg-surface shadow-plate"
-          >
-            <span aria-hidden="true" className="absolute inset-[6%] rounded-full ring-1 ring-border" />
-            <MenuImage
-              eager
-              src={item.image}
-              alt={item.name}
-              className={`relative w-full h-full rounded-full object-cover ${isSoldOut ? 'grayscale' : ''}`}
-            />
-          </motion.div>
-        </div>
-
+    <>
+      {!onWheel && <DishWheel dishes={[item]} openIndex={0} />}
+      <div className="relative w-full max-w-[440px] flex-1 flex flex-col">
         <motion.main
           variants={listContainer}
           initial="initial"
           animate="animate"
           className="relative flex-1 px-5 pt-2 pb-6 flex flex-col gap-5"
         >
-          <motion.div variants={listItem} className="flex flex-col items-center gap-2 text-center">
-            <div className="flex items-center gap-2 font-sans text-[12px] text-muted">
+          <motion.div variants={nameContainer} className="flex flex-col items-center gap-2 text-center">
+            <motion.div variants={slideIn} className="flex items-center gap-2 font-sans text-[12px] text-muted">
               {item.dietType && (
                 <span className="inline-flex items-center gap-1.5">
                   <DietMark type={item.dietType} size={13} />
@@ -202,21 +150,23 @@ function FoodDetailsContent({ itemId }) {
               )}
               {item.dietType && item.categoryName && <span aria-hidden="true">·</span>}
               {item.categoryName && <span>{item.categoryName}</span>}
-            </div>
-            <h1 className="font-display font-semibold text-[26px] leading-[32px] tracking-[-0.02em] text-text">{item.name}</h1>
-            <p className="max-w-[340px] font-sans text-[14px] leading-[22px] text-muted">
+            </motion.div>
+            <motion.h1 variants={slideIn} className="font-display font-semibold text-[26px] leading-[32px] tracking-[-0.02em] text-text">{item.name}</motion.h1>
+            <motion.p variants={slideIn} className="max-w-[340px] font-sans text-[14px] leading-[22px] text-muted">
               {item.fullDescription || item.description}
-            </p>
+            </motion.p>
             {/* One portion with the chosen extras; the button below shows the total for the quantity */}
-            <motion.span
-              key={unitPricePaise}
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25 }}
-              className="font-display font-semibold text-[34px] leading-[42px] tracking-[-0.03em] text-text tabular"
-            >
-              {formatPaise(unitPricePaise)}
-            </motion.span>
+            <motion.div variants={slideIn}>
+              <motion.span
+                key={unitPricePaise}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.25 }}
+                className="block font-display font-semibold text-[34px] leading-[42px] tracking-[-0.03em] text-text tabular"
+              >
+                {formatPaise(unitPricePaise)}
+              </motion.span>
+            </motion.div>
           </motion.div>
 
           {isSoldOut && (
@@ -335,16 +285,66 @@ function FoodDetailsContent({ itemId }) {
           </div>
         </footer>
       </div>
+    </>
+  );
+}
+
+function DishPage() {
+  const { itemId } = useParams();
+  const navigate = useNavigate();
+  const { menuItems } = useCustomerSession();
+  const { totalItems } = useCustomerCart();
+  const t = useT();
+  const [enterFrom, setEnterFrom] = useState(0);
+
+  // Open at the plate, not at the place the menu was scrolled to
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, []);
+
+  const dishes = menuItems || [];
+  const openIndex = itemId
+    ? dishes.findIndex((entry) => entry.id === itemId || entry.slug === itemId)
+    : Math.min(0, dishes.length - 1);
+  const onWheel = openIndex >= 0;
+  const openId = dishes[openIndex]?.id || itemId;
+
+  return (
+    <div className="min-h-dvh w-full bg-background flex flex-col items-center overflow-x-clip">
+      <header className="relative z-20 w-full max-w-[440px] px-5 pt-4 flex items-center justify-between">
+        <Link to="/customer/menu" aria-label={t('common.backToMenu')} className={ROUND_BUTTON}>
+          <ChevronLeft className="w-5 h-5" />
+        </Link>
+        <Link to="/customer/cart" aria-label={t('cart.view')} className={ROUND_BUTTON}>
+          <ShoppingBag className="w-[18px] h-[18px]" />
+          {totalItems > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-primary text-surface font-sans font-bold text-[10px] leading-[18px] text-center">
+              {totalItems}
+            </span>
+          )}
+        </Link>
+      </header>
+
+      {onWheel && (
+        <DishWheel
+          dishes={dishes}
+          openIndex={openIndex}
+          onOpenDish={(dish, direction) => {
+            setEnterFrom(direction);
+            navigate(`/customer/menu/${dish.id}`, { replace: true });
+          }}
+        />
+      )}
+      {/* Fresh details per dish, so extras, quantity and the note never carry over to the next one */}
+      <FoodDetailsContent key={openId} itemId={openId} onWheel={onWheel} enterFrom={enterFrom} />
     </div>
   );
 }
 
 export default function CustomerFoodDetailsPage() {
-  const { itemId } = useParams();
   return (
     <CustomerQrGuard>
-      {/* A fresh page per dish, so extras, quantity and the note never carry over to the next one */}
-      <FoodDetailsContent key={itemId} itemId={itemId} />
+      <DishPage />
     </CustomerQrGuard>
   );
 }
