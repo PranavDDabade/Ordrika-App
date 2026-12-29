@@ -10,6 +10,9 @@ import { User } from '../src/models/User.js';
 import { Table } from '../src/models/Table.js';
 import { setNotificationTransport } from '../src/services/notificationService.js';
 
+// Off by default; read when getEnv() is first called below
+process.env.WHATSAPP_MESSAGES = 'on';
+
 const PASSWORD = 'FeatureTest!2026';
 
 let env;

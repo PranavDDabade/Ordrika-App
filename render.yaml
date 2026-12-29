@@ -62,6 +62,9 @@ services:
       # Guests paying through the Razorpay checkout; "off" leaves cash, card and the cafe's own UPI
       - key: GUEST_ONLINE_PAYMENTS
         value: "off"
+      # WhatsApp from each cafe's own number; "off" shows it as coming soon
+      - key: WHATSAPP_MESSAGES
+        value: "off"
       - key: TWILIO_ACCOUNT_SID
         sync: false
       - key: TWILIO_AUTH_TOKEN

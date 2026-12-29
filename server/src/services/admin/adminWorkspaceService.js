@@ -1,4 +1,5 @@
 import { prisma } from '../../config/db.js';
+import { getEnv } from '../../config/env.js';
 import { generateRandomToken } from '../../models/User.js';
 import {
   isGuestOnlinePaymentOn,
@@ -620,6 +621,7 @@ function formatCafeSettings(cafe) {
     notifications: {
       whatsappEnabled: Boolean(cafe.notifications?.whatsappEnabled),
       smsEnabled: Boolean(cafe.notifications?.smsEnabled),
+      whatsappAvailable: getEnv().whatsappMessages,
       whatsappConfigured: isMessagingConfigured('whatsapp'),
       smsConfigured: isMessagingConfigured('sms'),
     },
@@ -678,6 +680,9 @@ export async function updateAdminNotificationSettings({ cafeId, user, body = {} 
   for (const key of ['whatsappEnabled', 'smsEnabled']) {
     if (body[key] === undefined) continue;
     if (typeof body[key] !== 'boolean') throw createAdminError(`${key} must be a boolean.`, 400);
+    if (key === 'whatsappEnabled' && body[key] && !getEnv().whatsappMessages) {
+      throw createAdminError('WhatsApp updates are coming soon.', 409);
+    }
     notifications[key] = body[key];
     changed += 1;
   }

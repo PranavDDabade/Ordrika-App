@@ -63,7 +63,8 @@ async function getGuestOpenState(cafe) {
 
 async function formatGuestFeatures(cafe) {
   const loyalty = getLoyaltyConfig(cafe);
-  const devMode = getEnv().nodeEnv !== 'production';
+  const { nodeEnv, whatsappMessages } = getEnv();
+  const devMode = nodeEnv !== 'production';
   const offers = async (channel) =>
     Boolean(cafe.notifications?.[`${channel}Enabled`]) &&
     (devMode || (await canMessageGuests({ cafeId: cafe.id, channel })));
@@ -78,7 +79,7 @@ async function formatGuestFeatures(cafe) {
         }
       : { enabled: false },
     messaging: {
-      whatsapp: await offers('whatsapp'),
+      whatsapp: whatsappMessages && (await offers('whatsapp')),
       sms: await offers('sms'),
     },
   };

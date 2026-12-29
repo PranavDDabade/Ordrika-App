@@ -564,6 +564,8 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
   const [busy, setBusy] = useState('');
   const [whatsapp, setWhatsapp] = useState(null);
 
+  const whatsappSoon = !notifications?.whatsappAvailable;
+
   const toggle = async (key) => {
     setBusy(key);
     try {
@@ -588,13 +590,14 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
         Guests who leave their number can get a message when the order is received, ready, or can’t be made.
       </p>
       {rows.map(([key, label, Icon, configured]) => {
-        const on = Boolean(notifications?.[key]);
+        const soon = key === 'whatsappEnabled' && whatsappSoon;
+        const on = !soon && Boolean(notifications?.[key]);
         return (
           <button
             key={key}
             type="button"
-            disabled={!isOwner || Boolean(busy)}
-            aria-pressed={on}
+            disabled={soon || !isOwner || Boolean(busy)}
+            aria-pressed={soon ? undefined : on}
             onClick={() => toggle(key)}
             className="bg-background rounded-md p-4 flex items-center justify-between gap-3 text-left disabled:opacity-70"
           >
@@ -603,7 +606,9 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
               <span>
                 <span className="block font-sans font-semibold text-[14px] text-text">{label}</span>
                 <span className={`block font-sans text-[12px] ${configured ? 'text-success' : 'text-muted'}`}>
-                  {configured
+                  {soon
+                    ? 'Order updates from your cafe’s own WhatsApp number.'
+                    : configured
                     ? 'Ready to send'
                     : key === 'whatsappEnabled'
                       ? whatsapp?.connected
@@ -614,12 +619,12 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
               </span>
             </span>
             <span className={`px-3 py-1 rounded-sm font-sans text-[12px] shrink-0 ${on ? 'bg-secondary text-primary' : 'bg-surface text-muted ring-1 ring-border'}`}>
-              {busy === key ? '…' : on ? 'On' : 'Off'}
+              {soon ? 'Coming soon' : busy === key ? '…' : on ? 'On' : 'Off'}
             </span>
           </button>
         );
       })}
-      <WhatsappConnection connection={whatsapp} isOwner={isOwner} onChange={setWhatsapp} />
+      {!whatsappSoon && <WhatsappConnection connection={whatsapp} isOwner={isOwner} onChange={setWhatsapp} />}
     </div>
   );
 }

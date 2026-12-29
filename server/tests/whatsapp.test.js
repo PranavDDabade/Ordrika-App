@@ -385,3 +385,31 @@ test('9. A test run never reaches the real WhatsApp', async () => {
     setWhatsappEndpoint(`http://127.0.0.1:${fake.address().port}`);
   }
 });
+
+test('10. Switched off: shown as coming soon, never offered and never sent', async () => {
+  await connectApproved('a');
+  const { cafe, owner } = cafes.a;
+  const env = getEnv();
+  const settings = (method, body) => api('/api/admin/settings/notifications', { method, token: owner, body });
+  const offered = async () => (await api(`/api/public/${cafe.slug}/menu`)).data.data.cafe.messaging;
+  assert.equal((await offered()).whatsapp, true);
+  env.whatsappMessages = false;
+  try {
+    assert.equal((await offered()).whatsapp, false);
+    assert.equal((await connect('a')).status, 409);
+    assert.equal((await api(`${PATH}/check`, { method: 'POST', token: owner })).status, 409);
+    const refused = await settings('PATCH', { whatsappEnabled: true });
+    assert.equal(refused.status, 409);
+    assert.match(JSON.stringify(refused.data), /coming soon/);
+    const res = await api('/api/admin/settings', { token: owner });
+    assert.equal(res.data.data.settings.notifications.whatsappAvailable, false);
+    sentMessages = [];
+    assert.deepEqual(await notifyOrderStatus({ cafe, order: order() }), { sent: false, reason: 'coming_soon' });
+    assert.equal(await canMessageGuests({ cafeId: cafe.id, channel: 'whatsapp' }), false);
+    assert.equal(sentMessages.length, 0);
+  } finally {
+    env.whatsappMessages = true;
+  }
+  // The saved connection is untouched, so switching it back on is enough
+  assert.equal((await notifyOrderStatus({ cafe, order: order() })).sent, true);
+});

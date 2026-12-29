@@ -1,5 +1,7 @@
 # WhatsApp messages
 
+> **Coming soon.** WhatsApp is switched off for every cafe: owners see "Coming soon", guests are not offered it and nothing is sent. To switch it on, set `WHATSAPP_MESSAGES=on` on the server (`server/.env`, and `render.yaml` for the live site) and restart it. Everything below describes how it works once it is on.
+
 Each cafe connects **its own WhatsApp Business number**. Guests see the cafe's number and name, and Meta (the company behind WhatsApp) bills the cafe directly. Ordrika pays nothing and needs no Meta account of its own.
 
 | Message | When |

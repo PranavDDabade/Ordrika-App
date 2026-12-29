@@ -29,6 +29,7 @@ export function normalizePhone(raw) {
 
 export function isMessagingConfigured(channel) {
   const env = getEnv();
+  if (channel === 'whatsapp' && !env.whatsappMessages) return false;
   if (!env.twilioConfigured) return false;
   return channel === 'whatsapp' ? Boolean(env.twilioWhatsappFrom) : Boolean(env.twilioSmsFrom);
 }
@@ -36,6 +37,7 @@ export function isMessagingConfigured(channel) {
 /** Whether a message of this kind can reach a guest of this cafe right now. */
 export async function canMessageGuests({ cafeId, channel, template }) {
   if (channel === 'whatsapp') {
+    if (!getEnv().whatsappMessages) return false;
     const ready = await cafeWhatsappReady(cafeId, template);
     if (ready !== null) return ready;
   }
@@ -75,6 +77,7 @@ export async function sendMessage({ cafeId, channel, to, body, whatsapp }) {
   if (!phone || !['whatsapp', 'sms'].includes(channel) || !body) {
     return { sent: false, reason: 'invalid' };
   }
+  if (channel === 'whatsapp' && !getEnv().whatsappMessages) return { sent: false, reason: 'coming_soon' };
   const message = { channel, to: phone, body, at: new Date() };
 
   try {

@@ -1,4 +1,5 @@
 import { prisma } from '../config/db.js';
+import { getEnv } from '../config/env.js';
 import { decryptSecret, encryptSecret } from '../utils/tokenCrypto.js';
 import { logError } from '../utils/logger.js';
 import { recordAdminAudit } from './admin/adminHelpers.js';
@@ -25,6 +26,10 @@ function connectionError(message, statusCode = 400, code) {
   err.statusCode = statusCode;
   if (code) err.code = code;
   return err;
+}
+
+function requireAvailable() {
+  if (!getEnv().whatsappMessages) throw connectionError('WhatsApp messages are coming soon.', 409);
 }
 
 const secretLabel = (cafeId) => `whatsapp:${cafeId}`;
@@ -118,6 +123,7 @@ export async function getWhatsappConnection({ cafeId }) {
 }
 
 export async function recheckWhatsappConnection({ cafeId }) {
+  requireAvailable();
   const row = await findRow(cafeId);
   if (!row) throw connectionError('No WhatsApp number is connected.', 404);
   try {
@@ -128,6 +134,7 @@ export async function recheckWhatsappConnection({ cafeId }) {
 }
 
 export async function connectWhatsapp({ cafeId, workspaceName, user, body = {} }) {
+  requireAvailable();
   const text = (value) => (typeof value === 'string' ? value.trim() : '');
   const businessAccountId = text(body.businessAccountId);
   const phoneNumberId = text(body.phoneNumberId);

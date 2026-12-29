@@ -136,6 +136,12 @@ export function validateEnv() {
     throw new Error('Invalid GUEST_ONLINE_PAYMENTS. Use "on" or "off".');
   }
 
+  // Cafes' own WhatsApp numbers; "off" shows WhatsApp as coming soon and sends nothing through it
+  const whatsappMessages = (process.env.WHATSAPP_MESSAGES || 'off').trim().toLowerCase();
+  if (!['on', 'off'].includes(whatsappMessages)) {
+    throw new Error('Invalid WHATSAPP_MESSAGES. Use "on" or "off".');
+  }
+
   const isPlaceholder = (val) => !val || val.includes('replace_with_your');
   const razorpayConfigured = !isPlaceholder(razorpayKeyId) && !isPlaceholder(razorpayKeySecret);
   const razorpayWebhookConfigured = !isPlaceholder(razorpayWebhookSecret);
@@ -181,6 +187,7 @@ export function validateEnv() {
     unpaidOrderTtlMinutes,
     inviteLifetimeMinutes,
     guestOnlinePayments: guestOnlinePayments === 'on',
+    whatsappMessages: whatsappMessages === 'on',
     razorpayConfigured,
     razorpayWebhookConfigured,
     twilioAccountSid: twilioConfigured ? twilioAccountSid : '',
