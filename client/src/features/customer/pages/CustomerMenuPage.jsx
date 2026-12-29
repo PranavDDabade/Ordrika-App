@@ -69,11 +69,15 @@ function MenuContent() {
   const hasDietInfo = useMemo(() => menuItems.some((item) => item.dietType), [menuItems]);
 
   const categoryTabs = useMemo(() => {
+    // Categories have no photo of their own, so each one shows its first dish that has one
+    const photoOf = (matches) => menuItems.find((item) => item.imageUrl && matches(item))?.image;
     const tabs = [{ id: ALL_TAB_ID, name: t('menu.all') }];
-    if (hasPopular) tabs.push({ id: POPULAR_TAB_ID, name: t('menu.popular') });
-    for (const cat of menuCategories) tabs.push({ id: cat.id, name: cat.name });
+    if (hasPopular) tabs.push({ id: POPULAR_TAB_ID, name: t('menu.popular'), image: photoOf((item) => item.isPopular) });
+    for (const cat of menuCategories) {
+      tabs.push({ id: cat.id, name: cat.name, image: photoOf((item) => item.categoryId === cat.id) });
+    }
     return tabs;
-  }, [hasPopular, menuCategories, t]);
+  }, [hasPopular, menuCategories, menuItems, t]);
 
   const [activeCategory, setActiveCategory] = useState(ALL_TAB_ID);
 
@@ -134,8 +138,8 @@ function MenuContent() {
         >
           <div className="flex flex-col gap-0.5 pt-1">
             <p className="font-sans text-[13px] text-muted">{t(greetingKey())} 👋</p>
-            <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">
-              {t('menu.headline')}
+            <h1 className="font-display font-semibold text-[34px] leading-[40px] tracking-[-0.03em] text-text">
+              {t('menu.headline')} <span className="block text-muted/80">{t('menu.headlineEnd')}</span>
             </h1>
           </div>
 
@@ -312,7 +316,7 @@ function MenuContent() {
 
           <MenuSearch value={searchQuery} onChange={setSearchQuery} />
 
-          <CategoryBadges categories={categoryTabs} activeCategory={activeCategory} onSelect={setActiveCategory} />
+          <CategoryBadges categories={categoryTabs} activeCategory={activeCategory} onSelect={setActiveCategory} withPhotos />
 
           {hasDietInfo && (
             <LayoutGroup id="diet-filter">
@@ -355,17 +359,14 @@ function MenuContent() {
             )}
           </div>
 
-          <div className="w-full flex flex-col gap-3">
+          <div className="w-full">
             {menuLoading && menuItems.length === 0 ? (
-              <div className="w-full flex flex-col gap-3" aria-label={t('aria.loading')}>
-                {[1, 2, 3].map((n) => (
-                  <div key={n} className="w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card">
-                    <div className="w-[96px] h-[96px] rounded-md skeleton shrink-0" />
-                    <div className="flex-1 flex flex-col gap-2 py-1">
-                      <div className="h-4 w-2/3 rounded-sm skeleton" />
-                      <div className="h-3 w-full rounded-sm skeleton" />
-                      <div className="mt-auto h-8 w-20 self-end rounded-full skeleton" />
-                    </div>
+              <div className="grid grid-cols-2 gap-3" aria-label={t('aria.loading')}>
+                {[1, 2, 3, 4].map((n) => (
+                  <div key={n} className="bg-surface rounded-[24px] p-3 flex flex-col gap-2.5 shadow-card">
+                    <div className="w-4/5 aspect-square mx-auto rounded-full skeleton" />
+                    <div className="h-4 w-3/4 rounded-sm skeleton" />
+                    <div className="h-4 w-1/3 rounded-sm skeleton" />
                   </div>
                 ))}
               </div>
@@ -382,34 +383,36 @@ function MenuContent() {
                 </button>
               </div>
             ) : (
-              <AnimatePresence mode="popLayout" initial={false}>
-                {filteredItems.length > 0 ? (
-                  filteredItems.map((item) => (
-                    <FoodRowCard
-                      key={item.id}
-                      item={item}
-                      baseQuantity={baseQuantityByItemId[item.id] || 0}
-                      totalInCart={quantityByItemId[item.id] || 0}
-                      onAdd={(selected) => addItem(selected)}
-                      onDecrement={(lineId) => decrementLine(lineId)}
-                    />
-                  ))
-                ) : (
-                  <motion.div
-                    key="empty-state"
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    className="w-full bg-surface rounded-lg p-8 text-center flex flex-col items-center gap-2 shadow-card"
-                  >
-                    <SearchX className="w-8 h-8 text-mocha" />
-                    <p className="font-sans font-semibold text-[15px] text-text">{t('menu.noMatch')}</p>
-                    <p className="font-sans text-[13px] text-muted">
-                      {searchQuery.trim() ? t('menu.noMatchSearch') : t('menu.noMatchHint')}
-                    </p>
-                  </motion.div>
-                )}
-              </AnimatePresence>
+              <div className="grid grid-cols-2 gap-3">
+                <AnimatePresence mode="popLayout" initial={false}>
+                  {filteredItems.length > 0 ? (
+                    filteredItems.map((item) => (
+                      <FoodRowCard
+                        key={item.id}
+                        item={item}
+                        baseQuantity={baseQuantityByItemId[item.id] || 0}
+                        totalInCart={quantityByItemId[item.id] || 0}
+                        onAdd={(selected) => addItem(selected)}
+                        onDecrement={(lineId) => decrementLine(lineId)}
+                      />
+                    ))
+                  ) : (
+                    <motion.div
+                      key="empty-state"
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      className="col-span-2 bg-surface rounded-[24px] p-8 text-center flex flex-col items-center gap-2 shadow-card"
+                    >
+                      <SearchX className="w-8 h-8 text-mocha" />
+                      <p className="font-sans font-semibold text-[15px] text-text">{t('menu.noMatch')}</p>
+                      <p className="font-sans text-[13px] text-muted">
+                        {searchQuery.trim() ? t('menu.noMatchSearch') : t('menu.noMatchHint')}
+                      </p>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             )}
           </div>
         </motion.main>

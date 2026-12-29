@@ -58,7 +58,7 @@ function CartContent() {
     <CustomerShell header={<CustomerTopBar backTo="/customer/menu" backLabel={t('common.menu')} />} footer={footer}>
       <div className="flex items-end justify-between gap-3">
         <div className="flex flex-col gap-0.5">
-          <h1 className="font-display font-semibold text-[30px] leading-[36px] text-text">{t('cart.title')}</h1>
+          <h1 className="font-display font-semibold text-[32px] leading-[38px] tracking-[-0.03em] text-text">{t('cart.title')}</h1>
           <p className="font-sans text-[13px] text-muted">
             {[tableLabel, itemsText].filter(Boolean).join(' · ')}
           </p>
@@ -138,10 +138,10 @@ function CartContent() {
                   initial="initial"
                   animate="animate"
                   exit={{ opacity: 0, x: -40, transition: { duration: 0.2 } }}
-                  className={`w-full bg-surface rounded-lg p-3 flex gap-3 shadow-card ${!isAvailable ? 'ring-1 ring-danger/40' : ''}`}
+                  className={`w-full bg-surface rounded-[24px] p-3.5 flex gap-3.5 shadow-card ${!isAvailable ? 'ring-1 ring-danger/40' : ''}`}
                 >
-                  <Link to={`/customer/menu/${item.id}`} className="shrink-0 w-[72px] h-[72px] rounded-md overflow-hidden bg-secondary">
-                    <MenuImage src={item.image} alt="" className={`w-full h-full object-cover ${!isAvailable ? 'grayscale' : ''}`} />
+                  <Link to={`/customer/menu/${item.id}`} className="shrink-0 w-[80px] h-[80px] p-1.5 rounded-full bg-surface ring-1 ring-border shadow-card">
+                    <MenuImage src={item.image} alt="" className={`w-full h-full rounded-full object-cover ${!isAvailable ? 'grayscale' : ''}`} />
                   </Link>
                   <div className="flex-1 min-w-0 flex flex-col gap-1">
                     <div className="flex items-start gap-1.5">
@@ -169,7 +169,6 @@ function CartContent() {
                       </div>
                       {isAvailable ? (
                         <QuantityStepper
-                          size="sm"
                           tone="soft"
                           value={quantity}
                           label={item.name}
@@ -201,7 +200,7 @@ function CartContent() {
             {t('cart.addMore')}
           </Link>
 
-          <motion.section layout aria-label={t('aria.billSummary')} className="w-full bg-surface rounded-lg p-4 flex flex-col gap-2 shadow-card">
+          <motion.section layout aria-label={t('aria.billSummary')} className="w-full bg-surface rounded-[24px] p-5 flex flex-col gap-2 shadow-card">
             <div className="flex items-center justify-between font-sans text-[13px] text-muted">
               <span>{t('bill.itemTotal')}</span>
               <span className="text-text tabular">{formatPaise(subtotalPaise)}</span>
@@ -212,7 +211,7 @@ function CartContent() {
             </div>
             <div className="mt-1 pt-3 border-t border-dashed border-border flex items-center justify-between">
               <span className="font-sans font-semibold text-[15px] text-text">{t('bill.toPay')}</span>
-              <span className="font-display font-semibold text-[20px] text-text tabular">{formatPaise(totalPaise)}</span>
+              <span className="font-display font-semibold text-[22px] tracking-[-0.02em] text-text tabular">{formatPaise(totalPaise)}</span>
             </div>
           </motion.section>
         </>

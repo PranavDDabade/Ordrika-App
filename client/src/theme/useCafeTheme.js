@@ -2,7 +2,13 @@ import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useStaffSocket } from '../hooks/useStaffSocket.js';
-import { applyThemeToDocument, resetDocumentTheme, resolveThemeColors } from './themes.js';
+import {
+  DEFAULT_THEME_ID,
+  applyThemeToDocument,
+  resetDocumentTheme,
+  resolveGuestThemeColors,
+  resolveThemeColors,
+} from './themes.js';
 
 /** Sent by the admin Branding panel after a save, so staff screens recolour at once. */
 export const BRANDING_EVENT = 'cafeflow:branding-updated';
@@ -58,18 +64,25 @@ export function readCachedBranding() {
 }
 
 /**
- * Paints the document in the cafe's palette while `enabled`, and restores the default
+ * Paints the guest pages in the cafe's palette while `enabled`, and restores the default
  * Ordrika palette when it stops being enabled (so pages that use no theme get the default).
  */
 export function useCafeTheme(branding, enabled) {
-  const effective = enabled ? branding || readCachedBranding() : null;
+  const effective = enabled ? branding || readCachedBranding() || { themeId: DEFAULT_THEME_ID } : null;
   const key = effective
     ? `${effective.themeId}|${effective.customColors?.primary || ''}|${effective.customColors?.accent || ''}`
     : '';
 
+  // Guest pages use the clean sans-serif for titles too (see --font-display in index.css)
+  useEffect(() => {
+    if (!enabled) return undefined;
+    document.documentElement.setAttribute('data-guest-site', '');
+    return () => document.documentElement.removeAttribute('data-guest-site');
+  }, [enabled]);
+
   useEffect(() => {
     if (!effective) return undefined;
-    applyThemeToDocument(resolveThemeColors(effective));
+    applyThemeToDocument(resolveGuestThemeColors(effective));
     if (branding) {
       try {
         window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(branding));

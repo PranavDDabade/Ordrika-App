@@ -7,7 +7,7 @@ import {
   updateAdminLoyaltySettings,
   updateAdminNotificationSettings,
 } from '../../../services/adminService';
-import { THEMES, applyThemeToDocument, buildCustomTheme, contrastRatio, resolveThemeColors, themeToCssVars } from '../../../theme/themes';
+import { THEMES, applyThemeToDocument, buildCustomTheme, contrastRatio, resolveGuestThemeColors, resolveThemeColors, themeToCssVars } from '../../../theme/themes';
 import { uploadCafeImage } from '../../../utils/imageUpload';
 import { resolveServerAssetUrl } from '../../../services/apiClient';
 import { LANGUAGES } from '../../../i18n/I18nProvider';
@@ -73,12 +73,14 @@ function GuestPreview({ colors, logoUrl, cafeName }) {
             </span>
           )}
           <div className="min-w-0">
-            <p className="font-display font-semibold text-[15px] leading-[19px] text-text truncate">{cafeName || 'Your cafe'}</p>
+            <p className="font-sans font-semibold text-[15px] leading-[19px] text-text truncate">{cafeName || 'Your cafe'}</p>
             <p className="font-sans text-[11px] text-muted">Table 4</p>
           </div>
         </div>
         <div className="px-4 flex flex-col gap-2.5 pb-4">
-          <p className="font-display font-semibold text-[19px] text-text">What sounds good?</p>
+          <p className="font-sans font-semibold text-[19px] tracking-[-0.03em] text-text">
+            Good food, <span className="text-muted/80">made fresh</span>
+          </p>
           <div className="flex gap-1.5">
             <span className="px-3 py-1 rounded-full bg-primary text-surface font-sans text-[11px] font-semibold">All</span>
             <span className="px-3 py-1 rounded-full bg-surface text-text font-sans text-[11px]">Coffee</span>
@@ -86,18 +88,20 @@ function GuestPreview({ colors, logoUrl, cafeName }) {
           </div>
           <div className="rounded-lg bg-secondary px-3 py-2.5">
             <p className="font-sans text-[10px] uppercase tracking-[0.12em] text-mocha-deep font-semibold">Today’s special</p>
-            <p className="font-display font-semibold text-[14px] text-primary">Cardamom bun</p>
+            <p className="font-sans font-semibold text-[14px] text-primary">Cardamom bun</p>
           </div>
-          {['Masala chai', 'Paneer toastie'].map((name, i) => (
-            <div key={name} className="rounded-lg bg-surface p-2.5 flex items-center gap-2.5 shadow-card">
-              <span className="w-10 h-10 rounded-md bg-mocha/30" />
-              <div className="flex-1 min-w-0">
-                <p className="font-sans font-semibold text-[12px] text-text">{name}</p>
-                <p className="font-sans text-[11px] text-muted">₹{i ? 220 : 90}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {['Masala chai', 'Paneer toastie'].map((name, i) => (
+              <div key={name} className="rounded-lg bg-surface p-2.5 flex flex-col gap-1 shadow-card">
+                <span className="w-14 h-14 mx-auto mb-1 rounded-full bg-mocha/30" />
+                <p className="font-sans font-semibold text-[12px] text-text truncate">{name}</p>
+                <div className="flex items-center justify-between">
+                  <p className="font-sans text-[11px] text-text">₹{i ? 220 : 90}</p>
+                  <span className="w-6 h-6 rounded-full bg-primary text-surface font-sans text-[13px] leading-6 text-center">+</span>
+                </div>
               </div>
-              <span className="px-2.5 py-1 rounded-full bg-primary text-surface font-sans text-[10px] font-semibold">Add</span>
-            </div>
-          ))}
+            ))}
+          </div>
           <div className="mt-1 h-9 rounded-full bg-primary text-surface font-sans font-semibold text-[12px] flex items-center justify-center">
             View cart · ₹310
           </div>
@@ -139,7 +143,7 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onDraftCha
   }, [themeId, primary, accent, defaultLanguage]);
 
   const previewColors = useMemo(
-    () => resolveThemeColors({ themeId, customColors: { primary, accent } }),
+    () => resolveGuestThemeColors({ themeId, customColors: { primary, accent } }),
     [themeId, primary, accent]
   );
   const customAdjusted = themeId === 'custom' && previewColors.primary.toUpperCase() !== String(primary).toUpperCase();
@@ -290,7 +294,10 @@ export function BrandingPanel({ branding, cafeName, isOwner, onSaved, onDraftCha
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" role="radiogroup" aria-label="Theme">
-            {[...THEMES, { id: 'custom', name: 'Your brand colours', inspiration: 'Use the exact colours from your logo', colors: buildCustomTheme({ primary, accent }) }].map((th) => {
+            {[
+              ...THEMES.map((th) => ({ ...th, colors: resolveGuestThemeColors({ themeId: th.id }) })),
+              { id: 'custom', name: 'Your brand colours', inspiration: 'Use the exact colours from your logo', colors: buildCustomTheme({ primary, accent }) },
+            ].map((th) => {
               const active = themeId === th.id;
               return (
                 <button

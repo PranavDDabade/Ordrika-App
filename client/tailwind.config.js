@@ -55,7 +55,7 @@ export default {
         // Devanagari fallbacks render Hindi / Marathi with matching weight
         sans: ['Inter', '"Noto Sans Devanagari"', 'system-ui', '-apple-system', 'sans-serif'],
         heading: ['"Plus Jakarta Sans"', '"Noto Sans Devanagari"', 'system-ui', '-apple-system', 'sans-serif'],
-        display: ['Fraunces', '"Noto Serif Devanagari"', 'Georgia', 'serif'],
+        display: ['var(--font-display)'],
       },
       borderRadius: {
         sm: '8px',
@@ -74,6 +74,7 @@ export default {
       boxShadow: {
         card: '0 1px 2px rgba(42, 30, 23, 0.04), 0 4px 14px rgba(42, 30, 23, 0.06)',
         lift: '0 10px 30px rgba(42, 30, 23, 0.14)',
+        plate: '0 2px 6px rgba(42, 30, 23, 0.05), 0 18px 44px rgba(42, 30, 23, 0.13)',
         bar: '0 -6px 24px rgba(42, 30, 23, 0.08)',
       },
       keyframes: {

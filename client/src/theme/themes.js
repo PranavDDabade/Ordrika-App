@@ -9,7 +9,8 @@ export const THEMES = Object.freeze([
   {
     id: 'roastery',
     name: 'Roastery',
-    inspiration: 'Pantone 17-1230 Mocha Mousse, espresso and steamed milk',
+    // The espresso colours below dress the staff screens; guests see GUEST_LIGHT_COLORS
+    inspiration: 'Near-black on warm white for guests, espresso and steamed milk for staff',
     colors: {
       background: '#F7F2EC',
       secondary: '#F1E4D3',
@@ -106,6 +107,22 @@ export const THEMES = Object.freeze([
 
 export const DEFAULT_THEME_ID = 'roastery';
 
+/**
+ * What guests see at cafes that keep the default theme: near-black on warm white, so the food
+ * photos carry the colour. Staff screens keep the Roastery palette above.
+ */
+export const GUEST_LIGHT_COLORS = Object.freeze({
+  background: '#FBFAF5',
+  secondary: '#F0EFE9',
+  warning: '#FBEEDB',
+  primary: '#111111',
+  text: '#111111',
+  accent: '#9A9A9A',
+  accentDeep: '#5F5F5F',
+  muted: '#6B6B6B',
+  border: '#E7E6E0',
+});
+
 // ─── colour maths (sRGB, WCAG 2.x) ───────────────────────────────────────────
 
 export function hexToRgb(hex) {
@@ -184,6 +201,12 @@ export function resolveThemeColors(branding) {
     return buildCustomTheme(branding.customColors || {});
   }
   return (THEMES.find((t) => t.id === branding?.themeId) || THEMES[0]).colors;
+}
+
+/** Guest pages: the light look for the default theme, the cafe's own colours for any other. */
+export function resolveGuestThemeColors(branding) {
+  const colors = resolveThemeColors(branding);
+  return colors === THEMES[0].colors ? GUEST_LIGHT_COLORS : colors;
 }
 
 const VAR_NAMES = {

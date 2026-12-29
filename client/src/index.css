@@ -14,6 +14,12 @@
     --c-accent-deep: 123 90 75;
     --c-muted: 117 102 91;
     --c-border: 233 223 212;
+    --font-display: Fraunces, 'Noto Serif Devanagari', Georgia, serif;
+  }
+
+  /* Guest pages: one clean typeface, so the food stands out */
+  :root[data-guest-site] {
+    --font-display: Inter, 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
   }
 
   html,
