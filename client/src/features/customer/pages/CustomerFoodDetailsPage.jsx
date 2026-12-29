@@ -22,7 +22,6 @@ const ROUND_BUTTON =
 
 /** Everything below the plates. It draws the plate itself only for a dish that is not on the wheel. */
 function FoodDetailsContent({ itemId, onWheel, enterFrom }) {
-  const navigate = useNavigate();
   const { qrCredentials, menuItems } = useCustomerSession();
   const { addItem } = useCustomerCart();
   const t = useT();
@@ -100,8 +99,14 @@ function FoodDetailsContent({ itemId, onWheel, enterFrom }) {
     const ok = addItem(item, { quantity, selectedAddOns, specialInstructions });
     if (!ok) return;
     setAddedFeedback(true);
-    window.setTimeout(() => navigate('/customer/menu'), 700);
   };
+
+  // The guest stays on the dish; the button says "Added" for a moment and can then be used again
+  useEffect(() => {
+    if (!addedFeedback) return undefined;
+    const timer = window.setTimeout(() => setAddedFeedback(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [addedFeedback]);
 
   if (loading) {
     return (
