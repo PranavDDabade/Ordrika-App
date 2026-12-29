@@ -123,8 +123,10 @@ test('5. The hosting file keeps the live setup close, closed and tested', () => 
   const yaml = fs.readFileSync(new URL('../../render.yaml', import.meta.url), 'utf8');
   const count = (pattern) => (yaml.match(pattern) || []).length;
   assert.equal(count(/^ +region: singapore$/gm), 2);
-  assert.equal(count(/^ +branch: production$/gm), 2);
-  assert.equal(count(/^ +autoDeployTrigger: checksPass$/gm), 2);
+  // The server, and the guest app at both of its addresses
+  assert.equal(count(/^ +- type: web$/gm), 3);
+  assert.equal(count(/^ +branch: production$/gm), 3);
+  assert.equal(count(/^ +autoDeployTrigger: checksPass$/gm), 3);
   assert.equal(count(/^ +plan: /gm), 2, 'without a plan Render picks a paid one');
   assert.match(yaml, /^ +ipAllowList: \[\]$/m);
   // The database is updated first, in a step of its own (paid plans) or as part of the start

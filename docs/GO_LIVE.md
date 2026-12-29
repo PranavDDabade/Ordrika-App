@@ -15,7 +15,7 @@ The live site follows the `production` branch, not `main`. A push goes live only
 
 ## 2. Create the services
 1. On Render choose **New → Blueprint**, pick this repository and the branch `production`.
-2. Check the list before you confirm: `cafeflow-api`, `cafeflow-app`, `cafeflow-pg`, all new. If it wants to change an existing service, stop.
+2. Check the list before you confirm: `Ordrika-api`, `Ordrika-app`, `ordrika`, `ordrika-pg`, all new. If it wants to change an existing service, stop.
 3. Fill in the secrets yourself. Don't send them in a chat or save them in a file of this project.
 
 | Setting | What to enter |
@@ -38,7 +38,7 @@ If Render gives the app a different address than you entered, correct `CORS_ORIG
 ## 3. First administrator and cafe
 1. Create the administrator with your own email. The command asks for the password without showing it.
 
-   **Free plan** (it has no Shell), from your computer: in Render open `cafeflow-pg`, allow your own internet address, and copy the **external** address of the database. Then run these in PowerShell, one after the other, and paste the address when asked:
+   **Free plan** (it has no Shell), from your computer: in Render open `ordrika-pg`, allow your own internet address, and copy the **external** address of the database. Then run these in PowerShell, one after the other, and paste the address when asked:
    ```powershell
    $env:DATABASE_URL = Read-Host "External database address"
    ```
@@ -48,9 +48,9 @@ If Render gives the app a different address than you entered, correct `CORS_ORIG
    ```powershell
    Remove-Item Env:DATABASE_URL
    ```
-   Don't skip the last one: other commands in that window would use the live database. Afterwards remove your address from `cafeflow-pg` again.
+   Don't skip the last one: other commands in that window would use the live database. Afterwards remove your address from `ordrika-pg` again.
 
-   **Paid plan:** open `cafeflow-api` → **Shell** and run `npm run create-super-admin -- you@example.com "Your Name" --live`.
+   **Paid plan:** open `Ordrika-api` → **Shell** and run `npm run create-super-admin -- you@example.com "Your Name" --live`.
 
    `--live` confirms that you mean the live database. The command refuses to make a second administrator unless you add `--add-another`; `--reset-password` sets a new password for the existing one.
 2. Sign the cafe up in the app. Check the time zone (**Asia/Kolkata**): days, reports and opening hours follow it.
@@ -100,7 +100,7 @@ Let a free monitoring service open `https://<server>/api/health` every few minut
 Render can bring back the last few days ([how long](https://render.com/docs/postgresql-backups)). Keep your own copies as well:
 
 1. Install Docker Desktop on the backup computer and start it.
-2. In Render open `cafeflow-pg` and allow only that computer's internet address. Applying `render.yaml` again closes the access; many home connections also change their address now and then.
+2. In Render open `ordrika-pg` and allow only that computer's internet address. Applying `render.yaml` again closes the access; many home connections also change their address now and then.
 3. Create `server/.env.backup` with the database's **external** address. Git ignores this file:
    ```text
    BACKUP_DATABASE_URL=postgresql://...
@@ -126,15 +126,15 @@ To run it every night, open Windows **Task Scheduler** → **Create Basic Task**
 **Newest database update:** `20270101000000_refunds_invoices_agreements` only adds tables and columns, so the version before it still works with the updated database. That version doesn't know the new refunds and invoices, though: after going back, don't record refunds until the newer version runs again. Don't delete the new tables; they hold money and tax records.
 
 ## When something goes wrong
-**A new version has a problem.** In Render open `cafeflow-api` → **Deploys**, choose the last good one and **Rollback**; do the same for `cafeflow-app`. Database updates are not undone, so ask before going back past one. New versions then wait until you turn automatic deploys on again.
+**A new version has a problem.** In Render open `Ordrika-api` → **Deploys**, choose the last good one and **Rollback**; do the same for `Ordrika-app`. Database updates are not undone, so ask before going back past one. New versions then wait until you turn automatic deploys on again.
 
 **Data was lost or damaged.** Restore into a *new* database; never overwrite the live one.
 1. Stop taking orders and note the time.
-2. In Render: `cafeflow-pg` → **Recovery** → restore to just before the problem. Or create a new, empty database, put its address in `server/.env.backup` as `RESTORE_DATABASE_URL`, and run:
+2. In Render: `ordrika-pg` → **Recovery** → restore to just before the problem. Or create a new, empty database, put its address in `server/.env.backup` as `RESTORE_DATABASE_URL`, and run:
    ```powershell
    npm --prefix server run backup -- --restore "C:\path\to\cafeflow_....dump"
    ```
-3. Check the restored orders. Then point `DATABASE_URL` of `cafeflow-api` to the new database.
+3. Check the restored orders. Then point `DATABASE_URL` of `Ordrika-api` to the new database.
 4. Enter orders made after that moment from the paper copies, and repeat any guest deletions made since.
 
 **No connection in the cafe.** See [When the Connection Drops](HOW_TO_RUN.md#when-the-connection-drops).

@@ -64,11 +64,14 @@ test('typed rupees become paise without rounding errors', () => {
 });
 
 test('the live site sends the security headers, and no other site can frame it', () => {
-  const yaml = read('render.yaml');
-  for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
-    assert.ok(yaml.includes(`name: ${name}\n        value: ${JSON.stringify(value)}`), name);
+  const sites = read('render.yaml').split('  - type: web\n').filter((part) => part.includes('runtime: static'));
+  assert.equal(sites.length, 2);
+  for (const site of sites) {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
+      assert.ok(site.includes(`name: ${name}\n        value: ${JSON.stringify(value)}`), name);
+    }
+    assert.equal((site.match(/- path: \/\*/g) || []).length, Object.keys(SECURITY_HEADERS).length);
   }
-  assert.equal((yaml.match(/- path: \/\*/g) || []).length, Object.keys(SECURITY_HEADERS).length);
   const csp = SECURITY_HEADERS['Content-Security-Policy'];
   assert.match(csp, /frame-ancestors 'none'/);
   assert.match(csp, /script-src 'self' https:\/\/\*\.razorpay\.com;/);

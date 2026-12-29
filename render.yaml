@@ -1,8 +1,9 @@
 # The Ordrika setup on Render, on free plans for testing.
 # Before real guests order, switch to paid plans: docs/GO_LIVE.md, "Switch to paid plans".
+# The names must match the ones shown on Render: with another name, Render creates a new, empty copy.
 # Everything is in Singapore, the closest region to India. A region can't be changed later.
 databases:
-  - name: cafeflow-pg
+  - name: ordrika-pg
     databaseName: cafeflow
     user: cafeflow
     region: singapore
@@ -15,7 +16,7 @@ databases:
 
 services:
   - type: web
-    name: cafeflow-api
+    name: Ordrika-api
     runtime: node
     region: singapore
     # Free: sleeps after 15 minutes without visitors
@@ -35,7 +36,7 @@ services:
         value: production
       - key: DATABASE_URL
         fromDatabase:
-          name: cafeflow-pg
+          name: ordrika-pg
           property: connectionString
       # The address of the guest app, e.g. https://app.yourcafe.com
       - key: CORS_ORIGIN
@@ -80,8 +81,9 @@ services:
       - key: EMAIL_REPLY_TO
         sync: false
 
+  # The guest app at its first address, cafeflow-app.onrender.com: kept for links and QR codes already in use
   - type: web
-    name: cafeflow-app
+    name: Ordrika-app
     runtime: static
     branch: production
     autoDeployTrigger: checksPass
@@ -118,5 +120,47 @@ services:
       - key: VITE_API_HOST
         fromService:
           type: web
-          name: cafeflow-api
+          name: Ordrika-api
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
+
+  # The same app at ordrika.onrender.com. Render gives a site its address once, from this name
+  - type: web
+    name: ordrika
+    runtime: static
+    branch: production
+    autoDeployTrigger: checksPass
+    rootDir: client
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    # The same list as client/securityHeaders.js: no framing, scripts only from here and Razorpay
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self' https://*.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https: wss:; frame-src 'self' https://*.razorpay.com; object-src 'none'; base-uri 'self'; form-action 'self' https://*.razorpay.com; frame-ancestors 'none'"
+      - path: /*
+        name: X-Frame-Options
+        value: "DENY"
+      - path: /*
+        name: X-Content-Type-Options
+        value: "nosniff"
+      - path: /*
+        name: Referrer-Policy
+        value: "strict-origin-when-cross-origin"
+      - path: /*
+        name: Strict-Transport-Security
+        value: "max-age=31536000"
+      - path: /*
+        name: Permissions-Policy
+        value: "camera=(), microphone=(), geolocation=()"
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: VITE_API_HOST
+        fromService:
+          type: web
+          name: Ordrika-api
           envVarKey: RENDER_EXTERNAL_HOSTNAME
