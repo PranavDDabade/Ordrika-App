@@ -1100,6 +1100,7 @@ function formatStaffOrderItem(o) {
         unitPricePaise,
         lineTotalPaise: i.lineTotalPaise || 0,
         selectedAddOns: (i.selectedAddOns || []).map((a) => ({ label: a.label })),
+        specialInstructions: i.specialInstructions || '',
       };
     }),
   };

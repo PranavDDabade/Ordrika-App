@@ -66,7 +66,10 @@ const OrderTicketCard = forwardRef(function OrderTicketCard(
         </div>
       </div>
 
-      <ul className="flex flex-col gap-1">
+      {/* Before the dishes, so the cook reads it first */}
+      <OrderNote tag={order.noteTag} text={order.noteText} prominent />
+
+      <ul className="flex flex-col gap-1.5">
         {order.items.map((item) => (
           <li key={item.id} className="flex flex-col min-w-0 [overflow-wrap:anywhere]">
             <span className="font-sans font-normal text-[15px] leading-[22px] text-text">
@@ -78,15 +81,13 @@ const OrderTicketCard = forwardRef(function OrderTicketCard(
               </span>
             )}
             {item.specialInstructions && (
-              <span className="font-sans text-[12px] leading-[17px] text-danger pl-3">
+              <span className="mt-1 rounded-sm bg-warning px-2.5 py-1.5 font-sans font-semibold text-[15px] leading-[21px] text-text">
                 Note: {item.specialInstructions}
               </span>
             )}
           </li>
         ))}
       </ul>
-
-      <OrderNote tag={order.noteTag} text={order.noteText} />
 
       <motion.button
         type="button"

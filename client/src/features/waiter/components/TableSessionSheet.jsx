@@ -333,10 +333,13 @@ export default function TableSessionSheet({
                               </div>
                               <div className="text-muted">
                                 {order.items.map((i, idx) => (
-                                  <p key={`${order.orderNumber}-${idx}`}>
+                                  <p key={`${order.orderNumber}-${idx}`} className="[overflow-wrap:anywhere]">
                                     {i.quantity}× {i.name}
                                     {i.selectedAddOns?.length > 0 &&
                                       ` (${i.selectedAddOns.map((a) => a.label).join(', ')})`}
+                                    {i.specialInstructions && (
+                                      <span className="block pl-3 font-semibold text-text">Note: {i.specialInstructions}</span>
+                                    )}
                                   </p>
                                 ))}
                               </div>

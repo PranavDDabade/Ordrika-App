@@ -29,7 +29,11 @@ export function buildKitchenTicketHtml(order, { cafeName = '', reprint = false }
     })
     .join('');
   const totalQty = (order.items || []).reduce((n, i) => n + (Number(i.quantity) || 0), 0);
-  const orderNote = order.noteText ? `<div class="box">NOTE: ${escapeHtml(order.noteText)}</div>` : '';
+  const isAllergy = order.noteTag === 'ALLERGY';
+  const orderNote =
+    order.noteText || isAllergy
+      ? `<div class="box${isAllergy ? ' allergy' : ''}">${isAllergy ? '!! ALLERGY' : 'WHOLE ORDER'}: ${escapeHtml(order.noteText)}</div>`
+      : '';
   const pay =
     order.paymentMethod === 'razorpay' ? 'PAID ONLINE' : order.paymentStatus === 'Paid' ? 'PAID' : 'PAY AT COUNTER';
   const place = order.place || describeOrderPlace(order);
@@ -51,8 +55,9 @@ export function buildKitchenTicketHtml(order, { cafeName = '', reprint = false }
   td { vertical-align: top; padding: 3px 0; font-size: 15px; font-weight: 700; }
   td.qty { width: 9mm; font-size: 16px; }
   .sub { font-size: 12px; font-weight: 400; }
-  .note { font-size: 13px; font-weight: 700; }
-  .box { border: 1px solid #000; padding: 4px; margin-top: 6px; font-weight: 700; }
+  .note { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+  .box { border: 1px solid #000; padding: 4px; margin-bottom: 6px; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+  .allergy { border-width: 3px; font-size: 17px; }
   .foot { font-size: 11px; margin-top: 6px; display: flex; justify-content: space-between; }
 </style></head><body>
   <div class="c">
@@ -64,8 +69,8 @@ export function buildKitchenTicketHtml(order, { cafeName = '', reprint = false }
   </div>
   <div class="meta"><span>${escapeHtml(time)}</span><span>${escapeHtml(pay)}</span></div>
   <hr>
-  <table>${items}</table>
   ${orderNote}
+  <table>${items}</table>
   <hr>
   <div class="foot"><span>Items: ${totalQty}</span><span>Printed ${escapeHtml(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</span></div>
 </body></html>`;

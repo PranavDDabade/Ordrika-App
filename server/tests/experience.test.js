@@ -357,6 +357,18 @@ test('allergies are flagged wherever the customer writes them', async () => {
   assert.equal((await ticked.db()).noteTag, 'ALLERGY');
   const plain = await place(qrToken, { noteText: 'window seat' });
   assert.equal((await plain.db()).noteTag, 'NOTE');
+
+  // A note on one dish is not a note for the whole order; every dish keeps its own
+  const perDish = await place(qrToken, {
+    items: [
+      { menuItemId: String(item.id), quantity: 1, specialInstructions: 'less butter' },
+      { menuItemId: String(item.id), quantity: 1, specialInstructions: 'extra hot' },
+    ],
+  });
+  const kept = await perDish.db();
+  assert.equal(kept.noteTag, null);
+  assert.equal(kept.noteText, '');
+  assert.deepEqual(kept.items.map((i) => i.specialInstructions), ['less butter', 'extra hot']);
 });
 
 test('opening hours: closed, overnight and unreadable ranges', async () => {

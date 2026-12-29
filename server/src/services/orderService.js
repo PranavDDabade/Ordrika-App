@@ -406,6 +406,7 @@ function validateAndNormalizeOrderInput(cafe, payload = {}) {
   };
 }
 
+/** The note for the whole order. A dish's own note stays with that dish, unless it is an allergy. */
 function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots, hasTable) {
   const allergyInstructions = itemSnapshots
     .filter((item) => mentionsAllergy(item.specialInstructions))
@@ -421,9 +422,7 @@ function deriveKitchenNote({ hasAllergy, noteText }, itemSnapshots, hasTable) {
     };
   }
 
-  const text =
-    noteText || itemSnapshots.find((item) => item.specialInstructions)?.specialInstructions || '';
-  return { noteTag: text ? 'NOTE' : null, noteText: text };
+  return { noteTag: noteText ? 'NOTE' : null, noteText: noteText || '' };
 }
 
 function recoverTrackingTokenForReplay(existingOrder, { cafe, table, idempotencyKey }) {
