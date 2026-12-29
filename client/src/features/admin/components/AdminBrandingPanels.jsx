@@ -12,6 +12,7 @@ import { uploadCafeImage } from '../../../utils/imageUpload';
 import { resolveServerAssetUrl } from '../../../services/apiClient';
 import { LANGUAGES } from '../../../i18n/I18nProvider';
 import { useAuth } from '../../../context/AuthContext';
+import WhatsappConnection from './WhatsappConnection';
 
 export { BRANDING_EVENT } from '../../../theme/useCafeTheme.js';
 import { publishBrandingUpdate } from '../../../theme/useCafeTheme.js';
@@ -561,6 +562,7 @@ export function LoyaltyPanel({ loyalty, isOwner, onSaved, onError }) {
 
 export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError }) {
   const [busy, setBusy] = useState('');
+  const [whatsapp, setWhatsapp] = useState(null);
 
   const toggle = async (key) => {
     setBusy(key);
@@ -575,7 +577,7 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
   };
 
   const rows = [
-    ['whatsappEnabled', 'WhatsApp updates', MessageCircle, notifications?.whatsappConfigured],
+    ['whatsappEnabled', 'WhatsApp updates', MessageCircle, whatsapp?.connected ? whatsapp.ready : notifications?.whatsappConfigured],
     ['smsEnabled', 'SMS updates', Smartphone, notifications?.smsConfigured],
   ];
 
@@ -602,8 +604,12 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
                 <span className="block font-sans font-semibold text-[14px] text-text">{label}</span>
                 <span className={`block font-sans text-[12px] ${configured ? 'text-success' : 'text-muted'}`}>
                   {configured
-                    ? 'Message provider connected'
-                    : 'No message provider connected yet — set the TWILIO_* settings on the server. Until then nothing is sent.'}
+                    ? 'Ready to send'
+                    : key === 'whatsappEnabled'
+                      ? whatsapp?.connected
+                        ? 'Not ready yet, see below. Until then guests are not offered WhatsApp.'
+                        : 'Connect your WhatsApp number below first. Until then nothing is sent.'
+                      : 'SMS is not available yet. Nothing is sent.'}
                 </span>
               </span>
             </span>
@@ -613,6 +619,7 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
           </button>
         );
       })}
+      <WhatsappConnection connection={whatsapp} isOwner={isOwner} onChange={setWhatsapp} />
     </div>
   );
 }

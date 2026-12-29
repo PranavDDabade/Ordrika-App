@@ -124,6 +124,10 @@ router.get('/invoices', adminController.getTaxInvoices);
 router.patch('/settings/branding', requireRole('owner'), adminController.patchBrandingSettings);
 router.patch('/settings/loyalty', requireRole('owner'), adminController.patchLoyaltySettings);
 router.patch('/settings/notifications', requireRole('owner'), adminController.patchNotificationSettings);
+router.get('/settings/whatsapp', adminController.getWhatsapp);
+router.post('/settings/whatsapp', requireRole('owner'), adminController.postWhatsapp);
+router.post('/settings/whatsapp/check', requireRole('owner'), adminController.postWhatsappCheck);
+router.delete('/settings/whatsapp', requireRole('owner'), adminController.deleteWhatsapp);
 
 // Image uploads (menu photos, logo): raw image bytes, resized in the browser first
 router.post(

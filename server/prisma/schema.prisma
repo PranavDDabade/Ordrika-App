@@ -65,6 +65,7 @@ model Cafe {
   subscriptionPayments      SubscriptionPayment[]
   subscriptionNotifications SubscriptionNotification[]
   invoices                  Invoice[]
+  whatsappConnection        WhatsappConnection?
 
   @@map("cafes")
 }
@@ -940,4 +941,27 @@ model Invoice {
 
   @@index([cafeId, issuedAt])
   @@map("invoices")
+}
+
+/// The cafe's own WhatsApp Business number, for order updates and loyalty codes
+model WhatsappConnection {
+  id                   String   @id @default(uuid()) @db.Uuid
+  cafeId               String   @unique @map("cafe_id") @db.Uuid
+  businessAccountId    String   @map("business_account_id")
+  phoneNumberId        String   @map("phone_number_id")
+  /// AES-256-GCM, bound to the cafe
+  accessTokenEncrypted String   @map("access_token_encrypted")
+  displayPhone         String   @default("") @map("display_phone")
+  verifiedName         String   @default("") @map("verified_name")
+  /// Approval state of each message text, as WhatsApp last reported it
+  templates            Json     @default("{}")
+  /// Empty, or "token" when WhatsApp no longer accepts the access token
+  problem              String   @default("")
+  checkedAt            DateTime @map("checked_at")
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  cafe Cafe @relation(fields: [cafeId], references: [id], onDelete: Cascade)
+
+  @@map("whatsapp_connections")
 }

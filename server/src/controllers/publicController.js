@@ -50,7 +50,7 @@ import {
   requestLoyaltyCode,
   verifyLoyaltyCode,
 } from '../services/loyaltyService.js';
-import { isMessagingConfigured } from '../services/notificationService.js';
+import { canMessageGuests } from '../services/notificationService.js';
 import { getEnv } from '../config/env.js';
 import { claimOrderUpiPayment, claimTableBillUpiPayment } from '../services/upiPaymentService.js';
 import { canTakeGuestOrders } from '../services/subscription/subscriptionAccessService.js';
@@ -61,9 +61,12 @@ async function getGuestOpenState(cafe) {
   return { ...state, isOpen: false, acceptingOrders: false, canOrder: false };
 }
 
-function formatGuestFeatures(cafe) {
+async function formatGuestFeatures(cafe) {
   const loyalty = getLoyaltyConfig(cafe);
   const devMode = getEnv().nodeEnv !== 'production';
+  const offers = async (channel) =>
+    Boolean(cafe.notifications?.[`${channel}Enabled`]) &&
+    (devMode || (await canMessageGuests({ cafeId: cafe.id, channel })));
   return {
     branding: formatBranding(cafe),
     loyalty: loyalty.enabled
@@ -75,8 +78,8 @@ function formatGuestFeatures(cafe) {
         }
       : { enabled: false },
     messaging: {
-      whatsapp: Boolean(cafe.notifications?.whatsappEnabled) && (isMessagingConfigured('whatsapp') || devMode),
-      sms: Boolean(cafe.notifications?.smsEnabled) && (isMessagingConfigured('sms') || devMode),
+      whatsapp: await offers('whatsapp'),
+      sms: await offers('sms'),
     },
   };
 }
@@ -137,7 +140,7 @@ export async function getWelcome(req, res, next) {
             taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           },
           seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,
-          ...formatGuestFeatures(cafe),
+          ...(await formatGuestFeatures(cafe)),
         },
         table: {
           number: table.number,
@@ -178,7 +181,7 @@ export async function getPublicMenu(req, res, next) {
           taxRateBps: Number.isInteger(cafe.taxRateBps) ? cafe.taxRateBps : 0,
           tableService: cafe.preferences?.tableService !== false,
           estimatedWaitMinutes,
-          ...formatGuestFeatures(cafe),
+          ...(await formatGuestFeatures(cafe)),
         },
         offers,
         seasonalPromo: cafe.seasonalPromo?.title ? cafe.seasonalPromo : null,

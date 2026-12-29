@@ -97,3 +97,26 @@ export function decryptQrToken(payload, context) {
   decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
   return Buffer.concat([decipher.update(Buffer.from(cipherHex, 'hex')), decipher.final()]).toString('utf8');
 }
+
+// ─── OTHER SECRETS ────────────────────────────────────────────────────────────
+// Keys a cafe hands over, e.g. its WhatsApp access token. `label` names the owner of the secret
+// ("whatsapp:<cafe id>"), so a stored value cannot be moved to another cafe.
+
+export function encryptSecret(secret, label) {
+  if (!secret || typeof secret !== 'string') throw new Error('Cannot encrypt an empty secret');
+  const iv = crypto.randomBytes(IV_BYTES);
+  const cipher = crypto.createCipheriv(ALGORITHM, getKeyBuffer(), iv);
+  cipher.setAAD(Buffer.from(`secret:${label}`, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return `${VERSION_PREFIX}:${iv.toString('hex')}:${cipher.getAuthTag().toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(payload, label) {
+  const parts = typeof payload === 'string' ? payload.split(':') : [];
+  if (parts.length !== 4 || parts[0] !== VERSION_PREFIX) throw new Error('Invalid encrypted secret format');
+  const [, ivHex, tagHex, cipherHex] = parts;
+  const decipher = crypto.createDecipheriv(ALGORITHM, getKeyBuffer(), Buffer.from(ivHex, 'hex'));
+  decipher.setAAD(Buffer.from(`secret:${label}`, 'utf8'));
+  decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+  return Buffer.concat([decipher.update(Buffer.from(cipherHex, 'hex')), decipher.final()]).toString('utf8');
+}

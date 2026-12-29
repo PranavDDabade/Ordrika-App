@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { prisma } from '../config/db.js';
 import { getEnv } from '../config/env.js';
-import { normalizePhone, sendMessage, isMessagingConfigured } from './notificationService.js';
+import { normalizePhone, sendMessage, canMessageGuests } from './notificationService.js';
 
 const OTP_TTL_MS = 10 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
@@ -47,8 +47,8 @@ export async function requestLoyaltyCode({ cafe, phone: rawPhone, channel = 'sms
   const cafeId = String(cafe.id || cafe._id);
 
   const { nodeEnv } = getEnv();
-  const canDeliver = isMessagingConfigured(ch) || nodeEnv !== 'production';
-  if (!canDeliver) {
+  const connected = await canMessageGuests({ cafeId, channel: ch, template: 'loyalty_code' });
+  if (!connected && nodeEnv === 'production') {
     throw loyaltyError('Points can be redeemed at the counter for now.', 503);
   }
 
@@ -65,11 +65,13 @@ export async function requestLoyaltyCode({ cafe, phone: rawPhone, channel = 'sms
   const result = { sent: true, channel: ch };
   if (updated.count > 0) {
     await sendMessage({
+      cafeId,
       channel: ch,
       to: phone,
       body: `${cafe.name}: your code to use loyalty points is ${code}. It expires in 10 minutes.`,
+      whatsapp: { template: 'loyalty_code', values: [code] },
     });
-    if (!isMessagingConfigured(ch) && nodeEnv !== 'production') {
+    if (!connected && nodeEnv !== 'production') {
       result.devCode = code;
     }
   }

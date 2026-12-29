@@ -13,6 +13,12 @@ import {
   findGuestDetails,
   stopGuestOffers,
 } from '../services/privacyService.js';
+import {
+  connectWhatsapp,
+  disconnectWhatsapp,
+  getWhatsappConnection,
+  recheckWhatsappConnection,
+} from '../services/whatsappConnectionService.js';
 import { createStaffOrder } from '../services/staffOrderService.js';
 import { exportTaxInvoicesCsv, listTaxInvoices } from '../services/taxInvoiceService.js';
 import {
@@ -462,6 +468,18 @@ export const patchLoyaltySettings = asyncHandler((req) =>
 export const patchNotificationSettings = asyncHandler((req) =>
   adminService.updateAdminNotificationSettings({ cafeId: req.cafeId, user: req.user, body: req.body })
 );
+// The cafe's own WhatsApp number
+const whatsappContext = (req) => ({
+  cafeId: req.cafeId,
+  workspaceName: req.cafe?.name,
+  user: req.user,
+  body: req.body,
+});
+export const getWhatsapp = asyncHandler((req) => getWhatsappConnection(whatsappContext(req)));
+export const postWhatsapp = asyncHandler((req) => connectWhatsapp(whatsappContext(req)));
+export const postWhatsappCheck = asyncHandler((req) => recheckWhatsappConnection(whatsappContext(req)));
+export const deleteWhatsapp = asyncHandler((req) => disconnectWhatsapp(whatsappContext(req)));
+
 export const getLoyaltyMembers = asyncHandler((req) =>
   adminService.listAdminLoyaltyMembers({ cafeId: req.cafeId, query: req.query })
 );

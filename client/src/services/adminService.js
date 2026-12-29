@@ -568,6 +568,27 @@ export async function updateAdminNotificationSettings(body) {
   return res?.data?.settings || null;
 }
 
+// The cafe's own WhatsApp number
+export async function getAdminWhatsapp() {
+  const res = await apiClient.get('/admin/settings/whatsapp');
+  return res?.data?.whatsapp || null;
+}
+
+export async function connectAdminWhatsapp(body) {
+  const res = await apiClient.post('/admin/settings/whatsapp', body, { timeoutMs: 45000 });
+  return res?.data?.whatsapp || null;
+}
+
+export async function checkAdminWhatsapp() {
+  const res = await apiClient.post('/admin/settings/whatsapp/check', {}, { timeoutMs: 45000 });
+  return res?.data?.whatsapp || null;
+}
+
+export async function disconnectAdminWhatsapp() {
+  const res = await apiClient.delete('/admin/settings/whatsapp');
+  return res?.data?.whatsapp || null;
+}
+
 export async function getAdminLoyaltyMembers({ limit } = {}) {
   const res = await apiClient.get(`/admin/loyalty/members${buildQuery({ limit })}`);
   return res?.data || { total: 0, members: [] };
