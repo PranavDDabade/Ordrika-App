@@ -5,6 +5,8 @@ import {
   getCustomerSocket,
 } from '../services/socketClient.js';
 
+const REFUSED_RETRY_MS = 10000;
+
 /**
  * Manages the customer Socket.IO lifecycle (QR table + order tracking rooms),
  * ensuring no duplicate sockets/listeners and automatic resync on reconnect.
@@ -91,6 +93,14 @@ export function useCustomerSocket({
     setConnectionState(socket.connected ? 'connected' : 'connecting');
     setSocketError('');
     let hasConnectedOnce = socket.connected;
+    let retryTimer = null;
+
+    // The server closed or refused the connection, so Socket.IO will not try again by itself
+    const retryIfRefused = () => {
+      if (socket.active) return;
+      window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => socket.connect(), REFUSED_RETRY_MS);
+    };
 
     const ensureSubscribed = () => {
       if (cafeSlug && orderNumber && trackingToken) {
@@ -135,11 +145,15 @@ export function useCustomerSocket({
 
     const handleDisconnect = () => {
       setConnectionState('disconnected');
+      retryIfRefused();
     };
 
     const handleConnectError = (err) => {
       setConnectionState('error');
       setSocketError(err?.message || 'Realtime connection unavailable');
+      // Changes may be missed from here on, so the next connect catches up like a reconnect
+      hasConnectedOnce = true;
+      retryIfRefused();
     };
 
     const handleMenuUpdated = (payload) => handlersRef.current.onMenuUpdated?.(payload);
@@ -193,6 +207,7 @@ export function useCustomerSocket({
     }
 
     return () => {
+      window.clearTimeout(retryTimer);
       socket.off('connect', handleConnect);
       socket.off('disconnect', handleDisconnect);
       socket.off('connect_error', handleConnectError);

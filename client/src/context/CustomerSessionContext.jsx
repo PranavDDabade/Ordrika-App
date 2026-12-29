@@ -1040,19 +1040,23 @@ export function CustomerSessionProvider({ children }) {
     },
   });
 
-  // Phones suspend background tabs: resync open orders when the guest comes back
+  // Phones suspend background tabs: resync open orders and the cafe's look when the guest comes back
   useEffect(() => {
     if (!isCustomerRoute) return undefined;
     const handleVisible = () => {
       if (document.visibilityState === 'visible') {
         refreshOpenOrders();
+        refreshCafeSettings();
       }
     };
     document.addEventListener('visibilitychange', handleVisible);
     return () => document.removeEventListener('visibilitychange', handleVisible);
-  }, [isCustomerRoute, refreshOpenOrders]);
+  }, [isCustomerRoute, refreshOpenOrders, refreshCafeSettings]);
 
-  useBackOnline(refreshOpenOrders);
+  useBackOnline(() => {
+    refreshOpenOrders();
+    if (isCustomerRoute) refreshCafeSettings();
+  });
 
   const hasOpenOrders = openOrderSessions.length > 0;
 

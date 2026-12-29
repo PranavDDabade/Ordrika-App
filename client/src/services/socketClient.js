@@ -86,8 +86,10 @@ export function getCustomerSocket() {
 
 /**
  * Initializes or reuses a single customer Socket.IO connection separate from staff auth.
- * Supports tracking-token handshake (`{ cafeSlug, orderNumber, trackingToken }`)
- * or QR-table handshake (`{ cafeSlug, qrToken }`). Never passes tokens in query strings.
+ * Supports QR-table handshake (`{ cafeSlug, qrToken }`) or, without a valid table QR, tracking-token
+ * handshake (`{ cafeSlug, orderNumber, trackingToken }`). Never passes tokens in query strings.
+ * The table QR comes first: orders are subscribed one by one after connecting, so an old order the
+ * server no longer knows cannot cost this phone all its live updates.
  */
 export function connectCustomerSocket({ cafeSlug, qrToken, orderNumber, trackingToken } = {}) {
   const normalizedSlug = typeof cafeSlug === 'string' ? cafeSlug.trim().toLowerCase() : '';
@@ -98,20 +100,20 @@ export function connectCustomerSocket({ cafeSlug, qrToken, orderNumber, tracking
     return null;
   }
 
-  const authPayload = hasTracking
+  const authPayload = hasQr
     ? {
         cafeSlug: normalizedSlug,
-        orderNumber: Number(orderNumber),
-        trackingToken: String(trackingToken).trim(),
+        qrToken: String(qrToken).trim(),
       }
     : {
         cafeSlug: normalizedSlug,
-        qrToken: String(qrToken).trim(),
+        orderNumber: Number(orderNumber),
+        trackingToken: String(trackingToken).trim(),
       };
 
-  const authKey = hasTracking
-    ? `order:${normalizedSlug}:${authPayload.orderNumber}:${authPayload.trackingToken}`
-    : `qr:${normalizedSlug}:${authPayload.qrToken}`;
+  const authKey = hasQr
+    ? `qr:${normalizedSlug}:${authPayload.qrToken}`
+    : `order:${normalizedSlug}:${authPayload.orderNumber}:${authPayload.trackingToken}`;
 
   if (customerSocketInstance && currentCustomerAuthKey === authKey) {
     if (!customerSocketInstance.connected) {
