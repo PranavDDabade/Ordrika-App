@@ -46,7 +46,7 @@ npm --prefix server run prisma:deploy
 2. **Backend** — Copy `server/.env.example` to `server/.env` and set your values:
    - `PORT=5000`
    - `NODE_ENV=development`
-   - `DATABASE_URL=` your development PostgreSQL connection string (for Docker: `postgresql://cafeflow:cafeflow@localhost:5432/cafeflow?schema=public`)
+   - `DATABASE_URL=` your development PostgreSQL connection string (for Docker: `postgresql://cafeflow:cafeflow@localhost:5432/ordrika?schema=public`)
    - `CORS_ORIGIN=http://localhost:5173,http://localhost:5174`
    - `JWT_SECRET=` (minimum 32 characters)
    - `JWT_EXPIRES_IN=7d`
