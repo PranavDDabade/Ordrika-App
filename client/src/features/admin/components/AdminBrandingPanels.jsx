@@ -608,7 +608,7 @@ export function GuestMessagesPanel({ notifications, isOwner, onSaved, onError })
                     : key === 'whatsappEnabled'
                       ? whatsapp?.connected
                         ? 'Not ready yet, see below. Until then guests are not offered WhatsApp.'
-                        : 'Connect your WhatsApp number below first. Until then nothing is sent.'
+                        : 'Fill in your WhatsApp details below first. Until then nothing is sent.'
                       : 'SMS is not available yet. Nothing is sent.'}
                 </span>
               </span>

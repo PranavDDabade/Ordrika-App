@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import {
   checkAdminWhatsapp,
@@ -49,15 +49,22 @@ export default function WhatsappConnection({ connection, isOwner, onChange }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    getAdminWhatsapp()
-      .then((data) => active && onChange(data))
-      .catch((err) => active && setError(err?.message || 'Unable to load the WhatsApp number.'));
-    return () => {
-      active = false;
-    };
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoadFailed(false);
+    setError('');
+    try {
+      onChange(await getAdminWhatsapp());
+    } catch (err) {
+      setLoadFailed(true);
+      setError(`The WhatsApp settings could not be loaded. ${err?.message || ''}`.trim());
+    }
   }, [onChange]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
 
   const run = async (name, action) => {
     setBusy(name);
@@ -94,6 +101,7 @@ export default function WhatsappConnection({ connection, isOwner, onChange }) {
   const set = (key) => (event) => setForm((current) => ({ ...current, [key]: event.target.value }));
 
   if (!isOwner && !connection?.connected) return null;
+  const showForm = isOwner && connection && (editing || !connection.connected);
 
   return (
     <section aria-label="WhatsApp number" className="border-t border-border pt-4 flex flex-col gap-3">
@@ -149,22 +157,22 @@ export default function WhatsappConnection({ connection, isOwner, onChange }) {
         </div>
       )}
 
-      {isOwner && connection && !connection.connected && !editing && (
-        <>
-          <p className="font-sans text-[13px] leading-[19px] text-muted">
-            Messages come from your own number and show your cafe’s name. You need a WhatsApp Business account at
-            Meta; Meta bills you directly for the messages.
-          </p>
-          <button type="button" className={`${primaryButton} self-start`} onClick={() => setEditing(true)}>
-            Connect WhatsApp
-          </button>
-        </>
+      {loadFailed && (
+        <button type="button" className={`${plainButton} self-start`} onClick={load}>
+          Try again
+        </button>
       )}
 
-      {isOwner && editing && (
+      {showForm && (
         <form onSubmit={submit} className="flex flex-col gap-3">
+          {!connection.connected && (
+            <p className="font-sans text-[13px] leading-[19px] text-muted">
+              Messages come from your own number and show your cafe’s name. You need a WhatsApp Business account
+              at Meta; Meta bills you directly for the messages.
+            </p>
+          )}
           <p className="font-sans text-[13px] leading-[19px] text-muted">
-            You find these at developers.facebook.com, in your app under WhatsApp → API setup.
+            You find these three details at developers.facebook.com, in your app under WhatsApp → API setup.
           </p>
           <Field label="WhatsApp Business Account ID" inputMode="numeric" required value={form.businessAccountId} onChange={set('businessAccountId')} />
           <Field
@@ -189,11 +197,13 @@ export default function WhatsappConnection({ connection, isOwner, onChange }) {
           )}
           <div className="flex gap-2">
             <button type="submit" className={primaryButton} disabled={Boolean(busy)}>
-              {busy === 'connect' ? 'Checking with WhatsApp…' : 'Connect'}
+              {busy === 'connect' ? 'Checking with WhatsApp…' : 'Connect WhatsApp'}
             </button>
-            <button type="button" className={plainButton} disabled={Boolean(busy)} onClick={closeForm}>
-              Cancel
-            </button>
+            {connection.connected && (
+              <button type="button" className={plainButton} disabled={Boolean(busy)} onClick={closeForm}>
+                Cancel
+              </button>
+            )}
           </div>
         </form>
       )}

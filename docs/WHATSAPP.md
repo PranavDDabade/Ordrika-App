@@ -17,7 +17,7 @@ The owner needs a phone number that is not used in WhatsApp and can receive an S
 3. Under **WhatsApp → API setup**, add the phone number, use the cafe's name as display name and confirm the code.
 4. In **Business settings → System users**, add a system user with full control of the app and the WhatsApp account. Choose **Generate token** with `business_management`, `whatsapp_business_management` and `whatsapp_business_messaging`, and the longest lifetime offered. If it has an end date, note it: messages stop on that day.
 5. Add a payment method in Meta's **Billing hub**, with **INR** as the currency.
-6. In Ordrika, open **Settings → Notifications → Connect WhatsApp** and fill in the WhatsApp Business Account ID, the phone number ID and the token. Never send the token in a chat or an email.
+6. In Ordrika, open **Settings → Notifications**, fill in the WhatsApp Business Account ID, the phone number ID and the token under **Your WhatsApp number**, and press **Connect WhatsApp**. Never send the token in a chat or an email.
 7. Turn on **WhatsApp updates**.
 
 Ordrika then submits the five message texts to WhatsApp. **Check again** shows whether they are approved. Guests are offered WhatsApp at checkout once the four order messages are approved.
