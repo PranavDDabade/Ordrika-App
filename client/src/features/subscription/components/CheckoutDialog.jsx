@@ -51,7 +51,7 @@ export default function CheckoutDialog({ plan, billingCycle, onClose, onPayingCh
       checkout = await createSubscriptionOrder({ planId: plan.id, billingCycle });
       response = await openRazorpayCheckout({
         ...checkout,
-        cafeName: 'CafeFlow',
+        cafeName: 'Ordrika',
         description: `${checkout.planName} plan, ${billingCycle}`,
       });
     } catch (err) {
@@ -109,7 +109,7 @@ export default function CheckoutDialog({ plan, billingCycle, onClose, onPayingCh
             {quote.extendsCurrent && 'The new period starts when your current one ends, so you lose no days. '}
             {quote.creditDays > 0 &&
               `The new plan starts now. The unused value of your current plan adds ${pluralDays(quote.creditDays)}. `}
-            This is a one-time payment. CafeFlow never charges you automatically.
+            This is a one-time payment. Ordrika never charges you automatically.
           </p>
           <PolicyLinks className="" />
         </>

@@ -46,7 +46,7 @@ export default function ForgotPasswordPage() {
       >
         <div className="flex items-center justify-between">
           <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">
-            CafeFlow
+            Ordrika
           </span>
           <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans text-[12px] leading-[18px]">
             Staff portal
@@ -63,7 +63,7 @@ export default function ForgotPasswordPage() {
                 Check your email
               </h1>
               <p className="font-sans text-[14px] leading-[22px] text-muted">
-                If <strong className="text-text">{sentTo}</strong> has a CafeFlow account, we've sent a
+                If <strong className="text-text">{sentTo}</strong> has an Ordrika account, we've sent a
                 link to reset the password. It works once and expires in 30 minutes.
               </p>
             </div>

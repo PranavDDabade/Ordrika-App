@@ -130,7 +130,7 @@ export default function LoginPage() {
         <div className="flex flex-col gap-6">
           <div className="flex items-center gap-3">
             <span className="font-heading font-bold text-[30px] leading-[36px] tracking-tight text-surface">
-              CafeFlow
+              Ordrika
             </span>
           </div>
 
@@ -142,7 +142,7 @@ export default function LoginPage() {
               Calm, connected service from table to kitchen.
             </h2>
             <p className="font-sans text-[14px] leading-[22px] text-secondary/90">
-              Sign in with your assigned CafeFlow account to access kitchen tickets,
+              Sign in with your assigned Ordrika account to access kitchen tickets,
               floor tables, cafe management, or platform controls.
             </p>
           </div>
@@ -169,7 +169,7 @@ export default function LoginPage() {
           {/* Mobile Brand Header */}
           <div className="flex items-center justify-between lg:hidden">
             <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">
-              CafeFlow
+              Ordrika
             </span>
             <span className="px-2.5 py-1 rounded-sm bg-secondary text-primary font-sans text-[11px] leading-[16px]">
               Staff portal
@@ -364,7 +364,7 @@ export default function LoginPage() {
                           </div>
                           <div className="min-w-0">
                             <p className="font-sans font-semibold text-[14px] leading-[20px] text-text truncate">
-                              {membership.cafeName || 'CafeFlow Platform'}
+                              {membership.cafeName || 'Ordrika Platform'}
                             </p>
                             {membership.cafeSlug && (
                               <p className="font-sans text-[12px] leading-[18px] text-muted truncate">

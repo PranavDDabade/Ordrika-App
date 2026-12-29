@@ -42,7 +42,7 @@ export default function KitchenHeader({
     <header className="w-full bg-primary px-4 sm:px-6 lg:px-8 py-4 sm:py-5 flex flex-wrap items-center justify-between gap-3 shrink-0">
       <div className="flex flex-wrap items-baseline gap-3 sm:gap-4 min-w-0">
         <span className="font-heading font-bold text-[24px] sm:text-[28px] leading-[32px] sm:leading-[36px] text-surface whitespace-nowrap">
-          CafeFlow
+          Ordrika
         </span>
         <span className="font-sans font-normal text-[12px] leading-[18px] text-surface/90 min-w-0 [overflow-wrap:anywhere]">
           {`KITCHEN  /  ${cafeTitle}`}

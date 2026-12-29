@@ -614,7 +614,7 @@ export default function AdminStaffSection({ realtimeTick = 0 }) {
                   </>
                 ) : (
                   <>
-                    Email isn't set up for this CafeFlow server, so copy and share this one-time
+                    Email isn't set up for this Ordrika server, so copy and share this one-time
                     link directly with <strong>{inviteResult.email}</strong>.
                   </>
                 )}

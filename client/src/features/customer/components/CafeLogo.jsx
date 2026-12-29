@@ -5,7 +5,7 @@ import { resolveServerAssetUrl } from '../../../services/apiClient.js';
 export default function CafeLogo({ cafe, size = 40, className = '' }) {
   const [failed, setFailed] = useState(false);
   const url = resolveServerAssetUrl(cafe?.branding?.logoUrl || '');
-  const initials = String(cafe?.name || 'CF')
+  const initials = String(cafe?.name || 'OR')
     .split(/\s+/)
     .filter((w) => /[\p{L}\p{N}]/u.test(w[0] || ''))
     .slice(0, 2)
@@ -31,7 +31,7 @@ export default function CafeLogo({ cafe, size = 40, className = '' }) {
       className={`shrink-0 rounded-md bg-primary text-surface font-display font-semibold flex items-center justify-center ${className}`}
       style={{ width: size, height: size, fontSize: Math.round(size * 0.38) }}
     >
-      {initials || 'CF'}
+      {initials || 'OR'}
     </span>
   );
 }

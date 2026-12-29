@@ -174,7 +174,7 @@ async function request(
     // The caller no longer wants the answer
     if (signal?.aborted) throw err;
     checkConnection();
-    throw new ApiError('Unable to reach the CafeFlow server. Check your connection and try again.', {
+    throw new ApiError('Unable to reach the Ordrika server. Check your connection and try again.', {
       status: 0,
       isNetworkError: true,
     });

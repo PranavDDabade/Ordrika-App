@@ -130,7 +130,7 @@ export function validateEnv() {
   }
 
   // Guests paying through the Razorpay checkout. Off unless switched on; cash, card at the counter,
-  // the cafe's own UPI ID and CafeFlow subscriptions never depend on it.
+  // the cafe's own UPI ID and Ordrika subscriptions never depend on it.
   const guestOnlinePayments = (process.env.GUEST_ONLINE_PAYMENTS || 'off').trim().toLowerCase();
   if (!['on', 'off'].includes(guestOnlinePayments)) {
     throw new Error('Invalid GUEST_ONLINE_PAYMENTS. Use "on" or "off".');
@@ -154,7 +154,7 @@ export function validateEnv() {
   const resendConfigured = !isPlaceholder(resendApiKey) && resendApiKey.startsWith('re_');
   if (resendConfigured && !emailFrom) {
     throw new Error(
-      'EMAIL_FROM is required when RESEND_API_KEY is set, e.g. "CafeFlow <no-reply@yourdomain.com>" (the domain must be verified in Resend).'
+      'EMAIL_FROM is required when RESEND_API_KEY is set, e.g. "Ordrika <no-reply@yourdomain.com>" (the domain must be verified in Resend).'
     );
   }
   if (emailFrom && !/^(?:[^<>]*<)?[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+>?$/.test(emailFrom)) {

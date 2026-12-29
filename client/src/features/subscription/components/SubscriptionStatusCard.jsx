@@ -29,7 +29,7 @@ export default function SubscriptionStatusCard({ subscription, canManage, onRene
             <SubscriptionStatusBadge status={subscription.status} />
           </div>
           {subscription.source === 'complimentary' && (
-            <p className="font-sans text-[13px] leading-[20px] text-muted">Complimentary access from CafeFlow</p>
+            <p className="font-sans text-[13px] leading-[20px] text-muted">Complimentary access from Ordrika</p>
           )}
           {subscription.statusCode === 'CANCELLED' && hasAccess && (
             <p className="font-sans text-[13px] leading-[20px] text-muted">

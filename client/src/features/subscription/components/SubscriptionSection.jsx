@@ -156,7 +156,7 @@ export default function SubscriptionSection() {
 
   return (
     <>
-      <PageHeader title="Subscription" subtitle="Your CafeFlow plan, payments and renewal." actionLabel={null} />
+      <PageHeader title="Subscription" subtitle="Your Ordrika plan, payments and renewal." actionLabel={null} />
 
       {error && (
         <Alert actionLabel="Retry" onAction={load}>
@@ -172,7 +172,7 @@ export default function SubscriptionSection() {
           {!subscription.hasAccess && (
             <Alert>
               {subscription.statusCode === 'SUSPENDED'
-                ? 'Your subscription is suspended. Contact CafeFlow support.'
+                ? 'Your subscription is suspended. Contact Ordrika support.'
                 : 'Your workspace is paused. Choose a plan to open it again. All your data is safe.'}
             </Alert>
           )}

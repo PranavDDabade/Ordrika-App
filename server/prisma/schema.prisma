@@ -765,7 +765,7 @@ model TaxInvoice {
   @@map("tax_invoices")
 }
 
-/// Who agreed to which version of a CafeFlow policy, when and where. Rows are never changed.
+/// Who agreed to which version of an Ordrika policy, when and where. Rows are never changed.
 model PolicyAcceptance {
   id         String   @id @default(uuid()) @db.Uuid
   userId     String   @map("user_id") @db.Uuid

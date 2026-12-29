@@ -74,7 +74,7 @@ function SidebarContent({ onNavigate }) {
         onClick={onNavigate}
         className="font-heading font-bold text-[28px] leading-[36px] text-surface whitespace-nowrap focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary rounded-sm"
       >
-        CafeFlow
+        Ordrika
       </NavLink>
 
       <div className="w-full bg-surface rounded-md p-3 flex items-center gap-2.5">

@@ -11,7 +11,7 @@ function describe(access) {
   if (access.statusCode === 'SUSPENDED') {
     return {
       heading: 'Your Subscription Is Suspended',
-      body: 'CafeFlow has paused this workspace. Contact support to find out why and to open it again.',
+      body: 'Ordrika has paused this workspace. Contact support to find out why and to open it again.',
     };
   }
   if (!access.trialUsed && !access.planName) {
@@ -75,7 +75,7 @@ export default function SubscriptionExpiredPage() {
               Contact support
             </a>
           ) : (
-            <span className="font-normal text-muted">Need help? Contact CafeFlow support.</span>
+            <span className="font-normal text-muted">Need help? Contact Ordrika support.</span>
           )}
         </div>
       </section>

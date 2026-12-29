@@ -29,7 +29,7 @@ async function startServer() {
 
   httpServer.listen(env.port, () => {
     console.log(
-      `[server] CafeFlow API + Socket.IO listening on port ${env.port} (${env.nodeEnv})`
+      `[server] Ordrika API + Socket.IO listening on port ${env.port} (${env.nodeEnv})`
     );
   });
 

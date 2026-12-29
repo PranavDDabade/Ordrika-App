@@ -7,7 +7,7 @@ export default function BillingPageShell({ children, narrow = false }) {
     <div className="min-h-dvh w-full bg-background flex flex-col">
       <header className="w-full bg-primary text-surface">
         <div className="mx-auto w-full max-w-[1120px] px-4 sm:px-6 py-4 flex items-center justify-between gap-4">
-          <span className="font-heading font-bold text-[22px] leading-[28px]">CafeFlow</span>
+          <span className="font-heading font-bold text-[22px] leading-[28px]">Ordrika</span>
           <div className="flex items-center gap-4 min-w-0">
             <span className="font-sans text-[13px] leading-[20px] text-secondary truncate">{user?.cafe?.name}</span>
             <button

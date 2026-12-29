@@ -129,7 +129,7 @@ test('4. E2E_FIXTURE_SPEC defines 2 cafes, 6 role types, integer paise items/add
   }
 });
 
-test('5. Multi-role browser session config provides isolated contexts for all 5 CafeFlow roles', async () => {
+test('5. Multi-role browser session config provides isolated contexts for all 5 Ordrika roles', async () => {
   const expectedRoles = ['customer', 'kitchen', 'waiter', 'admin', 'platform'];
   assert.deepEqual(Object.keys(ROLE_BROWSER_SESSIONS), expectedRoles);
 

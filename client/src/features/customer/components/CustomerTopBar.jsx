@@ -28,7 +28,7 @@ export default function CustomerTopBar({ backTo, backLabel, showActions = true }
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  const cafeName = cafe?.name || 'CafeFlow';
+  const cafeName = cafe?.name || 'Ordrika';
   const tableText = table?.number ? t('common.table', { n: table.number }) : null;
   const openCount = openOrderSessions?.length || 0;
   // Who this phone is at the table, and how many phones joined the table's session

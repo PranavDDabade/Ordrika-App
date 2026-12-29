@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 /**
- * Whether this device can reach the CafeFlow server right now. One failed request is not enough to
+ * Whether this device can reach the Ordrika server right now. One failed request is not enough to
  * say it can't: a quick check follows first. While there is no connection the check repeats, so
  * the warning goes away by itself.
  */

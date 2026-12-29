@@ -41,7 +41,7 @@ export function writeQrBaseOrigin(origin) {
 export default function TableQrModal({ table, onClose }) {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const cafeTitle = (user?.cafe?.name || 'CafeFlow').toUpperCase();
+  const cafeTitle = (user?.cafe?.name || 'Ordrika').toUpperCase();
   const brandColor = QR_FOREGROUND_COLORS[0].hex;
 
   const [state, setState] = useState({ status: 'loading', url: '', dataUrl: '', qr: null });

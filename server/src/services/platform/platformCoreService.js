@@ -400,7 +400,7 @@ function formatPlatformUser(userDoc, { restricted = false } = {}) {
     email: userDoc.email,
     role: userDoc.role,
     cafeId: cafe ? cafe.id : userDoc.cafeId ? String(userDoc.cafeId) : null,
-    workspaceName: cafe ? cafe.name : 'CafeFlow',
+    workspaceName: cafe ? cafe.name : 'Ordrika',
     status: userDoc.status,
     createdAt: userDoc.createdAt,
   };
@@ -538,7 +538,7 @@ export async function invitePlatformUser({ actor, body = {} }) {
     user: created,
     rawToken,
     expiresAt: inviteExpiresAt,
-    workspaceName: 'the CafeFlow platform team',
+    workspaceName: 'the Ordrika platform team',
     inviterName: actor?.name,
   });
 
@@ -599,7 +599,7 @@ export async function updatePlatformUserStatus({ actor, userId, body = {} }) {
     action: 'platform.user.status_updated',
     event: `Platform changed user ${updated.email} status: ${prevStatus} -> ${status}`,
     cafeId: updated.cafe?.id || updated.cafeId || null,
-    workspaceName: updated.cafe?.name || 'CafeFlow',
+    workspaceName: updated.cafe?.name || 'Ordrika',
     previousStatus: prevStatus,
     newStatus: status,
   });

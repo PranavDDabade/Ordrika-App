@@ -1,6 +1,6 @@
 # Policies and GST Invoices: What You Still Have to Decide
 
-CafeFlow has the screens and records. The legal texts are **drafts**, and the tax rules are choices that a lawyer and an accountant have to confirm. Nothing here is legal or tax advice.
+Ordrika has the screens and records. The legal texts are **drafts**, and the tax rules are choices that a lawyer and an accountant have to confirm. Nothing here is legal or tax advice.
 
 ## The four policies
 
@@ -20,7 +20,7 @@ CafeFlow has the screens and records. The legal texts are **drafts**, and the ta
 | Who handles data, how long | Privacy 6, 7 | Hosting country, email and message providers, periods |
 | **Refund of subscriptions** | Refunds 4, 5 | Whether, how much, within how many days |
 | Cancellation | Refunds 3 | Matches the app: use continues to the end of the paid period |
-| Prices and GST on plans | Billing 2, 7 | Prices with or without GST, CafeFlow's own invoice to cafes, notice of price changes |
+| Prices and GST on plans | Billing 2, 7 | Prices with or without GST, Ordrika's own invoice to cafes, notice of price changes |
 | Guest notice | shown while ordering | The cafe's own notice to guests |
 
 ### How agreement is recorded

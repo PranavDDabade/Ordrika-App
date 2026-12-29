@@ -121,7 +121,7 @@ test('2. Forgot password: unknown and known emails get the same answer; only a r
 
   const mail = await waitForEmail((m) => m.to === ownerEmail);
   assert.ok(mail, 'reset email sent');
-  assert.equal(mail.subject, 'Reset your CafeFlow password');
+  assert.equal(mail.subject, 'Reset your Ordrika password');
   assert.equal(tokensIn(mail.text, '/reset-password').length, 1);
   assert.match(mail.text, /expires in 30 minutes/);
   await settle();
@@ -367,7 +367,7 @@ test('10. Real Resend request: auth header, sender, idempotency key; a refusal r
   await new Promise((r) => fake.listen(0, r));
   setEmailTransport(null);
   setResendEndpoint(`http://127.0.0.1:${fake.address().port}/emails`);
-  Object.assign(env, { resendConfigured: true, resendApiKey: 're_test_key', emailFrom: 'CafeFlow <no-reply@example.com>', emailReplyTo: 'help@example.com' });
+  Object.assign(env, { resendConfigured: true, resendApiKey: 're_test_key', emailFrom: 'Ordrika <no-reply@example.com>', emailReplyTo: 'help@example.com' });
   try {
     const ok = await sendEmail({ to: 'Guest@Example.com', subject: 'Hi', html: '<p>Hi</p>', text: 'Hi', tags: [{ name: 'category', value: 'test' }], idempotencyKey: 'key-1' });
     assert.deepEqual(ok, { sent: true, id: 'resend-id-1' });
@@ -376,7 +376,7 @@ test('10. Real Resend request: auth header, sender, idempotency key; a refusal r
     assert.equal(r.headers.authorization, 'Bearer re_test_key');
     assert.equal(r.headers['idempotency-key'], 'key-1');
     assert.deepEqual(r.body, {
-      from: 'CafeFlow <no-reply@example.com>',
+      from: 'Ordrika <no-reply@example.com>',
       to: ['guest@example.com'],
       subject: 'Hi',
       html: '<p>Hi</p>',

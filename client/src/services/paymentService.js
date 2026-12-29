@@ -60,7 +60,7 @@ export function loadRazorpayCheckoutScript() {
 }
 
 /**
- * Creates (or reuses) a Razorpay order for an existing CafeFlow order.
+ * Creates (or reuses) a Razorpay order for an existing Ordrika order.
  */
 export async function createRazorpayOrder({ cafeSlug, orderNumber, trackingToken }) {
   const slug = normalizeSlug(cafeSlug);
@@ -146,7 +146,7 @@ export async function openRazorpayCheckout({
       key: keyId,
       amount,
       currency: currency || 'INR',
-      name: cafeName || 'CafeFlow',
+      name: cafeName || 'Ordrika',
       description: description || `Order #${orderNumber}`,
       order_id: razorpayOrderId,
       prefill: {

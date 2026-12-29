@@ -71,7 +71,7 @@ export const ROLE_BROWSER_SESSIONS = Object.freeze({
 });
 
 /**
- * Builds an isolated browser context descriptor for one CafeFlow role session.
+ * Builds an isolated browser context descriptor for one Ordrika role session.
  * Using distinct BrowserContext instances ensures sessionStorage/cookies/sockets never bleed across roles.
  */
 export function buildRoleContextSpec(roleKey, { frontendOrigin = DEFAULT_TEST_FRONTEND_ORIGIN } = {}) {

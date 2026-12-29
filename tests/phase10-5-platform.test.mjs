@@ -301,7 +301,7 @@ test('5. Platform mutation contracts and support_admin 403 non-logout handling (
     await assignCafeSubscription('c1', { planId: 'p1', status: 'Active' });
     await updatePlatformSubscription('s1', { planId: 'p2', extendDays: 14 });
     await updatePlatformSubscriptionStatus('s1', 'Past due');
-    await invitePlatformUser({ name: 'Support Agent', email: 'sup@cafeflow.io', role: 'support_admin' });
+    await invitePlatformUser({ name: 'Support Agent', email: 'sup@ordrika.com', role: 'support_admin' });
     await updatePlatformUserStatus('u1', 'Suspended');
     await getPlatformAuditLogs({
       startDate: '2026-12-01',
@@ -326,7 +326,7 @@ test('5. Platform mutation contracts and support_admin 403 non-logout handling (
     assert.deepEqual(calls[6].body, { planId: 'p2', extendDays: 14 });
     assert.deepEqual(calls[8].body, {
       name: 'Support Agent',
-      email: 'sup@cafeflow.io',
+      email: 'sup@ordrika.com',
       role: 'support_admin',
     });
     assert.ok(calls[10].url.includes('action=platform.cafe.status_updated'));

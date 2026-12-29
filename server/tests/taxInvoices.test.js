@@ -236,7 +236,7 @@ test('signing up needs an agreement to the current policies, and it is recorded 
     cafeName: 'Policy Cafe', cafeSlug: `inv-policy-${stamp}`,
   };
   const register = (acceptedPolicies) => api('/api/auth/register', { method: 'POST', body: { ...body, acceptedPolicies } });
-  for (const value of [undefined, true, 'yes', {}, { terms: 'draft-1' }]) assert.equal((await register(value)).status, 400);
+  for (const value of [undefined, true, 'yes', {}, { terms: 'draft-2' }]) assert.equal((await register(value)).status, 400);
   assert.equal((await register({ ...currentPolicyVersions(), terms: 'older' })).status, 409);
   assert.equal(await prisma.cafe.count({ where: { slug: body.cafeSlug } }), 0);
 
@@ -258,7 +258,7 @@ test('signing up needs an agreement to the current policies, and it is recorded 
   assert.equal((await accept(currentPolicyVersions())).status, 200);
   assert.equal((await accept(currentPolicyVersions())).status, 200);
   const terms = await prisma.policyAcceptance.findMany({ where: { userId: user.id, document: 'terms' }, orderBy: { acceptedAt: 'asc' } });
-  assert.deepEqual(terms.map((r) => [r.version, r.context]), [['older', 'signup'], ['draft-1', 'update']]);
+  assert.deepEqual(terms.map((r) => [r.version, r.context]), [['older', 'signup'], ['draft-2', 'update']]);
 });
 
 test('owners from before the policies are asked, and staff never are', async () => {

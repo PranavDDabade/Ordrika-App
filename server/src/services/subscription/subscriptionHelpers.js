@@ -85,7 +85,7 @@ export async function recordSubscriptionEvent(
       event,
       action,
       userId: user?.id || user?._id || null,
-      userName: user?.name || 'CafeFlow system',
+      userName: user?.name || 'Ordrika system',
       cafeId: String(cafe.id || cafe._id),
       workspaceName: cafe.name || 'Cafe',
       subscriptionId: subscriptionId ? String(subscriptionId) : null,

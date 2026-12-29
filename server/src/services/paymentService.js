@@ -772,7 +772,7 @@ export async function processRazorpayWebhook({
       await lockBillingParties([freshOrder?.billingPartyId], tx);
 
       if (!freshOrder || String(freshOrder.cafeId) !== String(freshPayment.cafeId)) {
-        throw createPaymentError('Associated CafeFlow order not found.', 404);
+        throw createPaymentError('Associated Ordrika order not found.', 404);
       }
 
       const dupEvt = await tx.paymentWebhookEvent.findUnique({

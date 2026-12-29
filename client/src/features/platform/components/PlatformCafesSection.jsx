@@ -144,7 +144,7 @@ export default function PlatformCafesSection({ realtimeTick = 0 }) {
     <>
       <PageHeader
         title="Cafes"
-        subtitle="Support and manage the businesses growing with CafeFlow."
+        subtitle="Support and manage the businesses growing with Ordrika."
         actionLabel="Refresh directory"
         feedbackLabel="Updated"
         disabled={isLoading}

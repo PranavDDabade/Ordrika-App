@@ -60,7 +60,7 @@ function SubscriptionGate({ feature, featureLabel, children }) {
     return (
       <StaffBlockedPanel
         title="This workspace is paused"
-        message="The cafe’s CafeFlow subscription is not active. Ask the cafe owner to renew it. This screen opens again as soon as they do."
+        message="The cafe’s Ordrika subscription is not active. Ask the cafe owner to renew it. This screen opens again as soon as they do."
         onRetry={refresh}
       />
     );
@@ -69,7 +69,7 @@ function SubscriptionGate({ feature, featureLabel, children }) {
     return (
       <StaffBlockedPanel
         title={`${featureLabel} is not in this plan`}
-        message="Ask the cafe owner to choose a CafeFlow plan that includes it."
+        message="Ask the cafe owner to choose an Ordrika plan that includes it."
         onRetry={refresh}
       />
     );

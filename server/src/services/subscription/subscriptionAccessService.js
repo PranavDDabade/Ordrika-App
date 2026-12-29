@@ -200,14 +200,14 @@ export function accessAllows(access, featureKey, level = 'on') {
 
 export function subscriptionBlockedError(access) {
   const messages = {
-    SUSPENDED: 'This cafe’s subscription is suspended. Contact CafeFlow support.',
-    CANCELLED: 'This cafe’s subscription was cancelled. Subscribe to continue using CafeFlow.',
+    SUSPENDED: 'This cafe’s subscription is suspended. Contact Ordrika support.',
+    CANCELLED: 'This cafe’s subscription was cancelled. Subscribe to continue using Ordrika.',
   };
   return createSubscriptionError(
     messages[access.statusCode] ||
       (access.accessLevel === 'finish_only'
         ? 'Your subscription has expired. You can finish and bill the orders you already have. Subscribe to do anything new.'
-        : 'Your subscription has expired. Subscribe to continue using CafeFlow.'),
+        : 'Your subscription has expired. Subscribe to continue using Ordrika.'),
     402,
     'SUBSCRIPTION_REQUIRED',
     { status: access.statusCode, endedAt: access.endsAt }

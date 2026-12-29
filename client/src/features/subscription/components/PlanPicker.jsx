@@ -78,7 +78,7 @@ export default function PlanPicker({ subscription = null, canBuy, renewRequest =
       )}
       {plans?.length === 0 && (
         <p className="bg-surface rounded-lg p-8 text-center font-sans text-[14px] text-muted">
-          No plans are on sale right now. Contact CafeFlow support.
+          No plans are on sale right now. Contact Ordrika support.
         </p>
       )}
       {plans?.length > 0 && (

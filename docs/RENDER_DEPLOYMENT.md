@@ -1,6 +1,6 @@
 # Render: Reference
 
-**To put CafeFlow online, follow [GO_LIVE.md](GO_LIVE.md).** This page explains the choices in [`render.yaml`](../render.yaml).
+**To put Ordrika online, follow [GO_LIVE.md](GO_LIVE.md).** This page explains the choices in [`render.yaml`](../render.yaml).
 
 | Part | Render service | Notes |
 |---|---|---|

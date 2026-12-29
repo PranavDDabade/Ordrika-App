@@ -49,7 +49,7 @@ async function audit({ user, cafe, action, event, ip }) {
         userId: user.id,
         userName: user.name,
         cafeId: user.cafeId || null,
-        workspaceName: cafe?.name || (user.cafeId ? '' : 'CafeFlow Platform'),
+        workspaceName: cafe?.name || (user.cafeId ? '' : 'Ordrika Platform'),
         reason: ip ? `IP ${String(ip).slice(0, 60)}` : '',
         occurredAt: new Date(),
       },

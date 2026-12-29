@@ -93,7 +93,7 @@ function DetailsDialog({ subscriptionId, isSuperAdmin, onAction, onClose }) {
               <ul className="bg-background rounded-md p-3 flex flex-col gap-2 font-sans text-[13px] leading-[18px]">
                 {sub.cancellations.map((c) => (
                   <li key={c.at}>
-                    {formatDate(c.at)} by {c.byRole === 'owner' ? 'the owner' : 'CafeFlow'}
+                    {formatDate(c.at)} by {c.byRole === 'owner' ? 'the owner' : 'Ordrika'}
                     {c.immediate ? ', access ended at once' : `, access until ${formatDate(c.accessUntil)}`}
                     {c.reason && <span className="block text-muted">{c.reason}</span>}
                   </li>

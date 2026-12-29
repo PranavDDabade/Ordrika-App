@@ -6,7 +6,7 @@ import { hashPassword } from '../models/User.js';
 import { passwordProblem } from '../utils/passwordPolicy.js';
 
 /**
- * Makes the first CafeFlow administrator. There is no page for this, on purpose: only someone who
+ * Makes the first Ordrika administrator. There is no page for this, on purpose: only someone who
  * can already reach the database can do it. Steps: docs/GO_LIVE.md.
  *
  *   npm run create-super-admin -- <email> ["Full name"] [options]
@@ -62,7 +62,7 @@ async function saveAdmin({ email, name, passwordHash, options }) {
     }
     const existing = sameEmail[0];
     if (existing && existing.role !== 'super_admin') {
-      throw new Refusal('This email belongs to another CafeFlow account. Its role is not changed here.');
+      throw new Refusal('This email belongs to another Ordrika account. Its role is not changed here.');
     }
     if (existing && !options.has('--reset-password')) {
       throw new Refusal(`${email} is an administrator already. Add --reset-password to set a new password.`);
@@ -98,11 +98,11 @@ async function saveAdmin({ email, name, passwordHash, options }) {
       data: {
         event: existing
           ? 'Set a new administrator password from the command line'
-          : 'Made a CafeFlow administrator from the command line',
+          : 'Made an Ordrika administrator from the command line',
         action: existing ? 'platform.admin.password_reset' : 'platform.admin.created',
         userId: user.id,
         userName: user.name,
-        workspaceName: 'CafeFlow Platform',
+        workspaceName: 'Ordrika Platform',
         occurredAt: new Date(),
       },
     });

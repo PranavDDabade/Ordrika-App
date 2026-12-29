@@ -81,7 +81,7 @@ function classifyQrError(err) {
   if (err instanceof ApiError && (err.isNetworkError || status === 0 || status >= 500)) {
     return {
       qrStatus: 'offline',
-      qrError: err.message || 'Unable to connect to CafeFlow right now.',
+      qrError: err.message || 'Unable to connect to Ordrika right now.',
       shouldClearStorage: false,
     };
   }

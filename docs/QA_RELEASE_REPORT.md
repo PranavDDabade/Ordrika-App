@@ -1,4 +1,4 @@
-# CafeFlow Release Test Report
+# Ordrika Release Test Report
 
 **Date:** 28 December 2026 · **Version:** `a039572` (branch `production`)
 

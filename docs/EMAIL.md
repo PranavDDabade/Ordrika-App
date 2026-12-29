@@ -1,14 +1,14 @@
 # Emails: password reset, staff invitations, welcome, subscription
 
-CafeFlow sends these emails through [Resend](https://resend.com):
+Ordrika sends these emails through [Resend](https://resend.com):
 
 | Email | When | Contains |
 |---|---|---|
 | **Reset your password** | Someone uses "Forgot password?" on the sign-in page | A one-time link to `/reset-password`. It expires in 30 minutes. If the email belongs to several cafes, there is one link per cafe. |
 | **Your password was changed** | Right after a reset | The time of the change, and a link to reset again if it wasn't them |
 | **You're invited to join …** | An owner or manager invites staff, or uses **Resend invite** | The `/accept-invite` link (valid 48 hours) |
-| **Welcome to CafeFlow** | A new cafe signs up | The first three setup steps and the dashboard link |
-| **Subscription notices** | The trial or subscription is ending or has ended, new orders stop, a payment arrived, or the plan was cancelled | The same words the owner sees in CafeFlow, and a link to the subscription page. One email per notice. |
+| **Welcome to Ordrika** | A new cafe signs up | The first three setup steps and the dashboard link |
+| **Subscription notices** | The trial or subscription is ending or has ended, new orders stop, a payment arrived, or the plan was cancelled | The same words the owner sees in Ordrika, and a link to the subscription page. One email per notice. |
 
 Email is optional. Without a Resend key:
 - Development builds print each email, links included, to the server console, so you can try "Forgot password" locally.
@@ -19,7 +19,7 @@ A failed email never blocks signing up, inviting or resetting.
 ## Set up Resend (about 10 minutes)
 
 1. **Create an account** at [resend.com](https://resend.com). The free plan covers 3,000 emails a month and 100 a day.
-2. **Verify your domain:** Resend → **Domains** → **Add domain** (for example `cafeflow.in` or `mail.yourcafe.com`).
+2. **Verify your domain:** Resend → **Domains** → **Add domain** (for example `ordrika.com` or `mail.yourcafe.com`).
    - Add the DNS records it shows (SPF, DKIM and MX for the return path) at your domain registrar.
    - Wait until the domain shows **Verified**. This is usually a few minutes; DNS can take up to a day.
 3. **Create an API key:** Resend → **API Keys** → **Create API key**, with permission **Sending access**, limited to your domain. Copy the key (`re_…`); Resend shows it only once.
@@ -28,13 +28,13 @@ A failed email never blocks signing up, inviting or resetting.
    | Variable | Example | Notes |
    |---|---|---|
    | `RESEND_API_KEY` | `re_123…` | Keep it secret. Never commit it. |
-   | `EMAIL_FROM` | `CafeFlow <no-reply@cafeflow.in>` | The address must be on the domain you verified |
-   | `EMAIL_REPLY_TO` | `support@cafeflow.in` | Optional: where replies go |
+   | `EMAIL_FROM` | `Ordrika <no-reply@ordrika.com>` | The address must be on the domain you verified |
+   | `EMAIL_REPLY_TO` | `support@ordrika.com` | Optional: where replies go |
    | `PUBLIC_APP_URL` | `https://cafeflow-client.onrender.com` | The **frontend** address. Links in emails use it, so it must be the site staff sign in on. If empty, the first `CORS_ORIGIN` is used. |
 
 5. **Save.** Render restarts the server, and the next reset or invite is emailed.
 
-**Testing before your domain is verified:** set `EMAIL_FROM=CafeFlow <onboarding@resend.dev>`. Resend then delivers **only to the email address of your Resend account**, which is enough to try a reset on your own owner account.
+**Testing before your domain is verified:** set `EMAIL_FROM=Ordrika <onboarding@resend.dev>`. Resend then delivers **only to the email address of your Resend account**, which is enough to try a reset on your own owner account.
 
 ## Try it
 

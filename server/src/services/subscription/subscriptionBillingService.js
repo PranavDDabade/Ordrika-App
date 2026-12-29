@@ -189,7 +189,7 @@ async function prepareQuote({ cafeId, planId, billingCycle }) {
   }
   if (sub.status === 'Suspended') {
     throw createSubscriptionError(
-      'This subscription is suspended. Contact CafeFlow support before paying.',
+      'This subscription is suspended. Contact Ordrika support before paying.',
       403
     );
   }
@@ -862,7 +862,7 @@ export async function expireIfDue(sub, now = new Date()) {
     message:
       level === 'grace'
         ? `Your ${endedWhat} has ended. Everything keeps working until ${formatDate(graceEndsAt)}. Subscribe before then to keep taking new orders.`
-        : `Your ${endedWhat} has expired. Subscribe to continue using CafeFlow.`,
+        : `Your ${endedWhat} has expired. Subscribe to continue using Ordrika.`,
     dedupeKey: `sub:${updated.id}:expired:${updated.renewalDate.toISOString()}`,
   });
   await emitSubscriptionChanged({ subscription: updated });
@@ -878,7 +878,7 @@ export async function endGrace(sub, now = new Date()) {
     type: 'grace_ended',
     severity: 'danger',
     message:
-      'New orders have stopped because your CafeFlow plan ended. You can still finish and bill the orders you already have. Subscribe to take new orders again.',
+      'New orders have stopped because your Ordrika plan ended. You can still finish and bill the orders you already have. Subscribe to take new orders again.',
     dedupeKey: `sub:${sub.id}:grace-ended:${new Date(sub.renewalDate).toISOString()}`,
   });
   if (!first) return false;

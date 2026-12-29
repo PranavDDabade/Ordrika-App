@@ -493,7 +493,7 @@ export async function updateSubscription({ subscriptionId, actor, body = {} }) {
     action: 'platform.subscription.updated',
     event: `Updated subscription for cafe "${updated.cafe?.name}"`,
     cafeId: updated.cafe?.id,
-    workspaceName: updated.cafe?.name || 'CafeFlow',
+    workspaceName: updated.cafe?.name || 'Ordrika',
   });
 
   await emitSubscriptionChanged({ subscription: updated });
@@ -555,7 +555,7 @@ export async function updateSubscriptionStatus({ subscriptionId, actor, body = {
         action: 'platform.subscription.status_updated',
         event: `Subscription status: ${prevStatus} -> ${nextStatus}`,
         cafeId: cafe?.id || updatedSub.cafeId,
-        workspaceName: cafe?.name || 'CafeFlow',
+        workspaceName: cafe?.name || 'Ordrika',
         previousStatus: prevStatus,
         newStatus: nextStatus,
       },

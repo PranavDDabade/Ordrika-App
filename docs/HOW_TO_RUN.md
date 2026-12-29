@@ -1,6 +1,6 @@
-# How to Run CafeFlow
+# How to Run Ordrika
 
-Complete setup, startup, testing, and troubleshooting guide for the **CafeFlow** full-stack application (`React + Vite` frontend and `Node.js + Express + PostgreSQL (Prisma) + Socket.IO` backend).
+Complete setup, startup, testing, and troubleshooting guide for the **Ordrika** full-stack application (`React + Vite` frontend and `Node.js + Express + PostgreSQL (Prisma) + Socket.IO` backend).
 
 ---
 
@@ -89,7 +89,7 @@ Creates the demo cafe (`Willow & Oak`), menu items, 18 tables, sample orders, su
 npm --prefix server run seed
 ```
 
-This only works for a development database on this computer. To put CafeFlow online, see [GO_LIVE.md](GO_LIVE.md).
+This only works for a development database on this computer. To put Ordrika online, see [GO_LIVE.md](GO_LIVE.md).
 
 ### Step 2 — Start Backend & Frontend Together (One Command from Root)
 
@@ -199,7 +199,7 @@ Cancelling and refunds work as for any other order. Owners and managers can also
 ### Guest Privacy
 Guests can read how their details are used from **Privacy** on the welcome page and at checkout. Checkout asks for a name and, for order updates or loyalty points, a mobile number. It never asks for an email address.
 
-**Offers:** once a guest types a mobile number they can tick **Send me offers from this cafe**. It starts unticked and is never needed to order. The date and the exact words are saved with the number. The words are in `client/src/i18n/strings.js` and `server/src/services/privacyService.js`; change both together (a test compares them). CafeFlow does not send offers yet, and numbers typed at checkout are not verified.
+**Offers:** once a guest types a mobile number they can tick **Send me offers from this cafe**. It starts unticked and is never needed to order. The date and the exact words are saved with the number. The words are in `client/src/i18n/strings.js` and `server/src/services/privacyService.js`; change both together (a test compares them). Ordrika does not send offers yet, and numbers typed at checkout are not verified.
 
 **Deleting details (owner only):** open **Settings → Privacy**, find the guest by mobile number, check what is saved and press **Delete guest details**. For an order without a mobile number, open it in **Live orders**. Orders still being prepared must be finished or cancelled first.
 
@@ -217,7 +217,7 @@ Guests can read how their details are used from **Privacy** on the welcome page 
 This needs the database update `20261230000000_add_offer_consents`.
 
 ### When the Connection Drops
-A red bar, **No connection. What you see may be out of date**, appears on every screen and goes away by itself when the connection is back. CafeFlow needs the internet to take orders; it does not work offline.
+A red bar, **No connection. What you see may be out of date**, appears on every screen and goes away by itself when the connection is back. Ordrika needs the internet to take orders; it does not work offline.
 
 | Screen | What happens | What to do |
 |---|---|---|
@@ -226,7 +226,7 @@ A red bar, **No connection. What you see may be out of date**, appears on every 
 | Payment on a table bill | It is never sent again by itself. If the bill changed, nothing is recorded and the new amount is shown | Check the bill before collecting again |
 | Kitchen, **Auto-print tickets** on | Orders that came in during the break print when it is back. After a reload, unprinted orders are listed first | Press **Print** or **Already done** |
 
-- CafeFlow remembers what was *sent* to the printer, on that device only. It can't tell whether the paper came out, so check the board after a paper jam.
+- Ordrika remembers what was *sent* to the printer, on that device only. It can't tell whether the paper came out, so check the board after a paper jam.
 - Don't reload a page while the bar is showing: the page can't open without a connection.
 
 **Backup for the cafe**

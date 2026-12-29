@@ -7,7 +7,7 @@ import { createAdminError, recordAdminAudit, toObjectId } from './admin/adminHel
 /**
  * GST tax invoices and credit notes for a cafe's orders.
  *
- * Off until the owner turns it on after checking with their accountant. Until then nothing CafeFlow
+ * Off until the owner turns it on after checking with their accountant. Until then nothing Ordrika
  * prints is called a tax invoice. Each order gets one invoice, numbered per cafe and Indian financial
  * year. An issued row is never changed: refunds and cancellations add a credit note.
  */

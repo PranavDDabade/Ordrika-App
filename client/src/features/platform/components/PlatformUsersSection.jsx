@@ -830,7 +830,7 @@ export default function PlatformUsersSection({ realtimeTick = 0 }) {
                 <input
                   type="email"
                   required
-                  placeholder="jordan@cafeflow.io"
+                  placeholder="jordan@ordrika.com"
                   value={inviteEmail}
                   onChange={(e) => setInviteEmail(e.target.value)}
                   className="bg-background rounded-md px-3 py-2.5 font-sans text-[14px] text-text focus:outline-none focus:ring-2 focus:ring-primary"

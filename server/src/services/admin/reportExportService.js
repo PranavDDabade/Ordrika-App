@@ -168,10 +168,10 @@ function autoFitColumns(sheet, minWidth = 12, maxWidth = 42) {
 }
 
 function safeFileSlug(raw) {
-  return String(raw || 'cafeflow')
+  return String(raw || 'ordrika')
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '') || 'cafeflow';
+    .replace(/^-+|-+$/g, '') || 'ordrika';
 }
 
 export function buildReportFilename({ cafeSlug, startYmd, endYmd, extension }) {
@@ -186,7 +186,7 @@ export function formatOverviewCsv(overview) {
 
   const lines = [
     csvRow(['metric', 'value']),
-    csvRow(['cafeName', overview.cafeName || 'CafeFlow']),
+    csvRow(['cafeName', overview.cafeName || 'Ordrika']),
     csvRow(['timezone', overview.timezone]),
     csvRow(['period', `${startLocal} to ${endLocal}`]),
     csvRow(['startDate', overview.startDate]),
@@ -244,7 +244,7 @@ export async function buildOverviewExcelBuffer({
   const endYmd = formatLocalDate(overview.endDate, timeZone);
 
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'CafeFlow';
+  workbook.creator = 'Ordrika';
   workbook.created = new Date();
   workbook.modified = new Date();
 
@@ -326,12 +326,12 @@ export async function buildOverviewExcelBuffer({
 
   summarySheet.mergeCells('A1:D1');
   const titleCell = summarySheet.getCell('A1');
-  titleCell.value = `${cafe?.name || 'CafeFlow'} — Sales & Operations Report`;
+  titleCell.value = `${cafe?.name || 'Ordrika'} — Sales & Operations Report`;
   titleCell.font = TITLE_FONT;
   summarySheet.getRow(1).height = 28;
 
   const metaRows = [
-    ['Cafe', cafe?.name || 'CafeFlow'],
+    ['Cafe', cafe?.name || 'Ordrika'],
     ['Report Period', `${startYmd} to ${endYmd}`],
     ['Timezone', timeZone],
     ['Generated At', formatLocalDateTime(new Date(), timeZone)],

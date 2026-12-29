@@ -422,7 +422,7 @@ function BillContent() {
             className="w-full bg-surface rounded-lg p-5 flex flex-col gap-3 shadow-card"
           >
             {(() => {
-              const cafeName = bill?.cafeName || cafe?.name || 'CafeFlow';
+              const cafeName = bill?.cafeName || cafe?.name || 'Ordrika';
               const cafeAddress = bill?.cafeAddress || cafe?.address || cafe?.location || '';
               const cafePhone = bill?.cafePhone || cafe?.phone || '';
               const cafeGstin = bill?.cafeGstin || cafe?.gstin || '';

@@ -19,7 +19,7 @@ export default function WaiterHeader({
     <section className="w-full bg-primary px-6 py-6 flex flex-col items-start gap-2 shrink-0">
       <div className="w-full flex items-center justify-between gap-2">
         <p className="font-sans font-normal text-[12px] leading-[18px] text-secondary whitespace-pre truncate">
-          {`CafeFlow  /  ${teamLabel}`}
+          {`Ordrika  /  ${teamLabel}`}
         </p>
 
         <div className="flex items-center gap-2 shrink-0">

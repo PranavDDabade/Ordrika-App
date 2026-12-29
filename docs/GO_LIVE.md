@@ -1,6 +1,6 @@
 # Going Live
 
-How to put CafeFlow online for a real cafe, keep it safe, and undo a mistake. The live setup is described in [`render.yaml`](../render.yaml): a server, the guest and staff app, and a **PostgreSQL** database, all in Singapore.
+How to put Ordrika online for a real cafe, keep it safe, and undo a mistake. The live setup is described in [`render.yaml`](../render.yaml): a server, the guest and staff app, and a **PostgreSQL** database, all in Singapore.
 
 The old site (`cafeflow-server` and `cafeflow-client`, with MongoDB) is separate. It keeps running until you delete it, and nothing here changes it. **Don't merge into `main` while the old site is running:** it publishes `main` automatically, and the new version can't start without PostgreSQL.
 

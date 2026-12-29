@@ -1,5 +1,5 @@
 export const KITCHEN_STATION = {
-  brand: 'CafeFlow',
+  brand: 'Ordrika',
   stationLabel: 'KITCHEN  /  WILLOW & OAK',
   headline: 'A great service starts here.',
   avgPrepMinutes: 11,

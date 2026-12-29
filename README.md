@@ -1,4 +1,4 @@
-# CafeFlow
+# Ordrika
 
 Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, and platform admin application built with React, Vite, Tailwind CSS, Node.js, Express, PostgreSQL (Prisma), and Socket.IO.
 
@@ -64,7 +64,7 @@ Multi-role cafe QR ordering, kitchen display, waiter floor, cafe owner admin, an
 
 | Role | Route | Page |
 |---|---|---|
-| Public | `/` | CafeFlow Home Page |
+| Public | `/` | Ordrika Home Page |
 | Auth | `/login`, `/signup`, `/accept-invite` | Staff Sign In, Cafe Registration & Invite Acceptance |
 | Customer | `/customer/welcome`, `/customer/menu`, `/customer/menu/:itemId` | QR Welcome, Menu & Dish Details |
 | Customer | `/customer/cart`, `/customer/checkout`, `/customer/order-confirmation`, `/customer/order-tracking` | Cart, Checkout & Live Tracking |

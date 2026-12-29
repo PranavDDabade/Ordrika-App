@@ -93,7 +93,7 @@ export default function HomePage() {
             </div>
             <div className="flex flex-col leading-none">
               <span className="font-heading font-bold text-[18px] tracking-tight text-primary">
-                CafeFlow
+                Ordrika
               </span>
               <span className="font-sans text-[11px] text-muted hidden sm:inline">
                 Table QR &amp; Cafe Operations
@@ -185,7 +185,7 @@ export default function HomePage() {
             </h1>
 
             <p className="font-sans text-[15px] sm:text-[16px] leading-[24px] text-muted max-w-xl">
-              CafeFlow connects table-side QR menus, real-time kitchen boards, waiter floor
+              Ordrika connects table-side QR menus, real-time kitchen boards, waiter floor
               service, and cafe owner analytics without apps or friction.
             </p>
 
@@ -243,7 +243,7 @@ export default function HomePage() {
               <div className="relative overflow-hidden rounded-md">
                 <img
                   src={welcomeCafeImg}
-                  alt="Warm sunlit cafe interior powered by CafeFlow"
+                  alt="Warm sunlit cafe interior powered by Ordrika"
                   className="w-full aspect-[16/10] object-cover block"
                 />
                 <div className="absolute top-3 left-3 px-3 py-1 rounded-sm bg-surface/95 backdrop-blur-sm border border-border font-sans font-semibold text-[12px] text-primary">
@@ -286,7 +286,7 @@ export default function HomePage() {
           <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 sm:py-16 flex flex-col gap-8">
             <div className="flex flex-col gap-2 max-w-2xl">
               <p className="font-sans font-semibold text-[12px] uppercase tracking-wider text-primary">
-                How CafeFlow works
+                How Ordrika works
               </p>
               <h2 className="font-heading font-bold text-[26px] sm:text-[30px] leading-[1.2] text-text">
                 Built for the full dine-in lifecycle
@@ -395,7 +395,7 @@ export default function HomePage() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <h2 className="font-heading font-bold text-[22px] leading-[28px]">
-                  Dining at a CafeFlow partner table?
+                  Dining at an Ordrika partner table?
                 </h2>
                 <p className="font-sans text-[14px] leading-[22px] text-surface/80">
                   Scan the QR code placed on your table to load your cafe’s menu, place an order,
@@ -431,7 +431,7 @@ export default function HomePage() {
       <footer className="border-t border-border bg-surface">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 font-sans text-[13px] text-muted">
           <div className="flex items-center gap-2">
-            <span className="font-heading font-bold text-primary">CafeFlow</span>
+            <span className="font-heading font-bold text-primary">Ordrika</span>
             <span>·</span>
             <span>QR ordering, kitchen sync &amp; cafe management</span>
           </div>

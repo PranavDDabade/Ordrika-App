@@ -395,7 +395,7 @@ export async function getAdminReportsOverview({ cafeId, query = {} }) {
   );
 
   const payload = {
-    cafeName: cafe?.name || 'CafeFlow',
+    cafeName: cafe?.name || 'Ordrika',
     timezone: timeZone,
     startDate: start.toISOString(),
     endDate: end.toISOString(),

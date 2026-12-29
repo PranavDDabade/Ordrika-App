@@ -5,10 +5,10 @@
  * to read and accept it again. Old acceptances stay on record.
  */
 export const POLICIES = Object.freeze([
-  { id: 'terms', path: '/legal/terms', title: 'Terms and Conditions', version: 'draft-1' },
-  { id: 'privacy', path: '/legal/privacy', title: 'Privacy Policy', version: 'draft-1' },
-  { id: 'refunds', path: '/legal/refunds', title: 'Refund and Cancellation Policy', version: 'draft-1' },
-  { id: 'billing', path: '/legal/billing', title: 'Subscription and Billing Policy', version: 'draft-1' },
+  { id: 'terms', path: '/legal/terms', title: 'Terms and Conditions', version: 'draft-2' },
+  { id: 'privacy', path: '/legal/privacy', title: 'Privacy Policy', version: 'draft-2' },
+  { id: 'refunds', path: '/legal/refunds', title: 'Refund and Cancellation Policy', version: 'draft-2' },
+  { id: 'billing', path: '/legal/billing', title: 'Subscription and Billing Policy', version: 'draft-2' },
 ]);
 
 /** What the browser sends when the owner ticks the box: the versions they were shown. */

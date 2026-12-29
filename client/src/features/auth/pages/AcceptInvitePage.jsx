@@ -85,7 +85,7 @@ export default function AcceptInvitePage() {
       >
         <div className="flex items-center justify-between">
           <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">
-            CafeFlow
+            Ordrika
           </span>
           <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans text-[12px] leading-[18px]">
             Staff onboarding
@@ -155,7 +155,7 @@ export default function AcceptInvitePage() {
                 Accept your invitation
               </h1>
               <p className="font-sans text-[14px] leading-[22px] text-muted">
-                Create a password to activate your CafeFlow staff account.
+                Create a password to activate your Ordrika staff account.
               </p>
             </div>
 

@@ -44,7 +44,7 @@ export default function PolicyUpdateNotice() {
       className="w-full rounded-md bg-surface border border-border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
     >
       <div className="flex flex-col gap-1.5">
-        <h2 className="font-sans font-semibold text-[14px] leading-[20px] text-text">Please read CafeFlow’s policies</h2>
+        <h2 className="font-sans font-semibold text-[14px] leading-[20px] text-text">Please read Ordrika’s policies</h2>
         <PolicyConsent policies={pending} checked={checked} disabled={isSaving} onChange={setChecked} />
         {error && (
           <p role="alert" className="font-sans text-[13px] leading-[20px] text-danger">

@@ -1,5 +1,5 @@
 export const WAITER_INFO = {
-  brand: 'CafeFlow',
+  brand: 'Ordrika',
   teamLabel: 'FLOOR TEAM',
   staffName: 'Maya',
   floor: 'Main floor',

@@ -130,7 +130,7 @@ export async function verifyAuthenticatedAccessToken(token) {
       throw createAuthError('Assigned cafe workspace was not found.', 403);
     }
     if (cafe.status === 'Suspended') {
-      throw createAuthError('This cafe workspace is suspended. Contact CafeFlow support.', 403);
+      throw createAuthError('This cafe workspace is suspended. Contact Ordrika support.', 403);
     }
   }
 

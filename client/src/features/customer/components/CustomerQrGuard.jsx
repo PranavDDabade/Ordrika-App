@@ -122,7 +122,7 @@ export default function CustomerQrGuard({ children }) {
         </motion.div>
         <div className="flex flex-col gap-2 max-w-[320px]">
           <p className="font-sans font-semibold text-[12px] uppercase tracking-[0.14em] text-mocha-deep">
-            CafeFlow
+            Ordrika
           </p>
           <h1 className="font-display font-semibold text-[28px] leading-[34px] text-text">{title}</h1>
           <p className="font-sans text-[14px] leading-[22px] text-muted">{message}</p>

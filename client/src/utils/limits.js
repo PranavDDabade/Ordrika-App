@@ -1,5 +1,5 @@
 /**
- * The largest amounts and quantities CafeFlow accepts. The browser has the same file, so a form can
+ * The largest amounts and quantities Ordrika accepts. The browser has the same file, so a form can
  * say it before sending; a test in the root folder keeps the two equal. Amounts are in paise.
  */
 export const LIMITS = Object.freeze({

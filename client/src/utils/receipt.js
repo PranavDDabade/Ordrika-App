@@ -313,7 +313,7 @@ function renderFormattedBillHtml({
 <body>
   <div class="receipt">
     <div class="header">
-      <h1 class="cafe-name">${escapeHtml(cafeName || 'CafeFlow')}</h1>
+      <h1 class="cafe-name">${escapeHtml(cafeName || 'Ordrika')}</h1>
       ${cafeAddress ? `<p class="cafe-meta">${escapeHtml(cafeAddress)}</p>` : ''}
       ${cafePhone ? `<p class="cafe-meta">Ph: ${escapeHtml(cafePhone)}</p>` : ''}
       ${cafeGstin ? `<p class="gstin-line">GSTIN: ${escapeHtml(cafeGstin)}</p>` : ''}
@@ -398,7 +398,7 @@ function renderFormattedBillHtml({
 }
 
 export function buildReceiptHtml(order, cafe = null) {
-  const cafeName = order?.cafeName || cafe?.name || 'CafeFlow';
+  const cafeName = order?.cafeName || cafe?.name || 'Ordrika';
   const cafeAddress = order?.cafeAddress || cafe?.address || cafe?.location || '';
   const cafePhone = order?.cafePhone || cafe?.phone || '';
   const cafeGstin = order?.cafeGstin || cafe?.gstin || '';
@@ -457,7 +457,7 @@ export function combineBillItems(orders = []) {
 }
 
 export function buildTableBillHtml(bill, cafe = null) {
-  const cafeName = bill?.cafeName || cafe?.name || 'CafeFlow';
+  const cafeName = bill?.cafeName || cafe?.name || 'Ordrika';
   const cafeAddress = bill?.cafeAddress || cafe?.address || cafe?.location || '';
   const cafePhone = bill?.cafePhone || cafe?.phone || '';
   const cafeGstin = bill?.cafeGstin || cafe?.gstin || '';

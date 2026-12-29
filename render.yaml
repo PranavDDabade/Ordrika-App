@@ -1,4 +1,4 @@
-# The CafeFlow setup on Render, on free plans for testing.
+# The Ordrika setup on Render, on free plans for testing.
 # Before real guests order, switch to paid plans: docs/GO_LIVE.md, "Switch to paid plans".
 # Everything is in Singapore, the closest region to India. A region can't be changed later.
 databases:

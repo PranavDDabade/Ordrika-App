@@ -1,6 +1,6 @@
-# CafeFlow Phase 11 — Multi-Role Browser Testing Guide
+# Ordrika Phase 11 — Multi-Role Browser Testing Guide
 
-This guide documents how to run isolated, multi-session browser E2E verification across all five CafeFlow roles (**Customer**, **Kitchen**, **Waiter**, **Cafe Owner Admin**, **Platform Admin**) without touching normal dev/shared data.
+This guide documents how to run isolated, multi-session browser E2E verification across all five Ordrika roles (**Customer**, **Kitchen**, **Waiter**, **Cafe Owner Admin**, **Platform Admin**) without touching normal dev/shared data.
 
 ---
 

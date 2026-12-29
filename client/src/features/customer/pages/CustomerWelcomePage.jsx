@@ -74,7 +74,7 @@ function WelcomeContent() {
                 {t('welcome.welcomeTo')}
               </p>
               <h1 className="font-display font-semibold text-[40px] leading-[44px] text-surface">
-                {cafe?.name || 'CafeFlow'}
+                {cafe?.name || 'Ordrika'}
               </h1>
             </div>
           </motion.div>

@@ -122,7 +122,7 @@ export default function ResetPasswordPage() {
         className="w-full max-w-[440px] bg-surface rounded-lg border border-border p-6 sm:p-8 flex flex-col gap-6"
       >
         <div className="flex items-center justify-between">
-          <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">CafeFlow</span>
+          <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">Ordrika</span>
           <span className="px-3 py-1 rounded-sm bg-secondary text-primary font-sans text-[12px] leading-[18px]">
             Staff portal
           </span>

@@ -42,7 +42,7 @@ export default function SessionCheckScreen() {
       <div className="w-full max-w-[380px] bg-surface rounded-lg border border-border p-8 flex flex-col items-center text-center gap-3">
         <div className="w-10 h-10 rounded-full border-2 border-secondary border-t-primary animate-spin" />
         <p className="font-heading font-semibold text-[16px] leading-[24px] text-text">
-          CafeFlow
+          Ordrika
         </p>
         <p className="font-sans text-[13px] leading-[20px] text-muted">
           Verifying your staff session…

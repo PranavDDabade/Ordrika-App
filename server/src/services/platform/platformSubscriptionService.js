@@ -447,7 +447,7 @@ async function adminChange({ subscriptionId, actor, body = {}, action, change })
   await notifyCafe({
     sub,
     type: 'subscription_changed',
-    message: `CafeFlow support updated your subscription: ${event}.`,
+    message: `Ordrika support updated your subscription: ${event}.`,
     dedupeKey: `audit:${auditId}`,
   });
   await emitSubscriptionChanged({ subscription: sub });

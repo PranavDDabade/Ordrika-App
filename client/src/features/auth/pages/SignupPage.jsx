@@ -143,7 +143,7 @@ export default function SignupPage() {
       <aside className="hidden lg:flex lg:w-[420px] xl:w-[460px] shrink-0 bg-primary text-surface p-10 flex-col justify-between">
         <div className="flex flex-col gap-6">
           <span className="font-heading font-bold text-[30px] leading-[36px] tracking-tight text-surface">
-            CafeFlow
+            Ordrika
           </span>
 
           <div className="mt-8 flex flex-col gap-3">
@@ -181,7 +181,7 @@ export default function SignupPage() {
         >
           <div className="flex items-center justify-between lg:hidden">
             <span className="font-heading font-bold text-[24px] leading-[30px] text-primary">
-              CafeFlow
+              Ordrika
             </span>
             <span className="px-2.5 py-1 rounded-sm bg-secondary text-primary font-sans text-[11px] leading-[16px]">
               Cafe Admin Signup

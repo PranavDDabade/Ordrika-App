@@ -1,7 +1,7 @@
 /** @type {import('tailwindcss').Config} */
 
 /*
- * CafeFlow "Roastery" palette.
+ * Ordrika "Roastery" palette.
  *
  * Not generated: every value is anchored to a real-world reference.
  *  - Brand hue: Pantone 17-1230 "Mocha Mousse" (#A47864, Pantone Color of the Year 2025).

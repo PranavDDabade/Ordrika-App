@@ -448,7 +448,7 @@ test('8, 9, 10, 11, 12, 13 & 16. Verify checkout signature, reject bad sig/order
   assert.equal(trackRes.data.data.order.webhookEvents, undefined);
 });
 
-test('14 & 15. Authorized-only and failed payments do not mark CafeFlow order Paid (nor cancel order)', async () => {
+test('14 & 15. Authorized-only and failed payments do not mark Ordrika order Paid (nor cancel order)', async () => {
   const { orderNumber, trackingToken } = await createIsolatedTableAndOrder({
     cafe: cafeA,
     item: cafeAItem,

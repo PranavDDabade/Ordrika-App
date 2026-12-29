@@ -27,7 +27,7 @@ async function startTestServer() {
 
   httpServer.listen(env.port, () => {
     console.log(
-      `[test-server] CafeFlow isolated test API + Socket.IO listening on port ${env.port} (db: ${env.isolatedDbName})`
+      `[test-server] Ordrika isolated test API + Socket.IO listening on port ${env.port} (db: ${env.isolatedDbName})`
     );
   });
 

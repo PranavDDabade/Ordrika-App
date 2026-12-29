@@ -11,7 +11,7 @@ const STAFF_PATHS = ['/admin', '/subscription', '/kitchen', '/waiter'];
 
 const STORAGE_KEY = 'cafeflow.customer.branding';
 
-/** Broadcasts a saved branding update to this tab and any other open CafeFlow tabs in the browser. */
+/** Broadcasts a saved branding update to this tab and any other open Ordrika tabs in the browser. */
 export function publishBrandingUpdate(branding, { cafeId = '', cafeSlug = '' } = {}) {
   if (!branding) return;
   window.dispatchEvent(new CustomEvent(BRANDING_EVENT, { detail: branding }));
@@ -59,7 +59,7 @@ export function readCachedBranding() {
 
 /**
  * Paints the document in the cafe's palette while `enabled`, and restores the default
- * CafeFlow palette when it stops being enabled (so pages that use no theme get the default).
+ * Ordrika palette when it stops being enabled (so pages that use no theme get the default).
  */
 export function useCafeTheme(branding, enabled) {
   const effective = enabled ? branding || readCachedBranding() : null;

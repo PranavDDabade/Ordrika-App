@@ -580,9 +580,9 @@ export const STRINGS = {
   'privacy.title': ['Your details and privacy', 'आपकी जानकारी और गोपनीयता', 'तुमची माहिती आणि गोपनीयता'],
   'privacy.thisCafe': ['this cafe', 'यह कैफ़े', 'हा कॅफे'],
   'privacy.intro': [
-    '{cafe} takes orders with CafeFlow. This is what happens to the details you give.',
-    '{cafe} ऑर्डर लेने के लिए CafeFlow का उपयोग करता है। आपकी दी हुई जानकारी का क्या होता है, यह यहाँ बताया गया है।',
-    '{cafe} ऑर्डर घेण्यासाठी CafeFlow वापरतो. तुम्ही दिलेल्या माहितीचे काय होते ते येथे सांगितले आहे.',
+    '{cafe} takes orders with Ordrika. This is what happens to the details you give.',
+    '{cafe} ऑर्डर लेने के लिए Ordrika का उपयोग करता है। आपकी दी हुई जानकारी का क्या होता है, यह यहाँ बताया गया है।',
+    '{cafe} ऑर्डर घेण्यासाठी Ordrika वापरतो. तुम्ही दिलेल्या माहितीचे काय होते ते येथे सांगितले आहे.',
   ],
   'privacy.collectTitle': ['What is saved', 'क्या सेव होता है', 'काय जतन केले जाते'],
   'privacy.collectBody': [
@@ -604,9 +604,9 @@ export const STRINGS = {
   ],
   'privacy.whoTitle': ['Who can see it', 'कौन देख सकता है', 'कोण पाहू शकते'],
   'privacy.whoBody': [
-    'The cafe’s staff see your order, name and notes, but only the last 4 digits of your number. People at your table can see your nickname and dishes. CafeFlow stores the details for the cafe. If you choose messages or online payment, the company that sends the message or takes the payment gets what it needs.',
-    'कैफ़े का स्टाफ़ आपका ऑर्डर, नाम और नोट देखता है, पर आपके नंबर के केवल आख़िरी 4 अंक। आपकी टेबल के लोग आपका उपनाम और डिश देख सकते हैं। CafeFlow यह जानकारी कैफ़े के लिए सेव रखता है। अगर आप संदेश या ऑनलाइन भुगतान चुनते हैं, तो संदेश भेजने वाली या भुगतान लेने वाली कंपनी को ज़रूरी जानकारी मिलती है।',
-    'कॅफेचे कर्मचारी तुमची ऑर्डर, नाव आणि नोट पाहतात, पण तुमच्या नंबरचे फक्त शेवटचे 4 अंक. तुमच्या टेबलवरील लोक तुमचे टोपणनाव आणि डिश पाहू शकतात. CafeFlow ही माहिती कॅफेसाठी जतन करते. तुम्ही संदेश किंवा ऑनलाइन पेमेंट निवडल्यास, संदेश पाठवणाऱ्या किंवा पेमेंट घेणाऱ्या कंपनीला आवश्यक माहिती मिळते.',
+    'The cafe’s staff see your order, name and notes, but only the last 4 digits of your number. People at your table can see your nickname and dishes. Ordrika stores the details for the cafe. If you choose messages or online payment, the company that sends the message or takes the payment gets what it needs.',
+    'कैफ़े का स्टाफ़ आपका ऑर्डर, नाम और नोट देखता है, पर आपके नंबर के केवल आख़िरी 4 अंक। आपकी टेबल के लोग आपका उपनाम और डिश देख सकते हैं। Ordrika यह जानकारी कैफ़े के लिए सेव रखता है। अगर आप संदेश या ऑनलाइन भुगतान चुनते हैं, तो संदेश भेजने वाली या भुगतान लेने वाली कंपनी को ज़रूरी जानकारी मिलती है।',
+    'कॅफेचे कर्मचारी तुमची ऑर्डर, नाव आणि नोट पाहतात, पण तुमच्या नंबरचे फक्त शेवटचे 4 अंक. तुमच्या टेबलवरील लोक तुमचे टोपणनाव आणि डिश पाहू शकतात. Ordrika ही माहिती कॅफेसाठी जतन करते. तुम्ही संदेश किंवा ऑनलाइन पेमेंट निवडल्यास, संदेश पाठवणाऱ्या किंवा पेमेंट घेणाऱ्या कंपनीला आवश्यक माहिती मिळते.',
   ],
   'privacy.keepTitle': ['How long', 'कब तक', 'किती काळ'],
   'privacy.keepBody': [

@@ -156,7 +156,7 @@ export async function login(req, res, next) {
           },
           memberships: matchedUsers.map((m) => ({
             cafeId: m.cafeId ? String(m.cafeId) : null,
-            cafeName: m.cafe?.name || 'CafeFlow Platform',
+            cafeName: m.cafe?.name || 'Ordrika Platform',
             cafeSlug: m.cafe?.slug || null,
             role: m.role,
           })),
@@ -182,7 +182,7 @@ export async function login(req, res, next) {
 
     if (user.cafe && user.cafe.status === 'Suspended') {
       return next(
-        createHttpError('This cafe workspace is suspended. Contact CafeFlow support.', 403)
+        createHttpError('This cafe workspace is suspended. Contact Ordrika support.', 403)
       );
     }
 

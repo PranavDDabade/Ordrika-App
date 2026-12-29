@@ -11,7 +11,7 @@ export default function PolicyPage() {
   useEffect(() => {
     if (!policy) return undefined;
     const previous = document.title;
-    document.title = `${policy.title} · CafeFlow`;
+    document.title = `${policy.title} · Ordrika`;
     window.scrollTo(0, 0);
     return () => {
       document.title = previous;
@@ -26,7 +26,7 @@ export default function PolicyPage() {
       <header className="w-full bg-primary text-surface">
         <div className="mx-auto w-full max-w-[760px] px-4 sm:px-6 py-4">
           <Link to="/" className="font-heading font-bold text-[22px] leading-[28px]">
-            CafeFlow
+            Ordrika
           </Link>
         </div>
       </header>

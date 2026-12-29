@@ -2,7 +2,7 @@
   "name": "cafeflow-server",
   "version": "0.1.0",
   "private": true,
-  "description": "CafeFlow Node.js + Express + PostgreSQL backend",
+  "description": "Ordrika Node.js + Express + PostgreSQL backend",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

@@ -1,6 +1,6 @@
 export const PLATFORM_INFO = {
-  brand: 'CafeFlow',
-  platformName: 'CafeFlow platform',
+  brand: 'Ordrika',
+  platformName: 'Ordrika platform',
   roleLabel: 'Super administrator',
   adminInitials: 'AC',
   adminName: 'Avery Collins',
@@ -264,19 +264,19 @@ export const INITIAL_PLATFORM_USERS = [
   {
     id: 'pu-avery',
     name: 'Avery Collins',
-    email: 'avery@cafeflow.io',
+    email: 'avery@ordrika.com',
     role: 'Super admin',
     group: 'admins',
-    workspace: 'CafeFlow',
+    workspace: 'Ordrika',
     status: 'Active',
   },
   {
     id: 'pu-jordan',
     name: 'Jordan Lee',
-    email: 'jordan@cafeflow.io',
+    email: 'jordan@ordrika.com',
     role: 'Support admin',
     group: 'admins',
-    workspace: 'CafeFlow',
+    workspace: 'Ordrika',
     status: 'Active',
   },
 ];
@@ -293,7 +293,7 @@ export const INITIAL_SECURITY_ACTIVITY = [
     id: 'sec-2',
     event: 'Two-factor authentication enabled',
     user: 'Avery Collins',
-    workspace: 'CafeFlow',
+    workspace: 'Ordrika',
     time: '11:48 am',
   },
 ];
@@ -354,7 +354,7 @@ export const MONTHLY_REVENUE_BREAKDOWN = [
 
 export function exportPlatformFinancialsCsv() {
   const rows = [
-    ['CafeFlow Platform Financials', PLATFORM_INFO.referencePeriod],
+    ['Ordrika Platform Financials', PLATFORM_INFO.referencePeriod],
     [],
     ['Financial KPIs'],
     ['Metric', 'Value', 'Trend'],
@@ -383,7 +383,7 @@ export function exportPlatformFinancialsCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', 'cafeflow-platform-financials-dec-2026.csv');
+  link.setAttribute('download', 'ordrika-platform-financials-dec-2026.csv');
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -392,7 +392,7 @@ export function exportPlatformFinancialsCsv() {
 
 export function exportPlatformOverviewCsv() {
   const rows = [
-    ['CafeFlow Platform Overview', PLATFORM_INFO.referencePeriod],
+    ['Ordrika Platform Overview', PLATFORM_INFO.referencePeriod],
     [],
     ['Platform KPIs'],
     ['Metric', 'Value', 'Trend'],
@@ -425,7 +425,7 @@ export function exportPlatformOverviewCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', 'cafeflow-platform-overview-dec-2026.csv');
+  link.setAttribute('download', 'ordrika-platform-overview-dec-2026.csv');
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

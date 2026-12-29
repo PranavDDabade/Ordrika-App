@@ -42,7 +42,7 @@ function formatDateLabel(iso) {
 
 export default function AdminQrCodesSection({ realtimeTick = 0 }) {
   const { user } = useAuth();
-  const cafeTitle = (user?.cafe?.name || 'CafeFlow').toUpperCase();
+  const cafeTitle = (user?.cafe?.name || 'Ordrika').toUpperCase();
 
   const [qrRows, setQrRows] = useState([]);
   const [searchParams] = useSearchParams();

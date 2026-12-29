@@ -3,7 +3,7 @@ import icedOatLatteImg from '../../../assets/images/dishes/iced-oat-latte.webp';
 import harvestBowlImg from '../../../assets/images/dishes/harvest-bowl.webp';
 
 export const ADMIN_CAFE = {
-  brand: 'CafeFlow',
+  brand: 'Ordrika',
   name: 'Willow & Oak',
   location: 'Brooklyn, New York',
   plan: 'Pro plan · Manage plan',
@@ -173,7 +173,7 @@ export const INITIAL_QR_TABLES = [
     tableNumber: '08',
     label: 'Table 08 · Main floor',
     tableName: 'Table 08',
-    destination: 'willow.cafeflow.app / table / 08',
+    destination: 'willow.ordrika.com / table / 08',
     status: 'Active',
     scansToday: 24,
     lastGenerated: 'Dec 10, 2026',
@@ -183,7 +183,7 @@ export const INITIAL_QR_TABLES = [
     tableNumber: '09',
     label: 'Table 09 · Main floor',
     tableName: 'Table 09',
-    destination: 'willow.cafeflow.app / table / 09',
+    destination: 'willow.ordrika.com / table / 09',
     status: 'Active',
     scansToday: 18,
     lastGenerated: 'Dec 10, 2026',
@@ -341,7 +341,7 @@ export const REPORT_PRESETS = {
 
 export function exportReportsCsv(preset = REPORT_PRESETS['this-month']) {
   const rows = [
-    ['CafeFlow Reports', ADMIN_CAFE.name, preset.badge, preset.rangeLabel],
+    ['Ordrika Reports', ADMIN_CAFE.name, preset.badge, preset.rangeLabel],
     [],
     ['Summary KPIs'],
     ['Metric', 'Value', 'Trend'],
@@ -368,7 +368,7 @@ export function exportReportsCsv(preset = REPORT_PRESETS['this-month']) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', `cafeflow-reports-${preset.id}.csv`);
+  link.setAttribute('download', `ordrika-reports-${preset.id}.csv`);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -449,7 +449,7 @@ export const INITIAL_LIVE_ORDERS = [
 
 export function exportDashboardCsv() {
   const rows = [
-    ['CafeFlow Daily Overview Report', ADMIN_CAFE.name, ADMIN_CAFE.referenceDate],
+    ['Ordrika Daily Overview Report', ADMIN_CAFE.name, ADMIN_CAFE.referenceDate],
     [],
     ['KPI Metrics'],
     ['Metric', 'Value', 'Trend'],
@@ -480,7 +480,7 @@ export function exportDashboardCsv() {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.setAttribute('download', 'cafeflow-willow-and-oak-overview-2026-12-18.csv');
+  link.setAttribute('download', 'ordrika-willow-and-oak-overview-2026-12-18.csv');
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -490,7 +490,7 @@ export function exportDashboardCsv() {
 export const INITIAL_ADMIN_SETTINGS = {
   profile: {
     cafeName: 'Willow & Oak',
-    publicUrl: 'willow.cafeflow.app',
+    publicUrl: 'willow.ordrika.com',
     contactEmail: 'hello@willowandoak.co',
     address: '128 Atlantic Ave, Brooklyn, NY 11201',
     timezone: 'America / New York (EST)',

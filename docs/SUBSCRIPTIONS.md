@@ -1,6 +1,6 @@
 # Subscriptions and billing
 
-How CafeFlow charges cafes. For developers and for whoever runs the platform.
+How Ordrika charges cafes. For developers and for whoever runs the platform.
 
 ## The rules
 
@@ -28,7 +28,7 @@ How CafeFlow charges cafes. For developers and for whoever runs the platform.
 
 To lock a new feature: add it to `FEATURE_CATALOG` in `server/src/utils/planFeatures.js` and put `requireFeature('key', 'level')` on its route.
 
-AI automation, AI insights and multi-branch are not sold: CafeFlow has no such features yet. Plans saved with them no longer list them, but a description you wrote yourself keeps its text until you edit it. Basic reports cover the last 31 days; the popular-items report needs advanced analytics.
+AI automation, AI insights and multi-branch are not sold: Ordrika has no such features yet. Plans saved with them no longer list them, but a description you wrote yourself keeps its text until you edit it. Basic reports cover the last 31 days; the popular-items report needs advanced analytics.
 
 ## Statuses
 

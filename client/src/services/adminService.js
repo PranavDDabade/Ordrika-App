@@ -467,7 +467,7 @@ export async function downloadAdminOverviewExcel({ token, startDate, endDate } =
     startDate && endDate ? `${startDate}_to_${endDate}` : new Date().toISOString().slice(0, 10);
   const filename = extractFilenameFromHeader(
     response.headers.get('content-disposition'),
-    `cafeflow-report-${fallbackRange}.xlsx`
+    `ordrika-report-${fallbackRange}.xlsx`
   );
   triggerBrowserDownload(blob, filename);
   return { filename, size: blob.size };
@@ -512,7 +512,7 @@ export async function downloadAdminOverviewCsv({ token, startDate, endDate } = {
     startDate && endDate ? `${startDate}_to_${endDate}` : new Date().toISOString().slice(0, 10);
   const filename = extractFilenameFromHeader(
     response.headers.get('content-disposition'),
-    `cafeflow-report-${fallbackRange}.csv`
+    `ordrika-report-${fallbackRange}.csv`
   );
   triggerBrowserDownload(new Blob([csvText], { type: 'text/csv;charset=utf-8;' }), filename);
   return csvText;

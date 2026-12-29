@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { motion } from 'framer-motion';
 import { X } from 'lucide-react';
 
-/** Dialog shell in the CafeFlow style. Render it inside <AnimatePresence>. */
+/** Dialog shell in the Ordrika style. Render it inside <AnimatePresence>. */
 export default function Modal({ title, onClose, children, maxWidth = 'max-w-[440px]' }) {
   const panelRef = useRef(null);
   const closeRef = useRef(onClose);

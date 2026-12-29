@@ -18,7 +18,7 @@ const COMMON_WORDS = new Set(
   trustno computer internet samsung google facebook whatsapp instagram india indian bharat mumbai delhi
   pune bangalore bengaluru krishna ganesh shivaji sairam jaimatadi hanuman abc abcd abcde abcdef abcdefg
   abcdefgh abcdefghi abcdefghij hello helloworld freedom whatever starwars pokemon charlie donald ashley
-  cafe cafeflow coffee coffeeshop restaurant kitchen waiter manager owner staff chai food hotel menu
+  cafe cafeflow ordrika coffee coffeeshop restaurant kitchen waiter manager owner staff chai food hotel menu
   money business company office summer winter spring monsoon diwali family friends forever`
     .split(/\s+/)
     .filter(Boolean)

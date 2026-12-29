@@ -51,7 +51,7 @@ function useSavedFlash() {
 
 /** A small, faithful mock of the guest menu so owners see their palette before saving. */
 function GuestPreview({ colors, logoUrl, cafeName }) {
-  const initials = String(cafeName || 'CF')
+  const initials = String(cafeName || 'OR')
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)

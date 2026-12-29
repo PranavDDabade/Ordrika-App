@@ -346,7 +346,7 @@ export async function getReportsOverview(req, res, next) {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="cafeflow-report-${new Date().toISOString().slice(0, 10)}.csv"`
+        `attachment; filename="ordrika-report-${new Date().toISOString().slice(0, 10)}.csv"`
       );
       return res.status(200).send(result.csv);
     }
@@ -357,7 +357,7 @@ export async function getReportsOverview(req, res, next) {
       );
       res.setHeader(
         'Content-Disposition',
-        `attachment; filename="${result.filename || `cafeflow-report-${new Date().toISOString().slice(0, 10)}.xlsx`}"`
+        `attachment; filename="${result.filename || `ordrika-report-${new Date().toISOString().slice(0, 10)}.xlsx`}"`
       );
       return res.status(200).send(result.xlsxBuffer);
     }

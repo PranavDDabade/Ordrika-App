@@ -33,7 +33,7 @@ async function seed() {
   const cafeData = {
     name: 'Willow & Oak',
     slug: 'willow-and-oak',
-    publicUrl: 'willow.cafeflow.app',
+    publicUrl: 'willow.ordrika.com',
     contactEmail: 'hello@willowandoak.co',
     phone: '+91 22 4890 1122',
     gstin: '27AABCU9603R1ZM',
@@ -638,7 +638,7 @@ async function seed() {
           userId: usersByRole.super_admin.id,
           userName: usersByRole.super_admin.name,
           cafeId: null,
-          workspaceName: 'CafeFlow',
+          workspaceName: 'Ordrika',
           occurredAt: new Date('2026-12-18T11:48:00.000Z'),
         },
       ],
