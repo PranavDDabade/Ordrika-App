@@ -8,6 +8,8 @@ import { logError } from './utils/logger.js';
 import { startSubscriptionJobs } from './services/subscription/subscriptionJobs.js';
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
+// Node's 5 seconds can cut off an order from a guest who paused to read the menu
+const KEEP_ALIVE_TIMEOUT_MS = 120_000;
 
 // A promise nobody waited for: write it down and keep taking orders
 process.on('unhandledRejection', (reason) => logError('unhandledRejection', reason));
@@ -22,7 +24,7 @@ async function startServer() {
     nodeEnv: env.nodeEnv,
   });
 
-  const httpServer = http.createServer(app);
+  const httpServer = http.createServer({ keepAliveTimeout: KEEP_ALIVE_TIMEOUT_MS }, app);
   const io = initSocketServer(httpServer, { corsOrigins: env.corsOrigins });
 
   httpServer.listen(env.port, () => {

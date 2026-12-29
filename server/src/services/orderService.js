@@ -136,7 +136,7 @@ export function applyOrderStatusTransition(order, nextStatus, options = {}) {
 }
 
 const UNSERVED_ORDER_STATUSES = Object.freeze(['new', 'accepted', 'preparing', 'ready']);
-export const MAX_UNSERVED_ORDERS_PER_TABLE = 15;
+export const MAX_UNSERVED_ORDERS_PER_TABLE = 20;
 
 export async function reassignTableAfterOrderClosed(
   { cafeId, tableId, closedOrderId },

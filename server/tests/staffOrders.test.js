@@ -11,6 +11,7 @@ import { getEnv } from '../src/config/env.js';
 import { Table } from '../src/models/Table.js';
 import { User } from '../src/models/User.js';
 import { initSocketServer } from '../src/socket/socketServer.js';
+import { MAX_UNSERVED_ORDERS_PER_TABLE } from '../src/services/orderService.js';
 
 const PASSWORD = 'StaffOrders!2026';
 const RUN = `${Date.now()}`;
@@ -482,7 +483,7 @@ test('10. Guest-only limits do not stop staff, but a table being closed does', a
 
   const busy = await newTable();
   const { billingPartyId } = await placed(busy);
-  for (let i = 0; i < 15; i += 1) await placed(busy, { billingPartyId });
+  for (let i = 0; i < MAX_UNSERVED_ORDERS_PER_TABLE; i += 1) await placed(busy, { billingPartyId });
   const phone = await join(busy);
   assert.equal((await guestOrder(busy, phone.participant)).status, 409);
 
